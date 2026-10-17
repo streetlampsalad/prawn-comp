@@ -7,9 +7,10 @@ import { createClient } from '@/lib/supabase/server'
 import { isHostEmail } from '@/lib/auth/host'
 import {
   evaluateStartJudgingChecklist,
-  generatePrawnLabels,
   resolveInitialCompetitionSetup,
   shuffleArray,
+  suggestNextFreeLabel,
+  validatePrawnLabel,
 } from '@/lib/competition/domain'
 
 async function requireHostClient() {
@@ -482,6 +483,7 @@ export async function addPrawnAction(formData: FormData) {
   const supabase = await requireHostClient()
   const competitionId = String(formData.get('competition_id') ?? '').trim()
   const peelerId = String(formData.get('peeler_id') ?? '').trim()
+  const labelInput = String(formData.get('label') ?? '').trim()
 
   if (!competitionId || !peelerId) {
     return { ok: false, error: 'Please select a Peeler.' }
@@ -493,16 +495,89 @@ export async function addPrawnAction(formData: FormData) {
     return { ok: false, error: (e as Error).message }
   }
 
+  const { data: existingPrawns } = await supabase
+    .from('prawns')
+    .select('label')
+    .eq('competition_id', competitionId)
+
+  const usedLabels = (existingPrawns ?? []).map((p) => p.label)
+  const chosenLabel = labelInput || suggestNextFreeLabel(usedLabels) || ''
+  const validation = validatePrawnLabel(chosenLabel, usedLabels)
+  if (!validation.valid || !validation.normalized) {
+    return {
+      ok: false,
+      error: validation.error ?? 'Please choose an unused Prawn Label (A–Z).',
+    }
+  }
+
   const { error } = await supabase.from('prawns').insert({
     competition_id: competitionId,
     peeler_id: peelerId,
+    label: validation.normalized,
   })
+
+  if (error) {
+    if (error.code === '23505') {
+      if (error.message.includes('label')) {
+        return {
+          ok: false,
+          error: `Prawn Label "${validation.normalized}" is already used in this Competition.`,
+        }
+      }
+      return {
+        ok: false,
+        error: 'That Peeler already has a Prawn in this Competition.',
+      }
+    }
+    return { ok: false, error: error.message }
+  }
+
+  revalidatePath(`/host/competitions/${competitionId}`)
+  return { ok: true }
+}
+
+export async function updatePrawnLabelAction(formData: FormData) {
+  const supabase = await requireHostClient()
+  const competitionId = String(formData.get('competition_id') ?? '').trim()
+  const prawnId = String(formData.get('prawn_id') ?? '').trim()
+  const labelInput = String(formData.get('label') ?? '').trim()
+
+  if (!competitionId || !prawnId) {
+    return { ok: false, error: 'Competition and Prawn ID are required.' }
+  }
+
+  try {
+    await assertCompetitionInSetup(supabase, competitionId)
+  } catch (e) {
+    return { ok: false, error: (e as Error).message }
+  }
+
+  const { data: otherPrawns } = await supabase
+    .from('prawns')
+    .select('label')
+    .eq('competition_id', competitionId)
+    .neq('id', prawnId)
+
+  const usedLabels = (otherPrawns ?? []).map((p) => p.label)
+  const validation = validatePrawnLabel(labelInput, usedLabels)
+  if (!validation.valid || !validation.normalized) {
+    return {
+      ok: false,
+      error: validation.error ?? 'Please choose an unused Prawn Label (A–Z).',
+    }
+  }
+
+  const { error } = await supabase
+    .from('prawns')
+    .update({ label: validation.normalized })
+    .eq('id', prawnId)
+    .eq('competition_id', competitionId)
 
   if (error) {
     if (error.code === '23505') {
       return {
         ok: false,
-        error: 'That Peeler already has a Prawn in this Competition.',
+        error: `Prawn Label "${validation.normalized}" is already used in this Competition.`,
       }
     }
     return { ok: false, error: error.message }
@@ -826,7 +901,7 @@ export async function startJudgingAction(formData: FormData) {
       .single(),
     supabase
       .from('prawns')
-      .select('id, peeler_id, peelers(name)')
+      .select('id, peeler_id, label, peelers(name)')
       .eq('competition_id', competitionId),
     supabase
       .from('criteria')
@@ -851,6 +926,7 @@ export async function startJudgingAction(formData: FormData) {
       id: p.id,
       peeler_id: p.peeler_id,
       peeler_name: (peelerRel as { name?: string } | null)?.name ?? 'Peeler',
+      label: p.label,
     }
   })
 
@@ -868,19 +944,8 @@ export async function startJudgingAction(formData: FormData) {
     }
   }
 
-  // Randomly shuffle Prawns and assign fixed Prawn Labels (A, B, C, ...)
-  const shuffledPrawns = shuffleArray(prawnsList)
-  const labels = generatePrawnLabels(shuffledPrawns.length)
-
-  for (let i = 0; i < shuffledPrawns.length; i++) {
-    await supabase
-      .from('prawns')
-      .update({ label: labels[i] })
-      .eq('id', shuffledPrawns[i].id)
-  }
-
-  // Also pre-assign a unique shuffled prawn_order for each existing Judge
-  const allPrawnIds = shuffledPrawns.map((p) => p.id)
+  // Issue #26: Keep Host-chosen Prawn Labels unchanged when Judging starts.
+  const allPrawnIds = prawnsList.map((p) => p.id)
   for (const judge of judgesData ?? []) {
     await supabase
       .from('judges')
@@ -919,11 +984,7 @@ export async function revertToSetupAction(formData: FormData) {
     }
   }
 
-  await supabase
-    .from('prawns')
-    .update({ label: null })
-    .eq('competition_id', competitionId)
-
+  // Issue #26: Moving back from Judging to Setup keeps Host-chosen Prawn Labels intact.
   await supabase
     .from('judges')
     .update({

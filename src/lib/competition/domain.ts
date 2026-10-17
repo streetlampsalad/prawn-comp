@@ -187,11 +187,85 @@ export function shuffleArray<T>(items: readonly T[], rng: () => number = Math.ra
   return copy
 }
 
+export const ALL_PRAWN_LABELS: readonly string[] = Array.from(
+  { length: 26 },
+  (_, i) => String.fromCharCode(65 + i)
+)
+
 /**
- * Evaluates all preconditions before a Competition can move from Setup to Judging (Issue #8).
+ * Suggests the next free single-letter Prawn Label ('A'..'Z') in alphabetical order
+ * given the set of labels already used in a Competition (Issue #26).
+ */
+export function suggestNextFreeLabel(
+  usedLabels: readonly (string | null | undefined)[]
+): string | null {
+  const used = new Set(
+    usedLabels
+      .map((l) => (l ?? '').trim().toUpperCase())
+      .filter((l) => l.length > 0)
+  )
+  for (const letter of ALL_PRAWN_LABELS) {
+    if (!used.has(letter)) {
+      return letter
+    }
+  }
+  return null
+}
+
+/**
+ * Returns the list of available Prawn Labels ('A'..'Z') for a picker, excluding labels used by other Prawns
+ * while keeping currentLabel available when editing an existing Prawn (Issue #26).
+ */
+export function getAvailablePrawnLabels(
+  usedLabels: readonly (string | null | undefined)[],
+  currentLabel?: string | null
+): string[] {
+  const normalizedCurrent = (currentLabel ?? '').trim().toUpperCase()
+  const used = new Set(
+    usedLabels
+      .map((l) => (l ?? '').trim().toUpperCase())
+      .filter((l) => l.length > 0 && l !== normalizedCurrent)
+  )
+  return ALL_PRAWN_LABELS.filter((letter) => !used.has(letter))
+}
+
+/**
+ * Validates that a Prawn Label is a single uppercase letter A-Z and unique among usedLabels (Issue #26).
+ */
+export function validatePrawnLabel(
+  label: string | null | undefined,
+  usedLabels: readonly (string | null | undefined)[] = []
+): { valid: boolean; normalized: string | null; error?: string } {
+  const normalized = (label ?? '').trim().toUpperCase()
+  if (!/^[A-Z]$/.test(normalized)) {
+    return {
+      valid: false,
+      normalized: null,
+      error: 'Prawn Label must be a single letter from A to Z.',
+    }
+  }
+
+  const used = new Set(
+    usedLabels
+      .map((l) => (l ?? '').trim().toUpperCase())
+      .filter((l) => l.length > 0)
+  )
+  if (used.has(normalized)) {
+    return {
+      valid: false,
+      normalized,
+      error: `Prawn Label "${normalized}" is already used by another Prawn in this Competition.`,
+    }
+  }
+
+  return { valid: true, normalized }
+}
+
+/**
+ * Evaluates all preconditions before a Competition can move from Setup to Judging (Issues #8, #26).
  */
 export function evaluateStartJudgingChecklist(params: {
-  prawns: { id: string; peeler_id: string; peeler_name: string }[]
+  prawns: { id: string; peeler_id: string; peeler_name: string; label?: string | null }[]
   criteriaCount: number
   rulesText: string
   judges: { id: string; name: string; nominator_peeler_id: string | null }[]
@@ -208,6 +282,23 @@ export function evaluateStartJudgingChecklist(params: {
 
   if (!params.rulesText || params.rulesText.trim().length === 0) {
     unmetReasons.push('Write the Competition Rules for Judges to read and confirm.')
+  }
+
+  // Every Prawn must have a valid single-letter Prawn Label (A-Z) and no two Prawns can share a Label (Issue #26)
+  const labelCounts = new Map<string, number>()
+  for (const prawn of params.prawns) {
+    const normalized = (prawn.label ?? '').trim().toUpperCase()
+    if (!/^[A-Z]$/.test(normalized)) {
+      unmetReasons.push(`${prawn.peeler_name}'s Prawn needs a Prawn Label (A–Z).`)
+    } else {
+      labelCounts.set(normalized, (labelCounts.get(normalized) ?? 0) + 1)
+    }
+  }
+
+  for (const [label, count] of labelCounts.entries()) {
+    if (count > 1) {
+      unmetReasons.push(`Prawn Label ${label} is assigned to more than one Prawn.`)
+    }
   }
 
   // Every Peeler entered in the Competition must have nominated exactly one Judge
@@ -235,6 +326,8 @@ export function evaluateStartJudgingChecklist(params: {
     unmetReasons,
   }
 }
+
+export const evaluateStartJudgingReadiness = evaluateStartJudgingChecklist
 
 /**
  * Computes how many Prawns a Judge has completely scored (all Criteria have a 1-10 Score)

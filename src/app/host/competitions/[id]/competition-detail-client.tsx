@@ -27,6 +27,7 @@ import {
   updateCompetitionDetailsAction,
   updateCompetitionRulesAction,
   updateCriterionAction,
+  updatePrawnLabelAction,
 } from '@/app/host/actions'
 import {
   buildDefaultWhatsAppMessage,
@@ -35,6 +36,8 @@ import {
   computeJudgeProgress,
   evaluateStartJudgingChecklist,
   generateAnonymousStoragePath,
+  getAvailablePrawnLabels,
+  suggestNextFreeLabel,
   type Competition,
   type Criterion,
   type Judge,
@@ -185,6 +188,7 @@ export function CompetitionDetailClient({
       id: p.id,
       peeler_id: p.peeler_id,
       peeler_name: p.peeler_name ?? 'Peeler',
+      label: p.label,
     })),
     criteriaCount: criteria.length,
     rulesText: competition.rules,
@@ -385,6 +389,9 @@ export function CompetitionDetailClient({
   const availablePeelersForPrawns = peelers.filter(
     (pe) => !peelersWithPrawns.has(pe.id)
   )
+  const usedPrawnLabels = prawns.map((p) => p.label)
+  const nextFreePrawnLabel = suggestNextFreeLabel(usedPrawnLabels)
+  const availableAddPrawnLabels = getAvailablePrawnLabels(usedPrawnLabels)
 
   const nominatedPeelerIds = new Set(
     judges.map((j) => j.nominator_peeler_id).filter(Boolean) as string[]
@@ -532,7 +539,7 @@ export function CompetitionDetailClient({
                     Ready to Start Judging?
                   </h2>
                   <p className="text-xs text-slate-600">
-                    Starting randomly assigns Prawn Labels (A, B, C…), activates Judge Invite Links, and locks Prawns, Media, Criteria, Weights, and Rules.
+                    Starting locks Prawns, Prawn Labels, Media, Criteria, Weights, and Rules, and activates Judge Invite Links.
                   </p>
                 </div>
                 <PendingButton
@@ -546,7 +553,7 @@ export function CompetitionDetailClient({
                     runAction(
                       'start-judging',
                       () => startJudgingAction(fd),
-                      'Judging started! Prawn Labels have been assigned and Judge Invite Links are now active.'
+                      'Judging started! Judge Invite Links are now active.'
                     )
                   }}
                   className="shrink-0 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
@@ -568,7 +575,7 @@ export function CompetitionDetailClient({
                 </div>
               ) : (
                 <p className="text-xs font-medium text-emerald-700">
-                  ✓ All preconditions met. Every Peeler has a Prawn and a Nominated Judge.
+                  ✓ All preconditions met. Every Prawn has a unique Label and every Peeler has a Nominated Judge.
                 </p>
               )}
             </div>
@@ -1199,7 +1206,7 @@ export function CompetitionDetailClient({
         )}
       </section>
 
-      {/* 4. Prawns & Media Section (Issues #5, #17) */}
+      {/* 4. Prawns & Media Section (Issues #5, #17, #26) */}
       <section className="rounded-2xl border border-amber-200/80 bg-white p-5 shadow-xs">
         <div className="flex items-center justify-between">
           <div>
@@ -1207,13 +1214,13 @@ export function CompetitionDetailClient({
               Prawns &amp; Media ({prawns.length})
             </h2>
             <p className="mt-0.5 text-xs text-slate-600">
-              One Prawn per Peeler. Photos are automatically shrunk and stripped of metadata; videos are capped at 50 MB.
+              One Prawn per Peeler, each with a unique Prawn Label (A–Z) matching the plate. Photos are automatically shrunk and stripped of metadata; videos are capped at 50 MB.
             </p>
           </div>
         </div>
 
         {isSetup ? (
-          availablePeelersForPrawns.length > 0 ? (
+          availablePeelersForPrawns.length > 0 && availableAddPrawnLabels.length > 0 ? (
             <form
               onSubmit={(e) => {
                 e.preventDefault()
@@ -1225,24 +1232,54 @@ export function CompetitionDetailClient({
                   'Prawn added for Peeler.'
                 )
               }}
-              className="mt-4 flex flex-wrap gap-2"
+              className="mt-4 flex flex-wrap items-end gap-2"
             >
-              <label htmlFor="add-prawn-peeler" className="sr-only">
-                Select Peeler
-              </label>
-              <select
-                id="add-prawn-peeler"
-                name="peeler_id"
-                required
-                defaultValue={availablePeelersForPrawns[0]?.id ?? ''}
-                className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
-              >
-                {availablePeelersForPrawns.map((pe) => (
-                  <option key={pe.id} value={pe.id}>
-                    {pe.name}
-                  </option>
-                ))}
-              </select>
+              <div className="min-w-[160px] flex-1">
+                <label
+                  htmlFor="add-prawn-peeler"
+                  className="block text-xs font-semibold text-slate-700"
+                >
+                  Peeler *
+                </label>
+                <select
+                  id="add-prawn-peeler"
+                  name="peeler_id"
+                  required
+                  key={availablePeelersForPrawns[0]?.id ?? 'none'}
+                  defaultValue={availablePeelersForPrawns[0]?.id ?? ''}
+                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                >
+                  {availablePeelersForPrawns.map((pe) => (
+                    <option key={pe.id} value={pe.id}>
+                      {pe.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="w-32">
+                <label
+                  htmlFor="add-prawn-label"
+                  className="block text-xs font-semibold text-slate-700"
+                >
+                  Plate Letter *
+                </label>
+                <select
+                  id="add-prawn-label"
+                  name="label"
+                  required
+                  key={nextFreePrawnLabel ?? 'none'}
+                  defaultValue={nextFreePrawnLabel ?? ''}
+                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-bold text-slate-900"
+                >
+                  {availableAddPrawnLabels.map((letter) => (
+                    <option key={letter} value={letter}>
+                      Prawn {letter}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               <PendingButton
                 type="submit"
                 pending={isActionPending('add-prawn')}
@@ -1257,7 +1294,9 @@ export function CompetitionDetailClient({
             <p className="mt-3 text-xs text-slate-500">
               {peelers.length === 0
                 ? 'Add family Peelers on the main Host Dashboard first.'
-                : 'Every Peeler in your family list has a Prawn in this Competition.'}
+                : availableAddPrawnLabels.length === 0
+                  ? 'All 26 Prawn Labels (A–Z) are in use for this Competition.'
+                  : 'Every Peeler in your family list has a Prawn in this Competition.'}
             </p>
           )
         ) : null}
@@ -1268,84 +1307,138 @@ export function CompetitionDetailClient({
           </p>
         ) : (
           <div className="mt-4 space-y-4">
-            {prawns.map((prawn) => (
-              <div
-                key={prawn.id}
-                className="rounded-xl border border-slate-200 p-4"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    {prawn.label ? (
-                      <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-amber-100 text-xs font-bold text-amber-900">
-                        {prawn.label}
-                      </span>
-                    ) : null}
-                    <div>
-                      <p className="text-sm font-bold text-slate-900">
-                        {prawn.peeler_name}&apos;s Prawn
-                        {prawn.label ? ` (Prawn ${prawn.label})` : ''}
-                      </p>
-                      <p className="text-xs text-slate-500">
-                        {prawn.media.length} media item
-                        {prawn.media.length === 1 ? '' : 's'}
-                      </p>
+            {prawns.map((prawn) => {
+              const availableForThisPrawn = getAvailablePrawnLabels(
+                usedPrawnLabels,
+                prawn.label
+              )
+              return (
+                <div
+                  key={prawn.id}
+                  className="rounded-xl border border-slate-200 p-4"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      {prawn.label ? (
+                        <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-amber-100 text-xs font-bold text-amber-900">
+                          {prawn.label}
+                        </span>
+                      ) : (
+                        <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-rose-100 text-xs font-bold text-rose-800">
+                          ?
+                        </span>
+                      )}
+                      <div>
+                        <p className="text-sm font-bold text-slate-900">
+                          {prawn.peeler_name}&apos;s Prawn
+                          {prawn.label ? ` (Prawn ${prawn.label})` : ' (No label yet)'}
+                        </p>
+                        <p className="text-xs text-slate-500">
+                          {prawn.media.length} media item
+                          {prawn.media.length === 1 ? '' : 's'}
+                        </p>
+                      </div>
+                      {prawn.disqualified ? (
+                        <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-xs font-semibold text-rose-800">
+                          Disqualified (DQ)
+                        </span>
+                      ) : null}
                     </div>
-                    {prawn.disqualified ? (
-                      <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-xs font-semibold text-rose-800">
-                        Disqualified (DQ)
-                      </span>
-                    ) : null}
-                  </div>
 
-                  <div className="flex items-center gap-2">
-                    {!isSetup ? (
-                      <PendingButton
-                        type="button"
-                        pending={isActionPending(`dq-prawn:${prawn.id}`)}
-                        disabled={isPending}
-                        pendingLabel={
-                          prawn.disqualified ? 'Undoing…' : 'Disqualifying…'
-                        }
-                        onClick={() => {
-                          const fd = new FormData()
-                          fd.set('competition_id', competition.id)
-                          fd.set('prawn_id', prawn.id)
-                          fd.set('disqualified', String(!prawn.disqualified))
-                          runAction(
-                            `dq-prawn:${prawn.id}`,
-                            () => toggleDisqualifyPrawnAction(fd),
-                            prawn.disqualified
-                              ? `Reinstated Prawn ${prawn.label ?? ''}.`
-                              : `Disqualified Prawn ${prawn.label ?? ''}.`
-                          )
-                        }}
-                        className="rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-60"
-                      >
-                        {prawn.disqualified ? 'Undo Disqualify' : 'Disqualify Prawn'}
-                      </PendingButton>
-                    ) : (
-                      <PendingButton
-                        type="button"
-                        pending={isActionPending(`delete-prawn:${prawn.id}`)}
-                        disabled={isPending}
-                        pendingLabel="Removing…"
-                        onClick={() => {
-                          const fd = new FormData()
-                          fd.set('competition_id', competition.id)
-                          fd.set('prawn_id', prawn.id)
-                          runAction(
-                            `delete-prawn:${prawn.id}`,
-                            () => deletePrawnAction(fd),
-                            'Prawn removed.'
-                          )
-                        }}
-                        className="rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-60"
-                      >
-                        Remove Prawn
-                      </PendingButton>
-                    )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      {isSetup ? (
+                        <div className="flex items-center gap-1.5">
+                          <label
+                            htmlFor={`prawn-label-${prawn.id}`}
+                            className="text-xs font-medium text-slate-600"
+                          >
+                            Label:
+                          </label>
+                          <select
+                            id={`prawn-label-${prawn.id}`}
+                            aria-label={`Prawn Label for ${prawn.peeler_name}'s Prawn`}
+                            value={prawn.label ?? ''}
+                            disabled={isPending}
+                            onChange={(e) => {
+                              const nextLabel = e.target.value
+                              if (!nextLabel || nextLabel === prawn.label) return
+                              const fd = new FormData()
+                              fd.set('competition_id', competition.id)
+                              fd.set('prawn_id', prawn.id)
+                              fd.set('label', nextLabel)
+                              runAction(
+                                `label-prawn:${prawn.id}`,
+                                () => updatePrawnLabelAction(fd),
+                                `Updated ${prawn.peeler_name}'s Prawn to Prawn ${nextLabel}.`
+                              )
+                            }}
+                            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-bold text-slate-900 focus:border-amber-600 focus:outline-none disabled:opacity-60"
+                          >
+                            {!prawn.label ? (
+                              <option value="">Choose…</option>
+                            ) : null}
+                            {availableForThisPrawn.map((letter) => (
+                              <option key={letter} value={letter}>
+                                Prawn {letter}
+                              </option>
+                            ))}
+                          </select>
+                          {isActionPending(`label-prawn:${prawn.id}`) ? (
+                            <span className="text-xs font-medium text-amber-800">
+                              Saving…
+                            </span>
+                          ) : null}
+                        </div>
+                      ) : null}
+
+                      {!isSetup ? (
+                        <PendingButton
+                          type="button"
+                          pending={isActionPending(`dq-prawn:${prawn.id}`)}
+                          disabled={isPending}
+                          pendingLabel={
+                            prawn.disqualified ? 'Undoing…' : 'Disqualifying…'
+                          }
+                          onClick={() => {
+                            const fd = new FormData()
+                            fd.set('competition_id', competition.id)
+                            fd.set('prawn_id', prawn.id)
+                            fd.set('disqualified', String(!prawn.disqualified))
+                            runAction(
+                              `dq-prawn:${prawn.id}`,
+                              () => toggleDisqualifyPrawnAction(fd),
+                              prawn.disqualified
+                                ? `Reinstated Prawn ${prawn.label ?? ''}.`
+                                : `Disqualified Prawn ${prawn.label ?? ''}.`
+                            )
+                          }}
+                          className="rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-60"
+                        >
+                          {prawn.disqualified ? 'Undo Disqualify' : 'Disqualify Prawn'}
+                        </PendingButton>
+                      ) : (
+                        <PendingButton
+                          type="button"
+                          pending={isActionPending(`delete-prawn:${prawn.id}`)}
+                          disabled={isPending}
+                          pendingLabel="Removing…"
+                          onClick={() => {
+                            const fd = new FormData()
+                            fd.set('competition_id', competition.id)
+                            fd.set('prawn_id', prawn.id)
+                            runAction(
+                              `delete-prawn:${prawn.id}`,
+                              () => deletePrawnAction(fd),
+                              'Prawn removed.'
+                            )
+                          }}
+                          className="rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-60"
+                        >
+                          Remove Prawn
+                        </PendingButton>
+                      )}
+                    </div>
                   </div>
-                </div>
 
                 {/* Media Gallery */}
                 {prawn.media.length > 0 ? (
@@ -1440,7 +1533,8 @@ export function CompetitionDetailClient({
                   </form>
                 ) : null}
               </div>
-            ))}
+              )
+            })}
           </div>
         )}
       </section>

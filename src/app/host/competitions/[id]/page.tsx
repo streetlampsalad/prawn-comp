@@ -56,6 +56,7 @@ async function CompetitionDetailData({
       .from('prawns')
       .select('id, competition_id, peeler_id, label, disqualified, created_at')
       .eq('competition_id', id)
+      .order('label', { ascending: true })
       .order('created_at', { ascending: true }),
     supabase
       .from('prawn_media')

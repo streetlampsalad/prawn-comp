@@ -8,8 +8,11 @@ import {
   evaluateStartJudgingChecklist,
   generateAnonymousStoragePath,
   generatePrawnLabels,
+  getAvailablePrawnLabels,
   resolveInitialCompetitionSetup,
   STARTER_SET,
+  suggestNextFreeLabel,
+  validatePrawnLabel,
 } from './domain'
 
 describe('STARTER_SET (Issue #25)', () => {
@@ -55,12 +58,58 @@ describe('generatePrawnLabels', () => {
   })
 })
 
-describe('evaluateStartJudgingChecklist (Issue #8)', () => {
+describe('Host-chosen Prawn Labels (Issue #26)', () => {
+  it('suggests the next free letter in alphabetical order, including filling gaps', () => {
+    expect(suggestNextFreeLabel([])).toBe('A')
+    expect(suggestNextFreeLabel(['A', 'B'])).toBe('C')
+    expect(suggestNextFreeLabel(['A', 'C', 'D'])).toBe('B')
+    expect(suggestNextFreeLabel(['B', null, undefined, ''])).toBe('A')
+    const all26 = Array.from({ length: 26 }, (_, i) => String.fromCharCode(65 + i))
+    expect(suggestNextFreeLabel(all26)).toBeNull()
+  })
+
+  it('returns only unused letters (plus optional current letter) in getAvailablePrawnLabels', () => {
+    const avail = getAvailablePrawnLabels(['A', 'C'])
+    expect(avail).not.toContain('A')
+    expect(avail).toContain('B')
+    expect(avail).not.toContain('C')
+
+    const availEditingA = getAvailablePrawnLabels(['A', 'C'], 'A')
+    expect(availEditingA).toContain('A')
+    expect(availEditingA).toContain('B')
+    expect(availEditingA).not.toContain('C')
+  })
+
+  it('validates single letter A-Z format and uniqueness within a Competition', () => {
+    expect(validatePrawnLabel('a', ['B'])).toEqual({
+      valid: true,
+      normalized: 'A',
+    })
+    expect(validatePrawnLabel('', [])).toMatchObject({
+      valid: false,
+      normalized: null,
+    })
+    expect(validatePrawnLabel('AA', [])).toMatchObject({
+      valid: false,
+      normalized: null,
+    })
+    expect(validatePrawnLabel('1', [])).toMatchObject({
+      valid: false,
+      normalized: null,
+    })
+    expect(validatePrawnLabel('B', ['A', 'B'])).toMatchObject({
+      valid: false,
+      normalized: 'B',
+    })
+  })
+})
+
+describe('evaluateStartJudgingChecklist (Issues #8, #26)', () => {
   it('lists every unmet requirement by name, including Peelers without a Nominated Judge', () => {
     const result = evaluateStartJudgingChecklist({
       prawns: [
-        { id: 'p1', peeler_id: 'peeler-mum', peeler_name: 'Mum' },
-        { id: 'p2', peeler_id: 'peeler-nan', peeler_name: 'Nan' },
+        { id: 'p1', peeler_id: 'peeler-mum', peeler_name: 'Mum', label: 'A' },
+        { id: 'p2', peeler_id: 'peeler-nan', peeler_name: 'Nan', label: 'B' },
       ],
       criteriaCount: 2,
       rulesText: 'No knives allowed.',
@@ -74,11 +123,45 @@ describe('evaluateStartJudgingChecklist (Issue #8)', () => {
     expect(result.unmetReasons).toEqual(["Nan hasn't nominated a Judge yet."])
   })
 
-  it('passes when all Peelers have a Prawn and a Nominated Judge, plus Criteria and Rules', () => {
+  it('rejects missing, invalid, or duplicate Prawn Labels', () => {
+    const missingLabel = evaluateStartJudgingChecklist({
+      prawns: [
+        { id: 'p1', peeler_id: 'peeler-mum', peeler_name: 'Mum', label: 'A' },
+        { id: 'p2', peeler_id: 'peeler-nan', peeler_name: 'Nan', label: null },
+      ],
+      criteriaCount: 2,
+      rulesText: 'Peel cleanly.',
+      judges: [
+        { id: 'j1', name: 'Uncle Bob', nominator_peeler_id: 'peeler-mum' },
+        { id: 'j2', name: 'Auntie Sue', nominator_peeler_id: 'peeler-nan' },
+      ],
+    })
+    expect(missingLabel.ready).toBe(false)
+    expect(missingLabel.unmetReasons).toContain("Nan's Prawn needs a Prawn Label (A–Z).")
+
+    const duplicateLabel = evaluateStartJudgingChecklist({
+      prawns: [
+        { id: 'p1', peeler_id: 'peeler-mum', peeler_name: 'Mum', label: 'C' },
+        { id: 'p2', peeler_id: 'peeler-nan', peeler_name: 'Nan', label: 'C' },
+      ],
+      criteriaCount: 2,
+      rulesText: 'Peel cleanly.',
+      judges: [
+        { id: 'j1', name: 'Uncle Bob', nominator_peeler_id: 'peeler-mum' },
+        { id: 'j2', name: 'Auntie Sue', nominator_peeler_id: 'peeler-nan' },
+      ],
+    })
+    expect(duplicateLabel.ready).toBe(false)
+    expect(duplicateLabel.unmetReasons).toContain(
+      'Prawn Label C is assigned to more than one Prawn.'
+    )
+  })
+
+  it('passes when all Peelers have a Prawn with a unique Label and a Nominated Judge, plus Criteria and Rules', () => {
     const result = evaluateStartJudgingChecklist({
       prawns: [
-        { id: 'p1', peeler_id: 'peeler-mum', peeler_name: 'Mum' },
-        { id: 'p2', peeler_id: 'peeler-nan', peeler_name: 'Nan' },
+        { id: 'p1', peeler_id: 'peeler-mum', peeler_name: 'Mum', label: 'A' },
+        { id: 'p2', peeler_id: 'peeler-nan', peeler_name: 'Nan', label: 'B' },
       ],
       criteriaCount: 2,
       rulesText: 'Peel cleanly.',
