@@ -139,7 +139,7 @@ export function JudgeWorkflowClient({
     chosenTopPickPrawnId: chosenTopPickId,
   })
 
-  // 1. Submitted confirmation screen (Issue #12)
+  // 1. Submitted confirmation screen (Issues #12, #30)
   if (submittedAt) {
     return (
       <div className="mx-auto max-w-md space-y-5">
@@ -148,18 +148,18 @@ export function JudgeWorkflowClient({
             🎉
           </div>
           <h1 className="mt-4 text-xl font-bold text-slate-900">
-            Scorecard Submitted!
+            You&apos;re Done! Nice Judging! 🎉
           </h1>
           <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
-            Thank you, <strong>{judge.name}</strong>! Your Scorecard for{' '}
+            High five, <strong>{judge.name}</strong>! 🙌 Your scores for{' '}
             <strong>
               {competition.name} ({competition.year})
             </strong>{' '}
-            is now locked in.
+            are locked in. Sit back, grab a prawn, and wait for the big reveal! 🦐
           </p>
 
           <div className="mt-5 rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-left text-xs">
-            <p className="font-bold text-slate-800">Your Final Summary:</p>
+            <p className="font-bold text-slate-800">🏅 Your Prawn Leaderboard:</p>
             <ul className="mt-2 space-y-1.5">
               {review.prawnSummaries.map((row) => (
                 <li
@@ -169,7 +169,7 @@ export function JudgeWorkflowClient({
                   <span>
                     #{row.impliedPlace} · <strong>Prawn {row.label}</strong>
                     {review.resolvedTopPickPrawnId === row.prawnId
-                      ? ' ⭐ Top Pick'
+                      ? ' 👑 Top Pick'
                       : ''}
                   </span>
                   <span className="font-bold text-slate-900">
@@ -184,7 +184,7 @@ export function JudgeWorkflowClient({
     )
   }
 
-  // 2. Welcome & Rules Confirmation Screen (Issues #9, #27)
+  // 2. Welcome & Rules Confirmation Screen (Issues #9, #27, #30)
   if (!rulesConfirmed) {
     return (
       <div className="mx-auto max-w-md space-y-5">
@@ -205,32 +205,32 @@ export function JudgeWorkflowClient({
             🦐 {competition.name} ({competition.year})
           </span>
           <h1 className="mt-3 text-2xl font-bold tracking-tight text-slate-900">
-            Welcome, {judge.name}!
+            G&apos;day, Judge {judge.name}! 👋
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            You&apos;ve been invited to judge {prawns.length} anonymised Prawn
-            {prawns.length === 1 ? '' : 's'}.
+            Ready to judge {prawns.length} mystery prawn
+            {prawns.length === 1 ? '' : 's'}? Nobody knows who peeled which one — play fair and have fun! 🕵️‍♂️🦐
           </p>
 
           {competition.deadline ? (
             <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 text-xs font-medium text-amber-950">
-              ⏰ Please submit your Scorecard by{' '}
+              ⏰ Try to get your scores in by{' '}
               <strong>
                 {new Date(competition.deadline).toLocaleString('en-AU', {
                   dateStyle: 'medium',
                   timeStyle: 'short',
                 })}
               </strong>
-              .
+              !
             </div>
           ) : null}
 
           <div className="mt-5">
             <h2 className="text-sm font-bold text-slate-900">
-              Competition Rules
+              📜 The Ground Rules
             </h2>
             <div className="mt-2 whitespace-pre-wrap rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm leading-relaxed text-slate-800">
-              {competition.rules || 'Score each Prawn fairly across every Criterion.'}
+              {competition.rules || 'Score each prawn 1–10 on every category and have fun! 🦐'}
             </div>
           </div>
 
@@ -258,7 +258,7 @@ export function JudgeWorkflowClient({
                 onChange={(e) => setRulesCheckbox(e.target.checked)}
                 className="mt-0.5 h-4 w-4 rounded border-slate-300 text-amber-600 focus:ring-amber-600"
               />
-              <span>I&apos;ve read the Competition Rules and am ready to score.</span>
+              <span>I&apos;ve read the rules and I promise to judge fairly! 🤞🦐</span>
             </label>
 
             {errorMessage ? (
@@ -277,7 +277,7 @@ export function JudgeWorkflowClient({
               disabled={!rulesCheckbox}
               className="w-full rounded-xl bg-amber-600 px-4 py-3 text-base font-semibold text-white shadow-xs transition hover:bg-amber-700 disabled:opacity-50"
             >
-              Start Judging Prawns →
+              Let&apos;s Judge Some Prawns! 🦐 →
             </PendingButton>
           </form>
           </div>
@@ -409,10 +409,10 @@ export function JudgeWorkflowClient({
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-200/80 bg-white px-4 py-3 shadow-xs">
         <div>
           <p className="text-xs font-bold text-slate-900">
-            Judge: {judge.name}
+            🧑‍⚖️ Judge {judge.name}
           </p>
           <p className="text-xs text-slate-500">
-            {progress.scoredPrawnsCount} of {progress.totalPrawnsCount} Prawns scored
+            🦐 {progress.scoredPrawnsCount} of {progress.totalPrawnsCount} prawns scored
           </p>
         </div>
 
@@ -448,7 +448,7 @@ export function JudgeWorkflowClient({
             }
             className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100"
           >
-            {viewMode === 'review' ? '← Back to Prawns' : 'Review & Submit'}
+            {viewMode === 'review' ? '← Back to Prawns' : '🏁 Finish & Pick Winner'}
           </button>
         </div>
       </div>
@@ -645,13 +645,13 @@ export function JudgeWorkflowClient({
             })}
           </div>
 
-          {/* Optional Prawn Comment (Issue #11) */}
+          {/* Optional Prawn Comment (Issues #11, #30) */}
           <div>
             <label
               htmlFor={`comment-${currentPrawn.id}`}
               className="block text-xs font-semibold text-slate-700"
             >
-              Optional Comment for Prawn {currentPrawn.label}
+              💬 Leave a cheeky comment for Prawn {currentPrawn.label} (optional)
             </label>
             <textarea
               id={`comment-${currentPrawn.id}`}
@@ -659,7 +659,7 @@ export function JudgeWorkflowClient({
               value={commentsByPrawn[currentPrawn.id] ?? ''}
               onChange={(e) => handleChangeComment(currentPrawn.id, e.target.value)}
               onBlur={(e) => handleSaveComment(currentPrawn.id, e.target.value)}
-              placeholder="Leave a note on peeling technique or presentation…"
+              placeholder='e.g. "Spotless peel!" or "Looks like it lost a fight with the shell 😂"'
               className="mt-1 block w-full rounded-xl border border-slate-300 bg-white p-2.5 text-sm text-slate-900 focus:border-amber-600 focus:outline-none"
             />
           </div>
@@ -683,7 +683,7 @@ export function JudgeWorkflowClient({
                 }
                 className="rounded-xl bg-amber-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-amber-700"
               >
-                Next Prawn →
+                Next Prawn 🦐 →
               </button>
             ) : (
               <button
@@ -691,20 +691,20 @@ export function JudgeWorkflowClient({
                 onClick={() => setViewMode('review')}
                 className="rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-emerald-700"
               >
-                Review Scorecard →
+                Check Scores &amp; Pick Winner 🏆 →
               </button>
             )}
           </div>
         </section>
       ) : (
-        /* 3. Review & Submit Screen (Issue #12) */
+        /* 3. Review & Submit Screen (Issues #12, #30) */
         <section className="space-y-5 rounded-2xl border border-amber-200/80 bg-white p-5 shadow-xs">
           <div>
             <h1 className="text-xl font-bold text-slate-900">
-              Review Your Scorecard
+              🏆 Your Prawn Leaderboard
             </h1>
             <p className="mt-0.5 text-xs text-slate-600">
-              Check your Judge Totals and implied order below. Tap any Prawn to return and adjust its Scores.
+              Here&apos;s how your scores stack up! Tap any prawn if you want to change its scores.
             </p>
           </div>
 
@@ -733,14 +733,14 @@ export function JudgeWorkflowClient({
                           Prawn {row.label}{' '}
                           {isTopPick ? (
                             <span className="ml-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
-                              ⭐ Top Pick
+                              👑 Top Pick
                             </span>
                           ) : null}
                         </p>
                         <p className="text-xs text-slate-500">
                           {row.isComplete
-                            ? 'All criteria scored · Tap to edit'
-                            : `${row.missingCriteriaCount} criterion score(s) missing · Tap to complete`}
+                            ? '✅ All scored · Tap to change'
+                            : `⚠️ ${row.missingCriteriaCount} score${row.missingCriteriaCount === 1 ? '' : 's'} left · Tap to finish`}
                         </p>
                       </div>
                     </div>
@@ -754,14 +754,14 @@ export function JudgeWorkflowClient({
             })}
           </ul>
 
-          {/* Conditional Top Pick tie-breaker prompt (Issue #12) */}
+          {/* Conditional Top Pick tie-breaker prompt (Issues #12, #30) */}
           {review.requiresTopPickChoice ? (
             <div className="rounded-xl border border-amber-300 bg-amber-50 p-4">
               <p className="text-sm font-bold text-amber-950">
-                Choose Your Top Pick (Tie-Breaker)
+                🤝 Tie-Breaker! Pick Your #1 Favourite
               </p>
               <p className="mt-1 text-xs text-amber-900">
-                You gave {review.highestPrawnIds.length} Prawns the same highest Judge Total ({review.highestTotal} pts). Pick which one is your #1 favourite before submitting:
+                You gave {review.highestPrawnIds.length} prawns the same top score ({review.highestTotal} pts)! Which one takes your crown? 👑
               </p>
               <div className="mt-3 flex flex-wrap gap-2">
                 {review.highestPrawnIds.map((pid) => {
@@ -781,7 +781,7 @@ export function JudgeWorkflowClient({
                           : 'border border-amber-300 bg-white text-amber-950 hover:bg-amber-100'
                       }`}
                     >
-                      {selected ? '⭐ ' : ''}Prawn {p?.label ?? '?'}
+                      {selected ? '👑 ' : ''}Prawn {p?.label ?? '?'}
                     </PendingButton>
                   )
                 })}
@@ -789,19 +789,19 @@ export function JudgeWorkflowClient({
             </div>
           ) : review.allPrawnsComplete && review.resolvedTopPickPrawnId ? (
             <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-xs text-emerald-950">
-              ⭐ Your <strong>Top Pick</strong> is automatically set to{' '}
+              👑 Your <strong>Top Pick</strong> is{' '}
               <strong>
                 Prawn{' '}
                 {prawns.find((p) => p.id === review.resolvedTopPickPrawnId)
                   ?.label ?? '?'}
               </strong>{' '}
-              (your highest Judge Total).
+              ({review.highestTotal} pts) — your highest-scoring prawn!
             </div>
           ) : null}
 
           {review.blockingReasons.length > 0 ? (
             <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-3.5 text-xs text-amber-950">
-              <p className="font-semibold">Before you can submit:</p>
+              <p className="font-semibold">Almost ready! Just finish this first:</p>
               <ul className="mt-1 list-disc space-y-1 pl-4">
                 {review.blockingReasons.map((r) => (
                   <li key={r}>{r}</li>
@@ -813,12 +813,12 @@ export function JudgeWorkflowClient({
           <PendingButton
             type="button"
             pending={isPending}
-            pendingLabel="Submitting Scorecard…"
+            pendingLabel="Locking in scores…"
             disabled={!review.canSubmit}
             onClick={handleSubmitScorecard}
             className="w-full rounded-xl bg-emerald-600 px-4 py-3.5 text-base font-bold text-white shadow-xs transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            Submit Final Scorecard
+            🔒 Lock In My Scores! 🎉
           </PendingButton>
         </section>
       )}

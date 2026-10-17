@@ -46,13 +46,13 @@ async function JudgeSessionContent({
     return (
       <div className="mx-auto max-w-sm rounded-2xl border border-rose-200 bg-white p-6 text-center shadow-xs">
         <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-rose-100 text-2xl">
-          🔒
+          🤔
         </div>
         <h1 className="mt-4 text-xl font-bold text-slate-900">
-          Invite Link Not Valid
+          Hmm, That Link Didn&apos;t Work 🤔
         </h1>
         <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
-          This Judge Invite Link is invalid or has been replaced. Please ask the Host for your latest link on WhatsApp.
+          This judging link is old or doesn&apos;t exist anymore. Ask the Host to send your fresh link on WhatsApp! 💬
         </p>
       </div>
     )
@@ -62,17 +62,17 @@ async function JudgeSessionContent({
     return (
       <div className="mx-auto max-w-sm rounded-2xl border border-amber-200 bg-white p-6 text-center shadow-xs">
         <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-100 text-2xl">
-          ⏳
+          🦐
         </div>
         <h1 className="mt-4 text-xl font-bold text-slate-900">
-          Judging Not Open Yet
+          Hold Your Prawns! ⏳
         </h1>
         <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
-          Hi <strong>{sessionPayload.judge?.name}</strong>!{' '}
+          Hey <strong>{sessionPayload.judge?.name}</strong>! 👋{' '}
           <strong>
             {sessionPayload.competition?.name} ({sessionPayload.competition?.year})
           </strong>{' '}
-          is still being prepared by the Host. Reopen this link once Judging begins.
+          isn&apos;t open for judging just yet. The peelers are still hard at work — tap this link again once the Host says &ldquo;Go!&rdquo; 🎉
         </p>
       </div>
     )
@@ -82,17 +82,17 @@ async function JudgeSessionContent({
     return (
       <div className="mx-auto max-w-sm rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-xs">
         <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-100 text-2xl">
-          🦐
+          🏆
         </div>
         <h1 className="mt-4 text-xl font-bold text-slate-900">
-          Thanks, Judging is Closed
+          That&apos;s a Wrap! 🎉
         </h1>
         <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
-          Thank you, <strong>{sessionPayload.judge?.name}</strong>! Judging for{' '}
+          Thanks for judging, <strong>{sessionPayload.judge?.name}</strong>! 🙌 Voting for{' '}
           <strong>
             {sessionPayload.competition?.name} ({sessionPayload.competition?.year})
           </strong>{' '}
-          has now closed.
+          is now closed. Time to find out who peeled the champion prawn! 🦐👑
         </p>
       </div>
     )

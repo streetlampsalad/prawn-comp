@@ -438,15 +438,18 @@ describe('calculateCompetitionResults (Issues #13, #17)', () => {
   })
 })
 
-describe('WhatsApp and anonymous storage helpers (Issues #5, #7)', () => {
-  it('builds wa.me URLs with or without a phone number', () => {
+describe('WhatsApp and anonymous storage helpers (Issues #5, #7, #27, #30)', () => {
+  it('builds playful, emoji-friendly WhatsApp messages and wa.me URLs with or without a phone number', () => {
     const msg = buildDefaultWhatsAppMessage({
       judgeName: 'Grandpa',
       competitionName: 'Christmas Prawns',
       competitionYear: 2026,
       inviteUrl: 'https://prawn-comp.vercel.app/judge/tok123',
+      deadline: '2026-12-25T05:00:00Z',
     })
-    expect(msg).toContain('Grandpa')
+    expect(msg).toContain("G'day Grandpa! 🦐🎉")
+    expect(msg).toContain('Christmas Prawns (2026)')
+    expect(msg).toContain('crown your Top Pick')
     expect(msg).toContain('https://prawn-comp.vercel.app/judge/tok123')
 
     expect(buildWhatsAppInviteUrl({ phone: '+61 412 345 678', message: 'Hello' })).toBe(

@@ -543,13 +543,13 @@ export function evaluateJudgeScorecardReview(params: {
   if (!allPrawnsComplete) {
     const incompleteCount = sorted.filter((s) => !s.isComplete).length
     blockingReasons.push(
-      `Score every Criterion for all Prawns (${incompleteCount} Prawn${
+      `Finish scoring all the prawns first! (${incompleteCount} prawn${
         incompleteCount === 1 ? '' : 's'
-      } still incomplete).`
+      } still need${incompleteCount === 1 ? 's' : ''} scores.)`
     )
   } else if (requiresTopPickChoice && !resolvedTopPickPrawnId) {
     blockingReasons.push(
-      'Two or more Prawns are tied for your highest Judge Total. Choose one as your Top Pick below.'
+      "You've got a tie at the top! Tap your #1 favourite prawn above to break the tie."
     )
   }
 
@@ -797,14 +797,14 @@ export function buildDefaultWhatsAppMessage(params: {
   deadline?: string | null
 }): string {
   const deadlineLine = params.deadline
-    ? `\nPlease submit your Scorecard by ${new Date(params.deadline).toLocaleDateString('en-AU', {
+    ? `\n⏰ Try to get your scores in by ${new Date(params.deadline).toLocaleDateString('en-AU', {
         day: 'numeric',
         month: 'short',
         year: 'numeric',
-      })}.`
+      })}!`
     : ''
 
-  return `Hi ${params.judgeName}! 🦐 You've been invited to judge ${params.competitionName} (${params.competitionYear}).\n\nOpen your private Judge Invite Link to read the Rules and score the Prawns:${deadlineLine}\n${params.inviteUrl}`
+  return `G'day ${params.judgeName}! 🦐🎉\n\nYou're an official Judge for ${params.competitionName} (${params.competitionYear})! 🏆\n\nTap your secret Judge link below to check out the prawns, score each one out of 10, and crown your Top Pick:${deadlineLine}\n${params.inviteUrl}`
 }
 
 /**
