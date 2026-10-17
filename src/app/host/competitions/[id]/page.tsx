@@ -3,6 +3,7 @@ import { headers } from 'next/headers'
 import { notFound } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { resolveSiteOrigin } from '@/lib/site-url'
+import { hasGeminiApiKey } from '@/lib/gemini/adapter'
 import { CompetitionDetailClient } from './competition-detail-client'
 import type {
   Competition,
@@ -43,7 +44,7 @@ async function CompetitionDetailData({
     supabase
       .from('competitions')
       .select(
-        'id, name, year, deadline, rules, stage, welcome_banner_path, created_at'
+        'id, name, year, deadline, rules, stage, welcome_banner_path, ai_judge_enabled, ai_judge_count_in_results, active_ai_verdict_id, ai_last_model_id, created_at'
       )
       .eq('id', id)
       .single(),
@@ -150,6 +151,7 @@ async function CompetitionDetailData({
       scores={(scoresData ?? []) as ScoreRecord[]}
       comments={(commentsData ?? []) as PrawnCommentRecord[]}
       siteOrigin={siteOrigin}
+      geminiApiKeyConfigured={hasGeminiApiKey()}
     />
   )
 }

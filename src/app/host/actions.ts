@@ -1284,3 +1284,51 @@ export async function submitHostBehalfScorecardAction(params: {
   revalidatePath(`/host/competitions/${params.competitionId}/judges/${judge.id}/scorecard`)
   return { ok: true }
 }
+
+// ============================================================================
+// Issue #32: AI Judge foundation — toggle AI Judge on/off
+// ============================================================================
+
+export async function toggleAiJudgeEnabledAction(formData: FormData) {
+  const { hasGeminiApiKey } = await import('@/lib/gemini/adapter')
+  const supabase = await requireHostClient()
+  const competitionId = String(formData.get('competition_id') ?? '').trim()
+  const enabled = formData.get('enabled') === 'true'
+
+  if (enabled && !hasGeminiApiKey()) {
+    return {
+      ok: false,
+      error:
+        'No Gemini API key is configured. Add GEMINI_API_KEY to .env.local or Vercel Environment Variables before enabling the AI Judge.',
+    }
+  }
+
+  const { data: comp } = await supabase
+    .from('competitions')
+    .select('stage')
+    .eq('id', competitionId)
+    .single()
+
+  if (!comp) {
+    return { ok: false, error: 'Competition not found.' }
+  }
+  if (comp.stage === 'closed') {
+    return {
+      ok: false,
+      error: 'AI Judge settings are locked while the Competition is Closed.',
+    }
+  }
+
+  const { error } = await supabase
+    .from('competitions')
+    .update({ ai_judge_enabled: enabled })
+    .eq('id', competitionId)
+
+  if (error) {
+    return { ok: false, error: error.message }
+  }
+
+  revalidatePath(`/host/competitions/${competitionId}`)
+  return { ok: true }
+}
+

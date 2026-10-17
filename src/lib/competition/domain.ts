@@ -6,6 +6,40 @@ export interface Peeler {
   created_at?: string
 }
 
+export type AiVerdictStatus = 'running' | 'succeeded' | 'failed'
+
+export interface AiVerdictScore {
+  id?: string
+  verdict_id: string
+  competition_id?: string
+  prawn_id: string
+  criterion_id: string
+  value: number
+}
+
+export interface AiVerdictComment {
+  id?: string
+  verdict_id: string
+  competition_id?: string
+  prawn_id: string
+  comment: string
+}
+
+export interface AiVerdict {
+  id: string
+  competition_id: string
+  model_id: string
+  status: AiVerdictStatus
+  gemini_interaction_id: string | null
+  started_at: string
+  finished_at: string | null
+  tokens_used: number | null
+  error_message: string | null
+  overall_commentary: string | null
+  top_pick_prawn_id: string | null
+  created_at?: string
+}
+
 export interface Competition {
   id: string
   name: string
@@ -15,6 +49,10 @@ export interface Competition {
   stage: CompetitionStage
   welcome_banner_path?: string | null
   welcome_banner_url?: string | null
+  ai_judge_enabled?: boolean
+  ai_judge_count_in_results?: boolean
+  active_ai_verdict_id?: string | null
+  ai_last_model_id?: string | null
   created_at?: string
 }
 

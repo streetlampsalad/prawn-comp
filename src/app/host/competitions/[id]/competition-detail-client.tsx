@@ -32,6 +32,7 @@ import {
   replaceJudgeAction,
   revertToSetupAction,
   startJudgingAction,
+  toggleAiJudgeEnabledAction,
   toggleDisqualifyPrawnAction,
   toggleExcludeScorecardAction,
   updateCompetitionDetailsAction,
@@ -139,6 +140,7 @@ export function CompetitionDetailClient({
   scores,
   comments,
   siteOrigin,
+  geminiApiKeyConfigured = false,
 }: {
   competition: Competition
   peelers: Peeler[]
@@ -148,6 +150,7 @@ export function CompetitionDetailClient({
   scores: ScoreRecord[]
   comments: PrawnCommentRecord[]
   siteOrigin: string
+  geminiApiKeyConfigured?: boolean
 }) {
   const isSetup = competition.stage === 'setup'
   const isJudging = competition.stage === 'judging'
@@ -885,6 +888,73 @@ export function CompetitionDetailClient({
                 : 'Upload Banner'}
             </PendingButton>
           </form>
+        </div>
+
+        {/* 🤖 AI Judge Switch (Issue #32 — editable during Setup or Judging) */}
+        <div className="mt-5 border-t border-slate-100 pt-4">
+          <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+            <div>
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm font-bold text-slate-900">
+                  🤖 AI Judge (&ldquo;Judge Robo-Prawn&rdquo;)
+                </h2>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                    competition.ai_judge_enabled
+                      ? 'bg-emerald-100 text-emerald-900'
+                      : 'bg-slate-100 text-slate-700'
+                  }`}
+                >
+                  {competition.ai_judge_enabled ? 'Enabled' : 'Off'}
+                </span>
+              </div>
+              <p className="mt-0.5 text-xs text-slate-600">
+                Let Judge Robo-Prawn score every Prawn blind from Prawn Labels, photos, videos, Criteria, and Rules.
+              </p>
+            </div>
+
+            <PendingButton
+              type="button"
+              role="switch"
+              aria-checked={Boolean(competition.ai_judge_enabled)}
+              pending={isActionPending('toggle-ai-judge')}
+              disabled={!geminiApiKeyConfigured || isClosed || isPending}
+              pendingLabel={
+                competition.ai_judge_enabled ? 'Turning off…' : 'Turning on…'
+              }
+              onClick={() => {
+                const fd = new FormData()
+                fd.set('competition_id', competition.id)
+                fd.set(
+                  'enabled',
+                  competition.ai_judge_enabled ? 'false' : 'true'
+                )
+                runAction(
+                  'toggle-ai-judge',
+                  () => toggleAiJudgeEnabledAction(fd),
+                  competition.ai_judge_enabled
+                    ? '🤖 AI Judge turned off.'
+                    : '🤖 AI Judge enabled!'
+                )
+              }}
+              className={`shrink-0 rounded-xl px-4 py-2 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                competition.ai_judge_enabled
+                  ? 'border border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
+                  : 'bg-amber-600 text-white hover:bg-amber-700'
+              }`}
+            >
+              {competition.ai_judge_enabled
+                ? 'Turn Off AI Judge'
+                : 'Turn On AI Judge'}
+            </PendingButton>
+          </div>
+
+          {!geminiApiKeyConfigured ? (
+            <p className="mt-2 rounded-xl border border-amber-200 bg-amber-50/80 px-3 py-2 text-xs text-amber-950">
+              ⚠️ <strong>No Gemini API key configured:</strong> Add{' '}
+              <code>GEMINI_API_KEY</code> to <code>.env.local</code> or your Vercel project environment variables to enable Judge Robo-Prawn.
+            </p>
+          ) : null}
         </div>
 
         {/* Stage Transition Banner */}
