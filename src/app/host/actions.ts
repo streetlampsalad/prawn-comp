@@ -1332,3 +1332,54 @@ export async function toggleAiJudgeEnabledAction(formData: FormData) {
   return { ok: true }
 }
 
+// ============================================================================
+// Issue #33: AI Judge model picker — live model list & save model selection
+// ============================================================================
+
+export async function listAiJudgeModelsAction() {
+  await requireHostClient()
+  const { listJudgeCapableModels } = await import('@/lib/gemini/adapter')
+  return listJudgeCapableModels()
+}
+
+export async function saveAiJudgeModelSelectionAction(formData: FormData) {
+  const supabase = await requireHostClient()
+  const competitionId = String(formData.get('competition_id') ?? '').trim()
+  const modelId = String(formData.get('model_id') ?? '')
+    .replace(/^models\//i, '')
+    .trim()
+
+  if (!modelId) {
+    return { ok: false, error: 'Please select a Gemini model.' }
+  }
+
+  const { data: comp } = await supabase
+    .from('competitions')
+    .select('stage')
+    .eq('id', competitionId)
+    .single()
+
+  if (!comp) {
+    return { ok: false, error: 'Competition not found.' }
+  }
+  if (comp.stage === 'closed') {
+    return {
+      ok: false,
+      error: 'AI Judge settings are locked while the Competition is Closed.',
+    }
+  }
+
+  const { error } = await supabase
+    .from('competitions')
+    .update({ ai_last_model_id: modelId, ai_judge_enabled: true })
+    .eq('id', competitionId)
+
+  if (error) {
+    return { ok: false, error: error.message }
+  }
+
+  revalidatePath(`/host/competitions/${competitionId}`)
+  return { ok: true }
+}
+
+

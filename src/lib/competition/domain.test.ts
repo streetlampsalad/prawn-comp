@@ -6,11 +6,13 @@ import {
   computeJudgeProgress,
   evaluateJudgeScorecardReview,
   evaluateStartJudgingChecklist,
+  filterAndSortJudgeCapableModels,
   generateAnonymousStoragePath,
   generatePrawnLabels,
   generateWelcomeBannerStoragePath,
   getAvailablePrawnLabels,
   resolveInitialCompetitionSetup,
+  selectDefaultJudgeModel,
   sortPrawnsByLabel,
   STARTER_SET,
   suggestNextFreeLabel,
@@ -477,3 +479,124 @@ describe('WhatsApp and anonymous storage helpers (Issues #5, #7, #27, #30)', () 
     expect(bannerPath).toBe('comp-1/banner/banner-uuid-123.jpg')
   })
 })
+
+describe('AI Judge model filter and default selection (Issue #33)', () => {
+  const sampleModelsList = [
+    {
+      name: 'models/gemini-3.8-flash-tts',
+      displayName: 'Gemini 3.8 Flash TTS',
+      description: 'Expressive text-to-speech model',
+      inputTokenLimit: 32_000,
+      supportedActions: ['generateContent'],
+    },
+    {
+      name: 'models/gemini-nano-banana-2.1',
+      displayName: 'Gemini Nano Banana 2.1',
+      description: 'Conversational image generation and editing',
+      inputTokenLimit: 131_072,
+      supportedActions: ['generateContent'],
+    },
+    {
+      name: 'models/gemini-3-pro-image',
+      displayName: 'Nano Banana Pro',
+      description: 'High quality image generation',
+      inputTokenLimit: 65_536,
+      supportedActions: ['generateContent'],
+    },
+    {
+      name: 'models/gemini-embedding-2',
+      displayName: 'Gemini Embedding 2',
+      description: 'Multimodal embeddings',
+      inputTokenLimit: 8_192,
+      supportedActions: ['embedContent'],
+    },
+    {
+      name: 'models/gemini-3.8-live',
+      displayName: 'Gemini 3.8 Live',
+      description: 'Bidirectional voice and video streaming',
+      inputTokenLimit: 1_048_576,
+      supportedActions: ['bidiGenerateContent'],
+    },
+    {
+      name: 'models/gemini-3.5-transcribe',
+      displayName: 'Gemini 3.5 Transcribe',
+      description: 'Fast speech-to-text transcription',
+      inputTokenLimit: 1_048_576,
+      supportedActions: ['generateContent'],
+    },
+    {
+      name: 'models/gemini-omni-1.1-flash',
+      displayName: 'Gemini Omni 1.1 Flash',
+      description: 'Generative video editing and video creation',
+      inputTokenLimit: 1_048_576,
+      supportedActions: ['generateContent'],
+    },
+    {
+      name: 'models/gemma-4-31b-it',
+      displayName: 'Gemma 4 31B IT',
+      description: 'Open weights Gemma model',
+      inputTokenLimit: 128_000,
+      supportedActions: ['generateContent'],
+    },
+    {
+      name: 'models/gemini-3.5-flash-lite',
+      displayName: 'Gemini 3.5 Flash-Lite',
+      description: 'Fastest, lowest-cost 3.5 model',
+      inputTokenLimit: 1_048_576,
+      supportedActions: ['generateContent'],
+    },
+    {
+      name: 'models/gemini-3.8-flash',
+      displayName: 'Gemini 3.8 Flash',
+      description: 'Fast, balanced multimodal performance',
+      inputTokenLimit: 1_048_576,
+      supportedActions: ['generateContent'],
+    },
+    {
+      name: 'models/gemini-4-argon',
+      displayName: 'Gemini 4 Argon',
+      description: 'Most powerful model for complex reasoning',
+      inputTokenLimit: 1_048_576,
+      supportedActions: ['generateContent'],
+    },
+    {
+      name: 'models/gemini-3.1-flash-lite',
+      displayName: 'Gemini 3.1 Flash-Lite',
+      description: 'Cost-efficient lightweight model',
+      inputTokenLimit: 500_000,
+      supportedActions: ['generateContent'],
+    },
+  ]
+
+  it('keeps only judge-capable Gemini models and sorts newest first with formatted context size', () => {
+    const models = filterAndSortJudgeCapableModels(sampleModelsList)
+    expect(models.map((m) => m.id)).toEqual([
+      'gemini-4-argon',
+      'gemini-3.8-flash',
+      'gemini-3.5-flash-lite',
+      'gemini-3.1-flash-lite',
+    ])
+    expect(models[0]).toMatchObject({
+      id: 'gemini-4-argon',
+      displayName: 'Gemini 4 Argon',
+      contextSizeLabel: '1M tokens',
+    })
+    expect(models[3].contextSizeLabel).toBe('500k tokens')
+  })
+
+  it('pre-selects the last-used model when available, or the latest Flash model on first use', () => {
+    const models = filterAndSortJudgeCapableModels(sampleModelsList)
+    expect(selectDefaultJudgeModel(models, null)).toBe('gemini-3.8-flash')
+    expect(selectDefaultJudgeModel(models, 'gemini-4-argon')).toBe(
+      'gemini-4-argon'
+    )
+    expect(selectDefaultJudgeModel(models, 'models/gemini-3.5-flash-lite')).toBe(
+      'gemini-3.5-flash-lite'
+    )
+    // Unknown last-used model falls back to latest Flash
+    expect(selectDefaultJudgeModel(models, 'gemini-99-nonexistent')).toBe(
+      'gemini-3.8-flash'
+    )
+  })
+})
+

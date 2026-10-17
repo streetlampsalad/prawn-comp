@@ -883,3 +883,176 @@ export function generateWelcomeBannerStoragePath(params: {
   return `${params.competitionId}/banner/${params.randomId}.${ext}`
 }
 
+// ============================================================================
+// Issue #33: AI Judge model picker — pure filter, sort, and default selection
+// ============================================================================
+
+export interface RawGeminiModel {
+  name?: string | null
+  displayName?: string | null
+  description?: string | null
+  inputTokenLimit?: number | null
+  supportedActions?: string[] | null
+  version?: string | null
+}
+
+export interface JudgeCapableModel {
+  id: string
+  displayName: string
+  description: string
+  inputTokenLimit: number | null
+  contextSizeLabel: string
+}
+
+function formatContextSizeLabel(limit: number | null | undefined): string {
+  if (!limit || limit <= 0) return 'Standard context'
+  if (limit >= 1_000_000) {
+    const millions = Math.round((limit / 1_000_000) * 10) / 10
+    return `${millions}M tokens`
+  }
+  if (limit >= 1_000) {
+    return `${Math.round(limit / 1_000)}k tokens`
+  }
+  return `${limit} tokens`
+}
+
+function extractModelVersionScore(id: string): number {
+  const match = id.match(/^gemini-(\d+(?:\.\d+)?)/i)
+  if (!match) return 0
+  const parsed = Number.parseFloat(match[1])
+  return Number.isFinite(parsed) ? parsed : 0
+}
+
+function extractModelTierRank(id: string): number {
+  const lower = id.toLowerCase()
+  if (lower.includes('argon') || lower.includes('ultra')) return 4
+  if (lower.includes('pro')) return 3
+  if (lower.includes('flash') && !lower.includes('lite')) return 2
+  if (lower.includes('flash-lite') || lower.includes('lite')) return 1
+  return 0
+}
+
+/**
+ * Pure filter and sort for Gemini `models.list` output (Issue #33).
+ * Keeps multimodal content-generation Gemini models and drops speech/TTS,
+ * image generation, embedding, live, audio/transcribe, Omni video generation, and Gemma.
+ * Sorts newest version first.
+ */
+export function filterAndSortJudgeCapableModels(
+  rawModels: RawGeminiModel[]
+): JudgeCapableModel[] {
+  const seenIds = new Set<string>()
+  const filtered: JudgeCapableModel[] = []
+
+  for (const raw of rawModels) {
+    const rawName = (raw.name ?? '').trim()
+    if (!rawName) continue
+
+    const id = rawName.replace(/^models\//i, '').trim()
+    if (!id || seenIds.has(id)) continue
+
+    const lowerId = id.toLowerCase()
+    const lowerDisplay = (raw.displayName ?? '').toLowerCase()
+
+    // Must be a Gemini family model (excludes gemma, imagen, veo, lyria, aqa, etc.)
+    if (!lowerId.startsWith('gemini-')) continue
+    if (lowerId.includes('gemma') || lowerDisplay.includes('gemma')) continue
+
+    // If supportedActions is populated, require content generation support
+    if (Array.isArray(raw.supportedActions) && raw.supportedActions.length > 0) {
+      const canGenerate = raw.supportedActions.some(
+        (action) =>
+          action === 'generateContent' ||
+          action === 'createInteraction' ||
+          action === 'generate'
+      )
+      if (!canGenerate) continue
+    }
+
+    // Drop unsuitable specialized models:
+    // - speech / TTS
+    // - image generation (nano-banana, -image, imagen)
+    // - embeddings
+    // - live / bidirectional audio / transcription
+    // - Omni video generation
+    // - computer-use / robotics
+    const excludedIdPattern =
+      /(?:^|-)(?:tts|speech|image|imagen|nano-banana|embedding|embeddings|live|transcribe|audio|native-audio|omni|gemma|robotics|computer-use|learnlm|aqa)(?:-|$)/i
+    if (excludedIdPattern.test(lowerId)) continue
+
+    if (
+      lowerDisplay.includes('tts') ||
+      lowerDisplay.includes('text-to-speech') ||
+      lowerDisplay.includes('embedding') ||
+      lowerDisplay.includes('nano banana') ||
+      lowerDisplay.includes('image generation') ||
+      lowerDisplay.includes('transcribe') ||
+      lowerDisplay.includes('omni')
+    ) {
+      continue
+    }
+
+    seenIds.add(id)
+    const inputTokenLimit =
+      typeof raw.inputTokenLimit === 'number' && raw.inputTokenLimit > 0
+        ? raw.inputTokenLimit
+        : null
+
+    filtered.push({
+      id,
+      displayName: (raw.displayName ?? '').trim() || id,
+      description:
+        (raw.description ?? '').trim() ||
+        'Multimodal Gemini model for photo and video judging.',
+      inputTokenLimit,
+      contextSizeLabel: formatContextSizeLabel(inputTokenLimit),
+    })
+  }
+
+  return filtered.sort((a, b) => {
+    const vDiff = extractModelVersionScore(b.id) - extractModelVersionScore(a.id)
+    if (vDiff !== 0) return vDiff
+
+    const tierDiff = extractModelTierRank(b.id) - extractModelTierRank(a.id)
+    if (tierDiff !== 0) return tierDiff
+
+    const aPreview = a.id.includes('preview') || a.id.includes('exp') ? 1 : 0
+    const bPreview = b.id.includes('preview') || b.id.includes('exp') ? 1 : 0
+    if (aPreview !== bPreview) return aPreview - bPreview
+
+    return a.id.localeCompare(b.id)
+  })
+}
+
+/**
+ * Selects the default model for the AI Judge model picker (Issue #33):
+ * - Pre-selects `lastUsedModelId` if it exists in the available list
+ * - Otherwise selects the latest non-lite Flash model (or any Flash model)
+ * - Falls back to the first model in the sorted list
+ */
+export function selectDefaultJudgeModel(
+  models: JudgeCapableModel[],
+  lastUsedModelId?: string | null
+): string {
+  if (models.length === 0) return ''
+
+  if (lastUsedModelId) {
+    const normalizedLast = lastUsedModelId.replace(/^models\//i, '').trim()
+    const match = models.find((m) => m.id === normalizedLast)
+    if (match) return match.id
+  }
+
+  const latestStandardFlash = models.find(
+    (m) =>
+      m.id.toLowerCase().includes('flash') &&
+      !m.id.toLowerCase().includes('lite')
+  )
+  if (latestStandardFlash) return latestStandardFlash.id
+
+  const anyFlash = models.find((m) => m.id.toLowerCase().includes('flash'))
+  if (anyFlash) return anyFlash.id
+
+  return models[0].id
+}
+
+
