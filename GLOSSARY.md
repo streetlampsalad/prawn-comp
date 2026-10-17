@@ -1,0 +1,132 @@
+# Prawn Peeling Judging
+
+A family prawn peeling competition in which each person peels one prawn, and independently nominated judges score the anonymised prawns from photos and videos.
+
+## Language
+
+### People
+
+**Host**:
+The single person who runs every competition, sets up prawns and judges, and is the only one who sees peelers and results.
+_Avoid_: Admin, organiser, owner
+
+**Peeler**:
+A family member who may take part across many competitions; in any competition they enter, they peel exactly one prawn and nominate exactly one judge.
+_Avoid_: Participant, contestant, competitor, entrant
+
+**Judge**:
+A person invited to score every prawn in a single competition without knowing who peeled it.
+_Avoid_: Reviewer, voter, scorer
+
+**Nominated Judge**:
+A judge chosen by exactly one peeler in that competition; no judge can be nominated by more than one peeler.
+_Avoid_: Peeler's judge, sponsored judge
+
+**Bonus Judge**:
+A judge added by the host whom no peeler nominated.
+_Avoid_: Extra judge, guest judge, wildcard
+
+**Nominator**:
+The peeler who chose a nominated judge; it has no effect on scoring.
+_Avoid_: Sponsor, referrer
+
+### Competition
+
+**Competition**:
+One yearly edition of the prawn peeling contest, made up of its prawns, judges, criteria and rules.
+_Avoid_: Event, contest, round, year
+
+**Prawn**:
+A single peeled prawn entered into a competition by one peeler, presented to judges anonymously through its media.
+_Avoid_: Entry, submission, item
+
+**Prawn Label**:
+The anonymous name a prawn is shown under (e.g. "Prawn C"), identical for every judge within a competition.
+_Avoid_: Prawn number, code, alias
+
+**Media**:
+The photos and videos of a prawn that judges assess it from.
+_Avoid_: Assets, attachments, files
+
+**Rules**:
+The host-written guidance for a competition that every judge must read and confirm before scoring.
+_Avoid_: Instructions, guidelines, brief
+
+**Criterion**:
+One aspect of a prawn that judges score separately (e.g. Cleanliness), defined per competition.
+_Avoid_: Category, metric, dimension
+
+**Weight**:
+How much a criterion counts towards a total relative to the others; 1 unless the host says otherwise.
+_Avoid_: Multiplier, importance
+
+**Deadline**:
+An optional, advisory date by which judges are asked to submit; it never closes judging by itself.
+_Avoid_: Due date, cutoff
+
+### Stages
+
+**Setup**:
+The stage in which the host prepares a competition and invite links do not yet work.
+_Avoid_: Draft, preparation
+
+**Judging**:
+The stage in which invite links work and judges score; prawns, criteria and rules are locked.
+_Avoid_: Open, live, active
+
+**Closed**:
+The final stage, entered when the host ends judging; no more scoring and results are final.
+_Avoid_: Finished, complete, archived
+
+### Scoring
+
+**Invite Link**:
+A unique, judge-specific link the host sends that gives that judge access to score the competition; it can be revoked and replaced.
+_Avoid_: Judge URL, access link, token
+
+**Score**:
+A single judge's 1–10 mark for one prawn on one criterion.
+_Avoid_: Rating, mark, vote, points
+
+**Scorecard**:
+Everything one judge has recorded for a competition: their scores, comments and top pick; may be entered by the host on a judge's behalf.
+_Avoid_: Ballot, response, judgement
+
+**Top Pick**:
+The prawn with a judge's highest judge total; when several prawns tie for that highest total, the judge must choose one of them before submitting. Used to break ties in final score.
+_Avoid_: Favourite, first-place vote
+
+**Submission**:
+The act of a judge finalising their scorecard, which locks it unless the host reopens it.
+_Avoid_: Completion, finalisation
+
+**Judge Status**:
+Where a judge is up to: Not opened, In progress, or Submitted.
+_Avoid_: Progress, state
+
+### Results
+
+**Judge Total**:
+One judge's weighted sum of scores across all criteria for one prawn.
+_Avoid_: Subtotal, prawn score
+
+**Final Score**:
+A prawn's judge totals averaged across all submitted, non-excluded scorecards; what the ranking is based on.
+_Avoid_: Overall score, result, grand total
+
+**Ranking**:
+The order of non-disqualified prawns by final score, revealing each prawn's peeler to the host.
+_Avoid_: Leaderboard, standings, results table
+
+**Disqualified**:
+A prawn the host has removed from the ranking while keeping its scores; reversible.
+_Avoid_: Removed, deleted, withdrawn
+
+**Excluded Scorecard**:
+A submitted scorecard the host has left out of final scores and top-pick counts while keeping it; reversible.
+_Avoid_: Discarded, rejected, deleted
+
+**Reveal**:
+A full-screen, last-to-first presentation of the ranking for sharing with the family.
+_Avoid_: Ceremony, presentation, slideshow
+
