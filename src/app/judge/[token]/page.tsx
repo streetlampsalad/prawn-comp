@@ -4,7 +4,12 @@ import {
   JudgeWorkflowClient,
   type JudgeSessionPrawn,
 } from './judge-workflow-client'
-import type { Criterion, PrawnMedia, ScoreRecord } from '@/lib/competition/domain'
+import {
+  sortPrawnsByLabel,
+  type Criterion,
+  type PrawnMedia,
+  type ScoreRecord,
+} from '@/lib/competition/domain'
 
 function createAnonJudgeSupabase(token: string) {
   return createSupabaseClient(
@@ -119,14 +124,16 @@ async function JudgeSessionContent({
     }
   }
 
-  const prawnsWithSignedUrls: JudgeSessionPrawn[] = rawPrawns.map((p) => ({
-    id: p.id,
-    label: p.label,
-    media: (p.media ?? []).map((m) => ({
-      ...m,
-      signed_url: signedUrlByPath.get(m.storage_path),
-    })),
-  }))
+  const prawnsWithSignedUrls: JudgeSessionPrawn[] = sortPrawnsByLabel(
+    rawPrawns.map((p) => ({
+      id: p.id,
+      label: p.label,
+      media: (p.media ?? []).map((m) => ({
+        ...m,
+        signed_url: signedUrlByPath.get(m.storage_path),
+      })),
+    }))
+  )
 
   return (
     <JudgeWorkflowClient

@@ -262,6 +262,23 @@ export function validatePrawnLabel(
 }
 
 /**
+ * Sorts Prawns in alphabetical order by Prawn Label ('A', 'B', 'C'…) so every Judge
+ * scores Prawns in the same alphabetical plate order (Issue #29).
+ */
+export function sortPrawnsByLabel<
+  T extends { label?: string | null | undefined },
+>(prawns: readonly T[]): T[] {
+  return [...prawns].sort((a, b) => {
+    const labelA = (a.label ?? '').trim().toUpperCase()
+    const labelB = (b.label ?? '').trim().toUpperCase()
+    if (!labelA && !labelB) return 0
+    if (!labelA) return 1
+    if (!labelB) return -1
+    return labelA.localeCompare(labelB)
+  })
+}
+
+/**
  * Evaluates all preconditions before a Competition can move from Setup to Judging (Issues #8, #26).
  */
 export function evaluateStartJudgingChecklist(params: {

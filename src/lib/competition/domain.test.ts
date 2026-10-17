@@ -10,6 +10,7 @@ import {
   generatePrawnLabels,
   getAvailablePrawnLabels,
   resolveInitialCompetitionSetup,
+  sortPrawnsByLabel,
   STARTER_SET,
   suggestNextFreeLabel,
   validatePrawnLabel,
@@ -101,6 +102,23 @@ describe('Host-chosen Prawn Labels (Issue #26)', () => {
       valid: false,
       normalized: 'B',
     })
+  })
+
+  it('sorts Prawns in alphabetical order by Prawn Label (A, B, C…) for Judge scoring (Issue #29)', () => {
+    const unsorted = [
+      { id: 'p-d', label: 'D' },
+      { id: 'p-a', label: 'A' },
+      { id: 'p-c', label: 'C' },
+      { id: 'p-b', label: 'B' },
+    ]
+    expect(sortPrawnsByLabel(unsorted).map((p) => p.label)).toEqual([
+      'A',
+      'B',
+      'C',
+      'D',
+    ])
+    // Ensure input is not mutated
+    expect(unsorted.map((p) => p.label)).toEqual(['D', 'A', 'C', 'B'])
   })
 })
 

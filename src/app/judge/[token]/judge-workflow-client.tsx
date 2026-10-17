@@ -12,6 +12,7 @@ import {
 import {
   computeJudgeProgress,
   evaluateJudgeScorecardReview,
+  sortPrawnsByLabel,
   type Criterion,
   type PrawnMedia,
   type ScoreRecord,
@@ -44,7 +45,7 @@ export function JudgeWorkflowClient({
   competition,
   judge,
   criteria,
-  prawns,
+  prawns: rawPrawns,
   initialScores,
   initialComments,
 }: {
@@ -69,6 +70,7 @@ export function JudgeWorkflowClient({
   initialScores: ScoreRecord[]
   initialComments: { prawn_id: string; comment: string }[]
 }) {
+  const prawns = sortPrawnsByLabel(rawPrawns)
   const [rulesConfirmed, setRulesConfirmed] = useState(
     Boolean(judge.rules_confirmed_at)
   )
@@ -486,14 +488,19 @@ export function JudgeWorkflowClient({
 
       {viewMode === 'prawn' && currentPrawn ? (
         <section className="space-y-5 rounded-2xl border border-amber-200/80 bg-white p-5 shadow-xs">
-          <div className="flex items-center justify-between">
-            <div>
-              <span className="text-xs font-semibold uppercase tracking-wider text-amber-800">
-                Prawn {activePrawnIndex + 1} of {prawns.length}
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <span className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-amber-600 text-xl font-extrabold text-white shadow-xs">
+                {currentPrawn.label}
               </span>
-              <h1 className="text-2xl font-bold text-slate-900">
-                Prawn {currentPrawn.label}
-              </h1>
+              <div>
+                <span className="text-xs font-semibold uppercase tracking-wider text-amber-800">
+                  Prawn {activePrawnIndex + 1} of {prawns.length} · Plate {currentPrawn.label}
+                </span>
+                <h1 className="text-2xl font-bold text-slate-900">
+                  Prawn {currentPrawn.label}
+                </h1>
+              </div>
             </div>
             <div className="text-right">
               <span className="text-xs text-slate-500">Your Total</span>

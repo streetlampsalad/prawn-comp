@@ -8,7 +8,6 @@ import { isHostEmail } from '@/lib/auth/host'
 import {
   evaluateStartJudgingChecklist,
   resolveInitialCompetitionSetup,
-  shuffleArray,
   suggestNextFreeLabel,
   validatePrawnLabel,
 } from '@/lib/competition/domain'
@@ -944,15 +943,7 @@ export async function startJudgingAction(formData: FormData) {
     }
   }
 
-  // Issue #26: Keep Host-chosen Prawn Labels unchanged when Judging starts.
-  const allPrawnIds = prawnsList.map((p) => p.id)
-  for (const judge of judgesData ?? []) {
-    await supabase
-      .from('judges')
-      .update({ prawn_order: shuffleArray(allPrawnIds) })
-      .eq('id', judge.id)
-  }
-
+  // Issues #26 & #29: Keep Host-chosen Prawn Labels unchanged and let every Judge score in alphabetical order (A, B, C...).
   const { error } = await supabase
     .from('competitions')
     .update({ stage: 'judging' })
