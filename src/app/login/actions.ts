@@ -1,0 +1,69 @@
+'use server'
+
+import { headers } from 'next/headers'
+import { redirect } from 'next/navigation'
+import { createClient } from '@/lib/supabase/server'
+import { isHostEmail, normalizeEmail } from '@/lib/auth/host'
+
+export type LoginActionState = {
+  status: 'idle' | 'sent' | 'error'
+  message?: string
+  submittedEmail?: string
+}
+
+export async function requestMagicLink(
+  _prevState: LoginActionState,
+  formData: FormData
+): Promise<LoginActionState> {
+  const rawEmail = formData.get('email')
+  const email = normalizeEmail(typeof rawEmail === 'string' ? rawEmail : '')
+
+  if (!email) {
+    return {
+      status: 'error',
+      message: 'Please enter your email address.',
+    }
+  }
+
+  if (!isHostEmail(email)) {
+    return {
+      status: 'error',
+      message: 'Access denied. Only the registered Host email can sign in.',
+      submittedEmail: email,
+    }
+  }
+
+  const headerStore = await headers()
+  const origin =
+    headerStore.get('origin') ??
+    process.env.NEXT_PUBLIC_SITE_URL ??
+    'http://localhost:3000'
+
+  const supabase = await createClient()
+  const { error } = await supabase.auth.signInWithOtp({
+    email,
+    options: {
+      emailRedirectTo: `${origin}/auth/callback`,
+    },
+  })
+
+  if (error) {
+    return {
+      status: 'error',
+      message: error.message,
+      submittedEmail: email,
+    }
+  }
+
+  return {
+    status: 'sent',
+    message: `We've sent a magic sign-in link to ${email}. Check your inbox and tap the link to enter the Host dashboard.`,
+    submittedEmail: email,
+  }
+}
+
+export async function signOutHost(): Promise<void> {
+  const supabase = await createClient()
+  await supabase.auth.signOut()
+  redirect('/login')
+}
