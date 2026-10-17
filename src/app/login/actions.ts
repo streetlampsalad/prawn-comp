@@ -4,6 +4,7 @@ import { headers } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { isHostEmail, normalizeEmail } from '@/lib/auth/host'
+import { resolveSiteOrigin } from '@/lib/site-url'
 
 export type LoginActionState = {
   status: 'idle' | 'sent' | 'error'
@@ -34,10 +35,11 @@ export async function requestMagicLink(
   }
 
   const headerStore = await headers()
-  const origin =
-    headerStore.get('origin') ??
-    process.env.NEXT_PUBLIC_SITE_URL ??
-    'http://localhost:3000'
+  const origin = resolveSiteOrigin({
+    headerOrigin: headerStore.get('origin'),
+    headerHost: headerStore.get('x-forwarded-host') ?? headerStore.get('host'),
+    headerProto: headerStore.get('x-forwarded-proto'),
+  })
 
   const supabase = await createClient()
   const { error } = await supabase.auth.signInWithOtp({
