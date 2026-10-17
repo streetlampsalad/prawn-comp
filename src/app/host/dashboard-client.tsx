@@ -311,7 +311,7 @@ export function CreateCompetitionCard({
                 onChange={(e) => setCopyFromId(e.target.value)}
                 className="mt-1 block w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-amber-600 focus:outline-none focus:ring-2 focus:ring-amber-600/20"
               >
-                <option value="">Start blank</option>
+                <option value="">Use Starter Set (4 fun criteria &amp; rules)</option>
                 {existingCompetitions.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name} ({c.year})

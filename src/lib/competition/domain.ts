@@ -87,6 +87,75 @@ export interface JudgeProgressStatus {
   totalPrawnsCount: number
 }
 
+export interface StarterCriterion {
+  name: string
+  description: string
+  weight: number
+  sort_order: number
+}
+
+export const STARTER_SET: {
+  rules: string
+  criteria: readonly StarterCriterion[]
+} = {
+  rules:
+    "🦐 Welcome, Judge! Score each prawn 1–10 on every category. You don't know whose prawn is whose, so no favouritism! Look at the photos and videos closely, leave a cheeky comment if you like, and pick your favourite at the end. Have fun!",
+  criteria: [
+    {
+      name: 'Clean as a Whistle',
+      description: 'No shell, legs or bits left behind',
+      weight: 1,
+      sort_order: 0,
+    },
+    {
+      name: 'In One Piece',
+      description: 'No tears or chunks missing',
+      weight: 1,
+      sort_order: 1,
+    },
+    {
+      name: 'De-Veined',
+      description: 'The vein is fully out',
+      weight: 1,
+      sort_order: 2,
+    },
+    {
+      name: 'Plate Appeal',
+      description: 'Presentation, vibes, the overall wow',
+      weight: 1,
+      sort_order: 3,
+    },
+  ],
+}
+
+/**
+ * Resolves initial Competition Rules and Criteria: uses the copied Competition's Rules and Criteria
+ * when copySource is provided, or seeds the Starter Set when no copySource is provided (Issue #25).
+ */
+export function resolveInitialCompetitionSetup(copySource?: {
+  rules: string
+  criteria: { name: string; description: string; weight: number; sort_order: number }[]
+} | null): {
+  rules: string
+  criteria: StarterCriterion[]
+} {
+  if (copySource) {
+    return {
+      rules: copySource.rules ?? '',
+      criteria: copySource.criteria.map((c, idx) => ({
+        name: c.name,
+        description: c.description ?? '',
+        weight: Number(c.weight ?? 1),
+        sort_order: idx,
+      })),
+    }
+  }
+  return {
+    rules: STARTER_SET.rules,
+    criteria: STARTER_SET.criteria.map((c) => ({ ...c })),
+  }
+}
+
 /**
  * Computes Prawn Labels ('A', 'B', ..., 'Z', 'AA', 'AB', ...) for N prawns.
  */

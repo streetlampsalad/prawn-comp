@@ -8,7 +8,45 @@ import {
   evaluateStartJudgingChecklist,
   generateAnonymousStoragePath,
   generatePrawnLabels,
+  resolveInitialCompetitionSetup,
+  STARTER_SET,
 } from './domain'
+
+describe('STARTER_SET (Issue #25)', () => {
+  it('provides 4 starter criteria at weight 1 and non-empty fun starter rules', () => {
+    expect(STARTER_SET.rules.trim().length).toBeGreaterThan(0)
+    expect(STARTER_SET.rules).toContain('Welcome, Judge!')
+    expect(STARTER_SET.criteria).toHaveLength(4)
+    expect(STARTER_SET.criteria.map((c) => c.name)).toEqual([
+      'Clean as a Whistle',
+      'In One Piece',
+      'De-Veined',
+      'Plate Appeal',
+    ])
+    for (const [idx, criterion] of STARTER_SET.criteria.entries()) {
+      expect(criterion.weight).toBe(1)
+      expect(criterion.sort_order).toBe(idx)
+      expect(criterion.description.trim().length).toBeGreaterThan(0)
+    }
+  })
+
+  it('seeds Starter Set when no copy source is chosen, and replaces Starter Set when copying from a previous Competition', () => {
+    const fromStarter = resolveInitialCompetitionSetup(null)
+    expect(fromStarter.rules).toBe(STARTER_SET.rules)
+    expect(fromStarter.criteria).toHaveLength(4)
+
+    const fromCopy = resolveInitialCompetitionSetup({
+      rules: 'Last year custom rules',
+      criteria: [
+        { name: 'Speed', description: 'Fastest peel', weight: 2, sort_order: 5 },
+      ],
+    })
+    expect(fromCopy.rules).toBe('Last year custom rules')
+    expect(fromCopy.criteria).toEqual([
+      { name: 'Speed', description: 'Fastest peel', weight: 2, sort_order: 0 },
+    ])
+  })
+})
 
 describe('generatePrawnLabels', () => {
   it('generates sequential alphabetical Prawn Labels', () => {

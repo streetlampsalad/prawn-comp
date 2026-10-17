@@ -8,6 +8,7 @@ import { isHostEmail } from '@/lib/auth/host'
 import {
   evaluateStartJudgingChecklist,
   generatePrawnLabels,
+  resolveInitialCompetitionSetup,
   shuffleArray,
 } from '@/lib/competition/domain'
 
@@ -127,42 +128,46 @@ export async function createCompetitionAction(formData: FormData) {
     return { ok: false, error: 'Please enter a valid year (2000–2100).' }
   }
 
-  let initialRules = ''
-  let sourceCriteria: {
-    name: string
-    description: string
-    weight: number
-    sort_order: number
-  }[] = []
+  let copySource: {
+    rules: string
+    criteria: {
+      name: string
+      description: string
+      weight: number
+      sort_order: number
+    }[]
+  } | null = null
 
-  // Issue #20: Copy Criteria, Weights and Rules from a previous Competition (never Prawns or Judges)
+  // Issue #20 & #25: Copy Criteria, Weights and Rules from a previous Competition (never Prawns or Judges),
+  // or seed the Starter Set when no copy source is chosen.
   if (copyFromCompetitionId) {
-    const { data: sourceComp } = await supabase
-      .from('competitions')
-      .select('rules')
-      .eq('id', copyFromCompetitionId)
-      .single()
+    const [{ data: sourceComp }, { data: criteriaRows }] = await Promise.all([
+      supabase
+        .from('competitions')
+        .select('rules')
+        .eq('id', copyFromCompetitionId)
+        .single(),
+      supabase
+        .from('criteria')
+        .select('name, description, weight, sort_order')
+        .eq('competition_id', copyFromCompetitionId)
+        .order('sort_order', { ascending: true })
+        .order('created_at', { ascending: true }),
+    ])
 
-    if (sourceComp) {
-      initialRules = sourceComp.rules ?? ''
-    }
-
-    const { data: criteriaRows } = await supabase
-      .from('criteria')
-      .select('name, description, weight, sort_order')
-      .eq('competition_id', copyFromCompetitionId)
-      .order('sort_order', { ascending: true })
-      .order('created_at', { ascending: true })
-
-    if (criteriaRows && criteriaRows.length > 0) {
-      sourceCriteria = criteriaRows.map((c, idx) => ({
+    copySource = {
+      rules: sourceComp?.rules ?? '',
+      criteria: (criteriaRows ?? []).map((c, idx) => ({
         name: c.name,
         description: c.description ?? '',
         weight: Number(c.weight ?? 1),
         sort_order: idx,
-      }))
+      })),
     }
   }
+
+  const { rules: initialRules, criteria: sourceCriteria } =
+    resolveInitialCompetitionSetup(copySource)
 
   const deadlineIso = deadlineRaw ? new Date(deadlineRaw).toISOString() : null
 
