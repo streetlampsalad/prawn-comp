@@ -34,6 +34,7 @@ import {
   replaceJudgeAction,
   revertToSetupAction,
   saveAiJudgeModelSelectionAction,
+  setActiveAiVerdictAction,
   startAiVerdictAction,
   startJudgingAction,
   toggleAiJudgeEnabledAction,
@@ -49,8 +50,10 @@ import {
   buildWhatsAppInviteUrl,
   calculateCompetitionResults,
   calculateJudgeTotal,
+  canActivateAiVerdict,
   computeJudgeProgress,
   evaluateStartJudgingChecklist,
+  formatAiVerdictDuration,
   generateAnonymousStoragePath,
   generateWelcomeBannerStoragePath,
   getAvailablePrawnLabels,
@@ -766,6 +769,10 @@ export function CompetitionDetailClient({
     ? aiVerdictComments.filter((c) => c.verdict_id === activeAiVerdict.id)
     : []
 
+  const [inspectedVerdictId, setInspectedVerdictId] = useState<string | null>(
+    null
+  )
+
   useEffect(() => {
     if (!runningAiVerdict) return
     let cancelled = false
@@ -1030,7 +1037,7 @@ export function CompetitionDetailClient({
           </form>
         </div>
 
-        {/* 🤖 AI Judge Switch & Panel (Issues #32, #33, #34 — editable during Setup or Judging) */}
+        {/* 🤖 AI Judge Switch & Panel (Issues #32, #33, #34, #35 — editable during Setup or Judging) */}
         <div className="mt-5 border-t border-slate-100 pt-4">
           <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
             <div>
@@ -1090,6 +1097,23 @@ export function CompetitionDetailClient({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {isJudging &&
+              (competition.ai_judge_enabled || aiVerdicts.length > 0) ? (
+                <button
+                  type="button"
+                  disabled={
+                    !geminiApiKeyConfigured ||
+                    isClosed ||
+                    isPending ||
+                    Boolean(runningAiVerdict)
+                  }
+                  onClick={() => openAiModelPicker('start_verdict')}
+                  className="rounded-xl border border-amber-400 bg-amber-100/80 px-3.5 py-2 text-xs font-semibold text-amber-950 hover:bg-amber-200/80 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Re-judge…
+                </button>
+              ) : null}
+
               <button
                 type="button"
                 disabled={
@@ -1161,10 +1185,10 @@ export function CompetitionDetailClient({
             </p>
           ) : null}
 
-          {/* Dedicated 🤖 AI Judge ("Judge Robo-Prawn") Panel (Issue #34) */}
+          {/* Dedicated 🤖 AI Judge ("Judge Robo-Prawn") Panel (Issues #34, #35) */}
           {(competition.ai_judge_enabled || aiVerdicts.length > 0) &&
           !isSetup ? (
-            <div className="mt-3 space-y-3 rounded-xl border border-amber-200/80 bg-amber-50/40 p-4">
+            <div className="mt-3 space-y-4 rounded-xl border border-amber-200/80 bg-amber-50/40 p-4">
               {runningAiVerdict ? (
                 <div
                   role="status"
@@ -1246,7 +1270,7 @@ export function CompetitionDetailClient({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-xs font-bold text-slate-900">
-                        Active AI Verdict
+                        Active AI Verdict (Read-Only)
                       </span>
                       <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-900">
                         Done ✓
@@ -1354,6 +1378,234 @@ export function CompetitionDetailClient({
                       Start AI Verdict…
                     </button>
                   ) : null}
+                </div>
+              ) : null}
+
+              {/* Issue #35: AI Verdict History (read-only list of every verdict with model, start time, tokens, duration, status, inspect toggle, and Use this verdict) */}
+              {aiVerdicts.length > 0 ? (
+                <div className="border-t border-amber-200/80 pt-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-xs font-bold text-slate-900">
+                      AI Verdict History ({aiVerdicts.length})
+                    </h3>
+                    <span className="text-[11px] text-slate-500">
+                      Every AI Verdict is preserved read-only.
+                    </span>
+                  </div>
+
+                  <ul className="mt-2 space-y-2">
+                    {aiVerdicts.map((verdict) => {
+                      const isThisActive = activeAiVerdict?.id === verdict.id
+                      const isInspected = inspectedVerdictId === verdict.id
+                      const canActivate = canActivateAiVerdict({
+                        stage: competition.stage,
+                        verdictStatus: verdict.status,
+                        isAlreadyActive: isThisActive,
+                      }).allowed
+                      const durationLabel = formatAiVerdictDuration(
+                        verdict.started_at,
+                        verdict.finished_at
+                      )
+                      const verdictScoresList = aiVerdictScores.filter(
+                        (s) => s.verdict_id === verdict.id
+                      )
+                      const verdictCommentsList = aiVerdictComments.filter(
+                        (c) => c.verdict_id === verdict.id
+                      )
+
+                      return (
+                        <li
+                          key={verdict.id}
+                          className={`rounded-xl border p-3 text-xs ${
+                            isThisActive
+                              ? 'border-emerald-300 bg-white ring-1 ring-emerald-200'
+                              : 'border-slate-200 bg-white/90'
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-mono font-bold text-slate-900">
+                                {verdict.model_id}
+                              </span>
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                  verdict.status === 'succeeded'
+                                    ? 'bg-emerald-100 text-emerald-900'
+                                    : verdict.status === 'running'
+                                      ? 'bg-amber-100 text-amber-900'
+                                      : 'bg-rose-100 text-rose-800'
+                                }`}
+                              >
+                                {verdict.status === 'succeeded'
+                                  ? 'Succeeded'
+                                  : verdict.status === 'running'
+                                    ? 'Running…'
+                                    : 'Failed'}
+                              </span>
+                              {isThisActive ? (
+                                <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-950">
+                                  Active Verdict
+                                </span>
+                              ) : null}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2">
+                              {canActivate ? (
+                                <PendingButton
+                                  type="button"
+                                  pending={isActionPending(
+                                    `use-ai-verdict:${verdict.id}`
+                                  )}
+                                  disabled={
+                                    isPending || Boolean(runningAiVerdict)
+                                  }
+                                  pendingLabel="Switching…"
+                                  onClick={() => {
+                                    const fd = new FormData()
+                                    fd.set('competition_id', competition.id)
+                                    fd.set('verdict_id', verdict.id)
+                                    runAction(
+                                      `use-ai-verdict:${verdict.id}`,
+                                      () => setActiveAiVerdictAction(fd),
+                                      `🤖 Switched Active AI Verdict to ${verdict.model_id}.`
+                                    )
+                                  }}
+                                  className="rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50"
+                                >
+                                  Use this verdict
+                                </PendingButton>
+                              ) : null}
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setInspectedVerdictId((prev) =>
+                                    prev === verdict.id ? null : verdict.id
+                                  )
+                                }
+                                className="rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                              >
+                                {isInspected ? 'Hide ▴' : 'Open ▾'}
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="mt-1.5 flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
+                            <span>
+                              Started:{' '}
+                              {new Date(verdict.started_at).toLocaleString([], {
+                                dateStyle: 'short',
+                                timeStyle: 'short',
+                              })}
+                            </span>
+                            <span>Duration: {durationLabel}</span>
+                            <span>
+                              Tokens:{' '}
+                              {verdict.tokens_used !== null
+                                ? verdict.tokens_used.toLocaleString()
+                                : '—'}
+                            </span>
+                          </div>
+
+                          {isInspected ? (
+                            <div className="mt-3 space-y-2 border-t border-slate-100 pt-2.5">
+                              {verdict.status === 'failed' ? (
+                                <p className="rounded-lg bg-rose-50 p-2 text-rose-800">
+                                  {verdict.error_message ||
+                                    'Gemini could not complete this verdict.'}
+                                </p>
+                              ) : verdict.status === 'running' ? (
+                                <p className="text-slate-600">
+                                  Still running in the background…
+                                </p>
+                              ) : (
+                                <>
+                                  {verdict.top_pick_prawn_id ? (
+                                    <p className="font-semibold text-amber-900">
+                                      ★ Top Pick: Prawn{' '}
+                                      {prawns.find(
+                                        (p) =>
+                                          p.id === verdict.top_pick_prawn_id
+                                      )?.label ?? '?'}
+                                    </p>
+                                  ) : null}
+                                  {verdict.overall_commentary ? (
+                                    <p className="italic text-slate-700">
+                                      &ldquo;{verdict.overall_commentary}&rdquo;
+                                    </p>
+                                  ) : null}
+                                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                                    {prawns.map((prawn) => {
+                                      const pScores = verdictScoresList.filter(
+                                        (s) => s.prawn_id === prawn.id
+                                      )
+                                      const pComment =
+                                        verdictCommentsList.find(
+                                          (c) => c.prawn_id === prawn.id
+                                        )?.comment ?? ''
+                                      const pTotal = calculateJudgeTotal(
+                                        pScores.map((s) => ({
+                                          criterion_id: s.criterion_id,
+                                          value: s.value,
+                                        })),
+                                        criteria.map((c) => ({
+                                          id: c.id,
+                                          weight: Number(c.weight),
+                                        }))
+                                      )
+                                      return (
+                                        <div
+                                          key={prawn.id}
+                                          className="rounded-lg border border-slate-100 bg-slate-50/70 p-2.5"
+                                        >
+                                          <div className="flex items-center justify-between">
+                                            <span className="font-bold text-slate-900">
+                                              Prawn {prawn.label}
+                                            </span>
+                                            <span className="font-bold text-amber-900">
+                                              Total:{' '}
+                                              {pTotal !== null
+                                                ? pTotal.toFixed(2)
+                                                : '—'}
+                                            </span>
+                                          </div>
+                                          <div className="mt-1 flex flex-wrap gap-1">
+                                            {criteria.map((crit) => {
+                                              const sc = pScores.find(
+                                                (s) =>
+                                                  s.criterion_id === crit.id
+                                              )
+                                              return (
+                                                <span
+                                                  key={crit.id}
+                                                  className="rounded bg-white px-1.5 py-0.5 text-[10px] text-slate-700"
+                                                >
+                                                  {crit.name}:{' '}
+                                                  <strong>
+                                                    {sc ? sc.value : '—'}
+                                                  </strong>
+                                                  /10
+                                                </span>
+                                              )
+                                            })}
+                                          </div>
+                                          {pComment ? (
+                                            <p className="mt-1 italic text-slate-600">
+                                              &ldquo;{pComment}&rdquo;
+                                            </p>
+                                          ) : null}
+                                        </div>
+                                      )
+                                    })}
+                                  </div>
+                                </>
+                              )}
+                            </div>
+                          ) : null}
+                        </li>
+                      )
+                    })}
+                  </ul>
                 </div>
               ) : null}
             </div>

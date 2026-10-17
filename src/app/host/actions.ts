@@ -7,10 +7,13 @@ import { randomBytes } from 'crypto'
 import { createClient } from '@/lib/supabase/server'
 import { isHostEmail } from '@/lib/auth/host'
 import {
+  canActivateAiVerdict,
   evaluateStartJudgingChecklist,
   resolveInitialCompetitionSetup,
   suggestNextFreeLabel,
   validatePrawnLabel,
+  type AiVerdictStatus,
+  type CompetitionStage,
 } from '@/lib/competition/domain'
 
 async function requireHostClient() {
@@ -1496,5 +1499,61 @@ export async function refreshAiVerdictAction(formData: FormData) {
   return res
 }
 
+// ============================================================================
+// Issue #35: AI Verdict history & Re-judge — switch Active AI Verdict
+// ============================================================================
 
+export async function setActiveAiVerdictAction(formData: FormData) {
+  const supabase = await requireHostClient()
+  const competitionId = String(formData.get('competition_id') ?? '').trim()
+  const verdictId = String(formData.get('verdict_id') ?? '').trim()
 
+  if (!competitionId || !verdictId) {
+    return { ok: false, error: 'Missing Competition or AI Verdict ID.' }
+  }
+
+  const [{ data: comp }, { data: verdict }] = await Promise.all([
+    supabase
+      .from('competitions')
+      .select('stage, active_ai_verdict_id')
+      .eq('id', competitionId)
+      .single(),
+    supabase
+      .from('ai_verdicts')
+      .select('id, competition_id, status, model_id')
+      .eq('id', verdictId)
+      .eq('competition_id', competitionId)
+      .single(),
+  ])
+
+  if (!comp) {
+    return { ok: false, error: 'Competition not found.' }
+  }
+  if (!verdict) {
+    return { ok: false, error: 'AI Verdict not found.' }
+  }
+
+  const check = canActivateAiVerdict({
+    stage: comp.stage as CompetitionStage,
+    verdictStatus: verdict.status as AiVerdictStatus,
+    isAlreadyActive: comp.active_ai_verdict_id === verdict.id,
+  })
+  if (!check.allowed) {
+    return {
+      ok: false,
+      error: check.reason ?? 'Cannot activate this AI Verdict.',
+    }
+  }
+
+  const { error } = await supabase
+    .from('competitions')
+    .update({ active_ai_verdict_id: verdict.id })
+    .eq('id', competitionId)
+
+  if (error) {
+    return { ok: false, error: error.message }
+  }
+
+  revalidatePath(`/host/competitions/${competitionId}`)
+  return { ok: true }
+}

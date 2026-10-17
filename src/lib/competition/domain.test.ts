@@ -3,10 +3,12 @@ import {
   buildDefaultWhatsAppMessage,
   buildWhatsAppInviteUrl,
   calculateCompetitionResults,
+  canActivateAiVerdict,
   computeJudgeProgress,
   evaluateJudgeScorecardReview,
   evaluateStartJudgingChecklist,
   filterAndSortJudgeCapableModels,
+  formatAiVerdictDuration,
   generateAnonymousStoragePath,
   generatePrawnLabels,
   generateWelcomeBannerStoragePath,
@@ -771,4 +773,53 @@ describe('AI Verdict parsing and validation (Issue #34)', () => {
   })
 })
 
+describe('AI Verdict history & Re-judge rules (Issue #35)', () => {
+  it('formats elapsed duration between started_at and finished_at', () => {
+    expect(formatAiVerdictDuration(null, null)).toBe('—')
+    expect(
+      formatAiVerdictDuration(
+        '2026-10-18T00:00:00.000Z',
+        '2026-10-18T00:00:14.200Z'
+      )
+    ).toBe('14s')
+    expect(
+      formatAiVerdictDuration(
+        '2026-10-18T00:00:00.000Z',
+        '2026-10-18T00:02:05.000Z'
+      )
+    ).toBe('2m 5s')
+  })
 
+  it('allows activating only succeeded verdicts and only while Judging is open', () => {
+    expect(
+      canActivateAiVerdict({ stage: 'judging', verdictStatus: 'succeeded' })
+    ).toEqual({ allowed: true })
+
+    expect(
+      canActivateAiVerdict({
+        stage: 'judging',
+        verdictStatus: 'succeeded',
+        isAlreadyActive: true,
+      }).allowed
+    ).toBe(false)
+
+    expect(
+      canActivateAiVerdict({ stage: 'judging', verdictStatus: 'failed' }).allowed
+    ).toBe(false)
+
+    expect(
+      canActivateAiVerdict({ stage: 'judging', verdictStatus: 'running' })
+        .allowed
+    ).toBe(false)
+
+    expect(
+      canActivateAiVerdict({ stage: 'closed', verdictStatus: 'succeeded' })
+        .allowed
+    ).toBe(false)
+
+    expect(
+      canActivateAiVerdict({ stage: 'setup', verdictStatus: 'succeeded' })
+        .allowed
+    ).toBe(false)
+  })
+})

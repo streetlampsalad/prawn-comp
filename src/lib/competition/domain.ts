@@ -1342,5 +1342,60 @@ export function parseAndValidateAiVerdict(params: {
   }
 }
 
+// ============================================================================
+// Issue #35: AI Verdict history & Re-judge helpers
+// ============================================================================
 
+/**
+ * Formats the elapsed duration of an AI Verdict between started_at and finished_at (Issue #35).
+ */
+export function formatAiVerdictDuration(
+  startedAt: string | null | undefined,
+  finishedAt: string | null | undefined
+): string {
+  if (!startedAt || !finishedAt) return '—'
+  const startMs = new Date(startedAt).getTime()
+  const endMs = new Date(finishedAt).getTime()
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) {
+    return '—'
+  }
+  const totalSeconds = Math.max(1, Math.round((endMs - startMs) / 1000))
+  if (totalSeconds < 60) {
+    return `${totalSeconds}s`
+  }
+  const mins = Math.floor(totalSeconds / 60)
+  const secs = totalSeconds % 60
+  return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`
+}
 
+/**
+ * Pure check for whether an AI Verdict can be made the Active AI Verdict (Issue #35):
+ * - Only allowed while the Competition is in Judging
+ * - Only succeeded verdicts can be made active (never running or failed)
+ */
+export function canActivateAiVerdict(params: {
+  stage: CompetitionStage
+  verdictStatus: AiVerdictStatus
+  isAlreadyActive?: boolean
+}): { allowed: boolean; reason?: string } {
+  if (params.stage !== 'judging') {
+    return {
+      allowed: false,
+      reason:
+        'The Active AI Verdict can only be changed while Judging is open.',
+    }
+  }
+  if (params.verdictStatus !== 'succeeded') {
+    return {
+      allowed: false,
+      reason: 'Only a succeeded AI Verdict can be made active.',
+    }
+  }
+  if (params.isAlreadyActive) {
+    return {
+      allowed: false,
+      reason: 'This AI Verdict is already active.',
+    }
+  }
+  return { allowed: true }
+}
