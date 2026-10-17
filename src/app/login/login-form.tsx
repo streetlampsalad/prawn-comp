@@ -1,6 +1,7 @@
 'use client'
 
 import { useActionState } from 'react'
+import { PendingButton } from '@/components/pending-button'
 import { requestMagicLink, type LoginActionState } from './actions'
 
 const initialState: LoginActionState = {
@@ -76,13 +77,14 @@ export function LoginForm({ initialError }: { initialError?: string }) {
             </div>
           ) : null}
 
-          <button
+          <PendingButton
             type="submit"
-            disabled={isPending}
-            className="flex w-full items-center justify-center rounded-xl bg-amber-600 px-4 py-3 text-base font-semibold text-white shadow-xs transition hover:bg-amber-700 focus:outline-none focus:ring-2 focus:ring-amber-600 focus:ring-offset-2 disabled:opacity-60"
+            pending={isPending}
+            pendingLabel="Sending magic link…"
+            className="w-full rounded-xl bg-amber-600 px-4 py-3 text-base font-semibold text-white shadow-xs transition hover:bg-amber-700 focus:outline-none focus:ring-2 focus:ring-amber-600 focus:ring-offset-2 disabled:opacity-60"
           >
-            {isPending ? 'Sending magic link…' : 'Send Magic Link'}
-          </button>
+            Send Magic Link
+          </PendingButton>
         </form>
       )}
 

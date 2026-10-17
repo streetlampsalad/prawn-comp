@@ -1,6 +1,7 @@
 'use client'
 
-import { useRef, useState, useTransition } from 'react'
+import { useEffect, useRef, useState, useTransition } from 'react'
+import { PendingButton } from '@/components/pending-button'
 import {
   confirmJudgeRulesAction,
   saveJudgeCommentAction,
@@ -93,12 +94,25 @@ export function JudgeWorkflowClient({
   const [viewMode, setViewMode] = useState<'prawn' | 'review'>('prawn')
   const [activePrawnIndex, setActivePrawnIndex] = useState(0)
 
-  // Save state indicator
+  // Save state indicator (Issue #24)
   const [saveState, setSaveState] = useState<
-    'idle' | 'saving' | 'saved' | 'error'
+    'idle' | 'saving' | 'saved' | 'retrying' | 'error'
   >('idle')
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [pendingTopPickId, setPendingTopPickId] = useState<string | null>(null)
   const [isPending, startTransition] = useTransition()
+  const commentTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>(
+    {}
+  )
+
+  useEffect(() => {
+    const timers = commentTimersRef.current
+    return () => {
+      for (const timer of Object.values(timers)) {
+        clearTimeout(timer)
+      }
+    }
+  }, [])
 
   // Full-screen lightbox & zoom state (Issue #10)
   const lightboxDialogRef = useRef<HTMLDialogElement | null>(null)
@@ -208,7 +222,7 @@ export function JudgeWorkflowClient({
           <form
             onSubmit={(e) => {
               e.preventDefault()
-              if (!rulesCheckbox) return
+              if (!rulesCheckbox || isPending) return
               setErrorMessage(null)
               startTransition(async () => {
                 const res = await confirmJudgeRulesAction(token)
@@ -241,13 +255,15 @@ export function JudgeWorkflowClient({
               </div>
             ) : null}
 
-            <button
+            <PendingButton
               type="submit"
-              disabled={!rulesCheckbox || isPending}
+              pending={isPending}
+              pendingLabel="Starting…"
+              disabled={!rulesCheckbox}
               className="w-full rounded-xl bg-amber-600 px-4 py-3 text-base font-semibold text-white shadow-xs transition hover:bg-amber-700 disabled:opacity-50"
             >
-              {isPending ? 'Starting…' : 'Start Judging Prawns →'}
-            </button>
+              Start Judging Prawns →
+            </PendingButton>
           </form>
         </section>
       </div>
@@ -256,14 +272,35 @@ export function JudgeWorkflowClient({
 
   const currentPrawn = prawns[activePrawnIndex] ?? prawns[0]
 
+  async function saveWithRetry(
+    action: () => Promise<{ ok: boolean; error?: string }>,
+    fallbackError: string
+  ) {
+    setErrorMessage(null)
+    setSaveState('saving')
+    const first = await action()
+    if (first.ok) {
+      setSaveState('saved')
+      return
+    }
+
+    setSaveState('retrying')
+    await new Promise((resolve) => setTimeout(resolve, 700))
+    const second = await action()
+    if (second.ok) {
+      setSaveState('saved')
+      return
+    }
+
+    setSaveState('error')
+    setErrorMessage(second.error ?? first.error ?? fallbackError)
+  }
+
   async function handleSelectScore(
     prawnId: string,
     criterionId: string,
     value: number
   ) {
-    setErrorMessage(null)
-    setSaveState('saving')
-
     // Optimistic local state update & clear stale Top Pick tie choice when scores change
     setScores((prev) => {
       const filtered = prev.filter(
@@ -273,50 +310,69 @@ export function JudgeWorkflowClient({
     })
     setChosenTopPickId(null)
 
-    const res = await saveJudgeScoreAction({
-      token,
-      prawnId,
-      criterionId,
-      value,
-    })
-
-    if (!res.ok) {
-      setSaveState('error')
-      setErrorMessage(res.error ?? 'Failed to save Score.')
-    } else {
-      setSaveState('saved')
-    }
+    await saveWithRetry(
+      () =>
+        saveJudgeScoreAction({
+          token,
+          prawnId,
+          criterionId,
+          value,
+        }),
+      'Failed to save Score.'
+    )
   }
 
   async function handleSaveComment(prawnId: string, comment: string) {
-    setSaveState('saving')
-    const res = await saveJudgeCommentAction({
-      token,
-      prawnId,
-      comment,
-    })
-    if (!res.ok) {
-      setSaveState('error')
-      setErrorMessage(res.error ?? 'Failed to save comment.')
-    } else {
-      setSaveState('saved')
+    if (commentTimersRef.current[prawnId]) {
+      clearTimeout(commentTimersRef.current[prawnId])
+      delete commentTimersRef.current[prawnId]
     }
+    await saveWithRetry(
+      () =>
+        saveJudgeCommentAction({
+          token,
+          prawnId,
+          comment,
+        }),
+      'Failed to save comment.'
+    )
+  }
+
+  function handleChangeComment(prawnId: string, comment: string) {
+    setCommentsByPrawn((prev) => ({
+      ...prev,
+      [prawnId]: comment,
+    }))
+    setSaveState('saving')
+    if (commentTimersRef.current[prawnId]) {
+      clearTimeout(commentTimersRef.current[prawnId])
+    }
+    commentTimersRef.current[prawnId] = setTimeout(() => {
+      void handleSaveComment(prawnId, comment)
+    }, 600)
   }
 
   async function handleSelectTopPick(prawnId: string) {
+    if (pendingTopPickId) return
     setErrorMessage(null)
     setChosenTopPickId(prawnId)
+    setPendingTopPickId(prawnId)
     setSaveState('saving')
-    const res = await setJudgeTopPickAction({ token, prawnId })
-    if (!res.ok) {
-      setSaveState('error')
-      setErrorMessage(res.error ?? 'Failed to save Top Pick.')
-    } else {
-      setSaveState('saved')
+    try {
+      const res = await setJudgeTopPickAction({ token, prawnId })
+      if (!res.ok) {
+        setSaveState('error')
+        setErrorMessage(res.error ?? 'Failed to save Top Pick.')
+      } else {
+        setSaveState('saved')
+      }
+    } finally {
+      setPendingTopPickId(null)
     }
   }
 
   function handleSubmitScorecard() {
+    if (isPending) return
     setErrorMessage(null)
     startTransition(async () => {
       const res = await submitJudgeScorecardAction({
@@ -347,15 +403,26 @@ export function JudgeWorkflowClient({
         <div className="flex items-center gap-2">
           <span
             aria-live="polite"
-            className="text-xs font-medium text-slate-500"
+            data-testid="judge-save-indicator"
+            className={`text-xs font-medium ${
+              saveState === 'error'
+                ? 'text-rose-700'
+                : saveState === 'retrying'
+                  ? 'text-amber-700'
+                  : saveState === 'saved'
+                    ? 'text-emerald-700'
+                    : 'text-slate-500'
+            }`}
           >
             {saveState === 'saving'
               ? 'Saving…'
               : saveState === 'saved'
-                ? '✓ All changes saved'
-                : saveState === 'error'
-                  ? '⚠ Save error'
-                  : 'Autosave on'}
+                ? 'Saved ✓'
+                : saveState === 'retrying'
+                  ? "Couldn't save, retrying"
+                  : saveState === 'error'
+                    ? "Couldn't save"
+                    : 'Saved ✓'}
           </span>
 
           <button
@@ -569,13 +636,7 @@ export function JudgeWorkflowClient({
               id={`comment-${currentPrawn.id}`}
               rows={2}
               value={commentsByPrawn[currentPrawn.id] ?? ''}
-              onChange={(e) => {
-                const val = e.target.value
-                setCommentsByPrawn((prev) => ({
-                  ...prev,
-                  [currentPrawn.id]: val,
-                }))
-              }}
+              onChange={(e) => handleChangeComment(currentPrawn.id, e.target.value)}
               onBlur={(e) => handleSaveComment(currentPrawn.id, e.target.value)}
               placeholder="Leave a note on peeling technique or presentation…"
               className="mt-1 block w-full rounded-xl border border-slate-300 bg-white p-2.5 text-sm text-slate-900 focus:border-amber-600 focus:outline-none"
@@ -686,18 +747,21 @@ export function JudgeWorkflowClient({
                   const p = prawns.find((item) => item.id === pid)
                   const selected = review.resolvedTopPickPrawnId === pid
                   return (
-                    <button
+                    <PendingButton
                       key={pid}
                       type="button"
+                      pending={pendingTopPickId === pid}
+                      disabled={pendingTopPickId !== null}
+                      pendingLabel="Saving…"
                       onClick={() => handleSelectTopPick(pid)}
-                      className={`rounded-xl px-4 py-2 text-xs font-bold transition ${
+                      className={`rounded-xl px-4 py-2 text-xs font-bold transition disabled:opacity-60 ${
                         selected
                           ? 'bg-amber-600 text-white shadow-xs'
                           : 'border border-amber-300 bg-white text-amber-950 hover:bg-amber-100'
                       }`}
                     >
                       {selected ? '⭐ ' : ''}Prawn {p?.label ?? '?'}
-                    </button>
+                    </PendingButton>
                   )
                 })}
               </div>
@@ -725,14 +789,16 @@ export function JudgeWorkflowClient({
             </div>
           ) : null}
 
-          <button
+          <PendingButton
             type="button"
-            disabled={!review.canSubmit || isPending}
+            pending={isPending}
+            pendingLabel="Submitting Scorecard…"
+            disabled={!review.canSubmit}
             onClick={handleSubmitScorecard}
             className="w-full rounded-xl bg-emerald-600 px-4 py-3.5 text-base font-bold text-white shadow-xs transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {isPending ? 'Submitting Scorecard…' : 'Submit Final Scorecard'}
-          </button>
+            Submit Final Scorecard
+          </PendingButton>
         </section>
       )}
 

@@ -2,6 +2,7 @@
 
 import { useRef, useState, useTransition } from 'react'
 import Link from 'next/link'
+import { PendingButton } from '@/components/pending-button'
 import { createClient } from '@/lib/supabase/client'
 import {
   addCriterionAction,
@@ -140,6 +141,7 @@ export function CompetitionDetailClient({
 
   const [bannerError, setBannerError] = useState<string | null>(null)
   const [bannerSuccess, setBannerSuccess] = useState<string | null>(null)
+  const [pendingKey, setPendingKey] = useState<string | null>(null)
   const [isPending, startTransition] = useTransition()
 
   // Show results toggle (Issue #13: hidden behind toggle during Judging so Host is not spoiled)
@@ -222,18 +224,29 @@ export function CompetitionDetailClient({
   const prawnIds = prawns.map((p) => p.id)
   const criterionIds = criteria.map((c) => c.id)
 
+  function isActionPending(key: string): boolean {
+    return isPending && pendingKey === key
+  }
+
   function runAction(
+    key: string,
     fn: () => Promise<{ ok: boolean; error?: string }>,
-    successMsg?: string
+    successMsg?: string,
+    onSuccess?: () => void
   ) {
+    if (isPending) return
     setBannerError(null)
     setBannerSuccess(null)
+    setPendingKey(key)
     startTransition(async () => {
       const res = await fn()
       if (!res.ok) {
         setBannerError(res.error ?? 'Operation failed.')
-      } else if (successMsg) {
-        setBannerSuccess(successMsg)
+      } else {
+        onSuccess?.()
+        if (successMsg) {
+          setBannerSuccess(successMsg)
+        }
       }
     })
   }
@@ -280,6 +293,7 @@ export function CompetitionDetailClient({
     prawnId: string
   ) {
     e.preventDefault()
+    if (uploadingPrawnId) return
     setBannerError(null)
     setBannerSuccess(null)
     const form = e.currentTarget
@@ -427,7 +441,11 @@ export function CompetitionDetailClient({
             e.preventDefault()
             const fd = new FormData(e.currentTarget)
             fd.set('competition_id', competition.id)
-            runAction(() => updateCompetitionDetailsAction(fd), 'Competition details saved.')
+            runAction(
+              'save-details',
+              () => updateCompetitionDetailsAction(fd),
+              'Competition details saved.'
+            )
           }}
           className="space-y-3"
         >
@@ -492,13 +510,15 @@ export function CompetitionDetailClient({
                 className="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-amber-600 focus:outline-none"
               />
             </div>
-            <button
+            <PendingButton
               type="submit"
+              pending={isActionPending('save-details')}
               disabled={isPending}
-              className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+              pendingLabel="Saving…"
+              className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-60"
             >
               Save Details
-            </button>
+            </PendingButton>
           </div>
         </form>
 
@@ -515,13 +535,16 @@ export function CompetitionDetailClient({
                     Starting randomly assigns Prawn Labels (A, B, C…), activates Judge Invite Links, and locks Prawns, Media, Criteria, Weights, and Rules.
                   </p>
                 </div>
-                <button
+                <PendingButton
                   type="button"
+                  pending={isActionPending('start-judging')}
                   disabled={!checklist.ready || isPending}
+                  pendingLabel="Starting…"
                   onClick={() => {
                     const fd = new FormData()
                     fd.set('competition_id', competition.id)
                     runAction(
+                      'start-judging',
                       () => startJudgingAction(fd),
                       'Judging started! Prawn Labels have been assigned and Judge Invite Links are now active.'
                     )
@@ -529,7 +552,7 @@ export function CompetitionDetailClient({
                   className="shrink-0 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   Start Judging
-                </button>
+                </PendingButton>
               </div>
 
               {!checklist.ready ? (
@@ -561,27 +584,31 @@ export function CompetitionDetailClient({
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 {scores.length === 0 ? (
-                  <button
+                  <PendingButton
                     type="button"
+                    pending={isActionPending('revert-setup')}
                     disabled={isPending}
+                    pendingLabel="Moving…"
                     onClick={() => {
                       const fd = new FormData()
                       fd.set('competition_id', competition.id)
                       runAction(
+                        'revert-setup',
                         () => revertToSetupAction(fd),
                         'Competition moved back to Setup.'
                       )
                     }}
-                    className="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    className="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
                   >
                     Move Back to Setup
-                  </button>
+                  </PendingButton>
                 ) : null}
 
                 <button
                   type="button"
+                  disabled={isPending}
                   onClick={() => closeDialogRef.current?.showModal()}
-                  className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                  className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
                 >
                   Close Competition…
                 </button>
@@ -599,8 +626,9 @@ export function CompetitionDetailClient({
               </div>
               <button
                 type="button"
+                disabled={isPending}
                 onClick={() => reopenDialogRef.current?.showModal()}
-                className="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+                className="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-60"
               >
                 Reopen to Judging…
               </button>
@@ -882,11 +910,15 @@ export function CompetitionDetailClient({
               const form = e.currentTarget
               const fd = new FormData(form)
               fd.set('competition_id', competition.id)
-              runAction(async () => {
-                const res = await addJudgeAction(fd)
-                if (res.ok) form.reset()
-                return res
-              }, 'Judge added with a unique Invite Link.')
+              runAction(
+                'add-judge',
+                async () => {
+                  const res = await addJudgeAction(fd)
+                  if (res.ok) form.reset()
+                  return res
+                },
+                'Judge added with a unique Invite Link.'
+              )
             }}
             className="mt-4 grid grid-cols-1 gap-2.5 rounded-xl border border-slate-200/80 bg-slate-50/60 p-3.5 sm:grid-cols-4"
           >
@@ -954,13 +986,15 @@ export function CompetitionDetailClient({
             </div>
 
             <div className="flex items-end">
-              <button
+              <PendingButton
                 type="submit"
+                pending={isActionPending('add-judge')}
                 disabled={isPending}
+                pendingLabel="Adding…"
                 className="w-full rounded-lg bg-amber-600 px-3 py-2 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-60"
               >
                 Add Judge
-              </button>
+              </PendingButton>
             </div>
           </form>
         ) : null}
@@ -1028,15 +1062,16 @@ export function CompetitionDetailClient({
 
                   {/* Per-judge Action Bar */}
                   <div className="flex flex-wrap items-center gap-2 pt-1">
-                    <button
+                    <PendingButton
                       type="button"
+                      pendingLabel="Copying…"
                       onClick={() => handleCopyInviteLink(judge)}
                       className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
                     >
                       {copiedJudgeId === judge.id
                         ? '✓ Link Copied'
                         : 'Copy Invite Link'}
-                    </button>
+                    </PendingButton>
 
                     <button
                       type="button"
@@ -1046,28 +1081,32 @@ export function CompetitionDetailClient({
                       Send on WhatsApp
                     </button>
 
-                    <button
+                    <PendingButton
                       type="button"
+                      pending={isActionPending(`regen-judge:${judge.id}`)}
                       disabled={isPending}
+                      pendingLabel="Revoking…"
                       onClick={() => {
                         const fd = new FormData()
                         fd.set('competition_id', competition.id)
                         fd.set('judge_id', judge.id)
                         runAction(
+                          `regen-judge:${judge.id}`,
                           () => regenerateJudgeLinkAction(fd),
                           `Revoked old link and generated a new Invite Link for ${judge.name}.`
                         )
                       }}
-                      className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                      className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-60"
                     >
                       Revoke &amp; New Link
-                    </button>
+                    </PendingButton>
 
                     {!judge.submitted_at && !isClosed ? (
                       <button
                         type="button"
+                        disabled={isPending}
                         onClick={() => openReplaceJudgeModal(judge)}
-                        className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                        className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-60"
                       >
                         Replace Judge…
                       </button>
@@ -1083,63 +1122,74 @@ export function CompetitionDetailClient({
                     ) : null}
 
                     {judge.submitted_at && isJudging ? (
-                      <button
+                      <PendingButton
                         type="button"
+                        pending={isActionPending(`reopen-judge:${judge.id}`)}
                         disabled={isPending}
+                        pendingLabel="Reopening…"
                         onClick={() => {
                           const fd = new FormData()
                           fd.set('competition_id', competition.id)
                           fd.set('judge_id', judge.id)
                           runAction(
+                            `reopen-judge:${judge.id}`,
                             () => reopenJudgeScorecardAction(fd),
                             `Reopened ${judge.name}'s Scorecard for editing.`
                           )
                         }}
-                        className="rounded-lg border border-amber-300 px-2.5 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-50"
+                        className="rounded-lg border border-amber-300 px-2.5 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-50 disabled:opacity-60"
                       >
                         Reopen Scorecard
-                      </button>
+                      </PendingButton>
                     ) : null}
 
                     {judge.submitted_at ? (
-                      <button
+                      <PendingButton
                         type="button"
+                        pending={isActionPending(`exclude-judge:${judge.id}`)}
                         disabled={isPending}
+                        pendingLabel={
+                          judge.excluded ? 'Including…' : 'Excluding…'
+                        }
                         onClick={() => {
                           const fd = new FormData()
                           fd.set('competition_id', competition.id)
                           fd.set('judge_id', judge.id)
                           fd.set('excluded', String(!judge.excluded))
                           runAction(
+                            `exclude-judge:${judge.id}`,
                             () => toggleExcludeScorecardAction(fd),
                             judge.excluded
                               ? `Restored ${judge.name}'s Scorecard.`
                               : `Excluded ${judge.name}'s Scorecard from results.`
                           )
                         }}
-                        className="rounded-lg border border-rose-200 px-2.5 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50"
+                        className="rounded-lg border border-rose-200 px-2.5 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-60"
                       >
                         {judge.excluded
                           ? 'Include Scorecard'
                           : 'Exclude Scorecard'}
-                      </button>
+                      </PendingButton>
                     ) : (
-                      <button
+                      <PendingButton
                         type="button"
+                        pending={isActionPending(`delete-judge:${judge.id}`)}
                         disabled={isPending}
+                        pendingLabel="Removing…"
                         onClick={() => {
                           const fd = new FormData()
                           fd.set('competition_id', competition.id)
                           fd.set('judge_id', judge.id)
                           runAction(
+                            `delete-judge:${judge.id}`,
                             () => deleteJudgeAction(fd),
                             `Removed Judge ${judge.name}.`
                           )
                         }}
-                        className="rounded-lg border border-rose-200 px-2.5 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50"
+                        className="rounded-lg border border-rose-200 px-2.5 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-60"
                       >
                         Remove
-                      </button>
+                      </PendingButton>
                     )}
                   </div>
                 </li>
@@ -1169,7 +1219,11 @@ export function CompetitionDetailClient({
                 e.preventDefault()
                 const fd = new FormData(e.currentTarget)
                 fd.set('competition_id', competition.id)
-                runAction(() => addPrawnAction(fd), 'Prawn added for Peeler.')
+                runAction(
+                  'add-prawn',
+                  () => addPrawnAction(fd),
+                  'Prawn added for Peeler.'
+                )
               }}
               className="mt-4 flex flex-wrap gap-2"
             >
@@ -1189,13 +1243,15 @@ export function CompetitionDetailClient({
                   </option>
                 ))}
               </select>
-              <button
+              <PendingButton
                 type="submit"
+                pending={isActionPending('add-prawn')}
                 disabled={isPending}
+                pendingLabel="Adding…"
                 className="rounded-xl bg-amber-600 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-700 disabled:opacity-60"
               >
                 Add Peeler&apos;s Prawn
-              </button>
+              </PendingButton>
             </form>
           ) : (
             <p className="mt-3 text-xs text-slate-500">
@@ -1243,39 +1299,50 @@ export function CompetitionDetailClient({
 
                   <div className="flex items-center gap-2">
                     {!isSetup ? (
-                      <button
+                      <PendingButton
                         type="button"
+                        pending={isActionPending(`dq-prawn:${prawn.id}`)}
                         disabled={isPending}
+                        pendingLabel={
+                          prawn.disqualified ? 'Undoing…' : 'Disqualifying…'
+                        }
                         onClick={() => {
                           const fd = new FormData()
                           fd.set('competition_id', competition.id)
                           fd.set('prawn_id', prawn.id)
                           fd.set('disqualified', String(!prawn.disqualified))
                           runAction(
+                            `dq-prawn:${prawn.id}`,
                             () => toggleDisqualifyPrawnAction(fd),
                             prawn.disqualified
                               ? `Reinstated Prawn ${prawn.label ?? ''}.`
                               : `Disqualified Prawn ${prawn.label ?? ''}.`
                           )
                         }}
-                        className="rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                        className="rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-60"
                       >
                         {prawn.disqualified ? 'Undo Disqualify' : 'Disqualify Prawn'}
-                      </button>
+                      </PendingButton>
                     ) : (
-                      <button
+                      <PendingButton
                         type="button"
+                        pending={isActionPending(`delete-prawn:${prawn.id}`)}
                         disabled={isPending}
+                        pendingLabel="Removing…"
                         onClick={() => {
                           const fd = new FormData()
                           fd.set('competition_id', competition.id)
                           fd.set('prawn_id', prawn.id)
-                          runAction(() => deletePrawnAction(fd), 'Prawn removed.')
+                          runAction(
+                            `delete-prawn:${prawn.id}`,
+                            () => deletePrawnAction(fd),
+                            'Prawn removed.'
+                          )
                         }}
-                        className="rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-50"
+                        className="rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-60"
                       >
                         Remove Prawn
-                      </button>
+                      </PendingButton>
                     )}
                   </div>
                 </div>
@@ -1314,22 +1381,25 @@ export function CompetitionDetailClient({
                             {m.caption || (m.kind === 'video' ? 'Video' : 'Photo')}
                           </span>
                           {isSetup ? (
-                            <button
+                            <PendingButton
                               type="button"
+                              pending={isActionPending(`delete-media:${m.id}`)}
                               disabled={isPending}
+                              pendingLabel="Deleting…"
                               onClick={() => {
                                 const fd = new FormData()
                                 fd.set('competition_id', competition.id)
                                 fd.set('media_id', m.id)
                                 runAction(
+                                  `delete-media:${m.id}`,
                                   () => deletePrawnMediaAction(fd),
                                   'Media removed.'
                                 )
                               }}
-                              className="shrink-0 text-xs font-semibold text-rose-700 hover:underline"
+                              className="shrink-0 text-xs font-semibold text-rose-700 hover:underline disabled:opacity-60"
                             >
                               Delete
-                            </button>
+                            </PendingButton>
                           ) : null}
                         </div>
                       </div>
@@ -1358,15 +1428,15 @@ export function CompetitionDetailClient({
                       placeholder="Optional caption…"
                       className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
                     />
-                    <button
+                    <PendingButton
                       type="submit"
-                      disabled={uploadingPrawnId === prawn.id}
+                      pending={uploadingPrawnId === prawn.id}
+                      disabled={uploadingPrawnId !== null}
+                      pendingLabel="Uploading…"
                       className="shrink-0 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
                     >
-                      {uploadingPrawnId === prawn.id
-                        ? 'Uploading…'
-                        : 'Upload Media'}
-                    </button>
+                      Upload Media
+                    </PendingButton>
                   </form>
                 ) : null}
               </div>
@@ -1392,11 +1462,15 @@ export function CompetitionDetailClient({
               const form = e.currentTarget
               const fd = new FormData(form)
               fd.set('competition_id', competition.id)
-              runAction(async () => {
-                const res = await addCriterionAction(fd)
-                if (res.ok) form.reset()
-                return res
-              }, 'Criterion added.')
+              runAction(
+                'add-criterion',
+                async () => {
+                  const res = await addCriterionAction(fd)
+                  if (res.ok) form.reset()
+                  return res
+                },
+                'Criterion added.'
+              )
             }}
             className="mt-4 grid grid-cols-1 gap-2.5 rounded-xl border border-slate-200/80 bg-slate-50/60 p-3.5 sm:grid-cols-4"
           >
@@ -1450,13 +1524,15 @@ export function CompetitionDetailClient({
               />
             </div>
             <div className="flex items-end">
-              <button
+              <PendingButton
                 type="submit"
+                pending={isActionPending('add-criterion')}
                 disabled={isPending}
-                className="w-full rounded-lg bg-amber-600 px-3 py-2 text-xs font-semibold text-white hover:bg-amber-700"
+                pendingLabel="Adding…"
+                className="w-full rounded-lg bg-amber-600 px-3 py-2 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-60"
               >
                 Add Criterion
-              </button>
+              </PendingButton>
             </div>
           </form>
         ) : null}
@@ -1495,8 +1571,11 @@ export function CompetitionDetailClient({
                       onChange={(e) => setEditCritWeight(e.target.value)}
                       className="w-20 rounded-lg border border-slate-300 px-2.5 py-1 text-sm"
                     />
-                    <button
+                    <PendingButton
                       type="button"
+                      pending={isActionPending(`save-crit:${c.id}`)}
+                      disabled={isPending}
+                      pendingLabel="Saving…"
                       onClick={() => {
                         const fd = new FormData()
                         fd.set('competition_id', competition.id)
@@ -1504,20 +1583,25 @@ export function CompetitionDetailClient({
                         fd.set('name', editCritName)
                         fd.set('description', editCritDesc)
                         fd.set('weight', editCritWeight)
-                        runAction(async () => {
-                          const res = await updateCriterionAction(fd)
-                          if (res.ok) setEditingCriterionId(null)
-                          return res
-                        }, 'Criterion updated.')
+                        runAction(
+                          `save-crit:${c.id}`,
+                          async () => {
+                            const res = await updateCriterionAction(fd)
+                            if (res.ok) setEditingCriterionId(null)
+                            return res
+                          },
+                          'Criterion updated.'
+                        )
                       }}
-                      className="rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white"
+                      className="rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white disabled:opacity-60"
                     >
                       Save
-                    </button>
+                    </PendingButton>
                     <button
                       type="button"
+                      disabled={isPending}
                       onClick={() => setEditingCriterionId(null)}
-                      className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs"
+                      className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs disabled:opacity-60"
                     >
                       Cancel
                     </button>
@@ -1540,64 +1624,76 @@ export function CompetitionDetailClient({
 
                     {isSetup ? (
                       <div className="flex items-center gap-1.5">
-                        <button
+                        <PendingButton
                           type="button"
+                          pending={isActionPending(`move-crit:${c.id}:up`)}
                           disabled={idx === 0 || isPending}
+                          pendingLabel="…"
                           onClick={() => {
                             const fd = new FormData()
                             fd.set('competition_id', competition.id)
                             fd.set('criterion_id', c.id)
                             fd.set('direction', 'up')
-                            runAction(() => moveCriterionAction(fd))
+                            runAction(`move-crit:${c.id}:up`, () =>
+                              moveCriterionAction(fd)
+                            )
                           }}
                           className="rounded-lg border border-slate-200 px-2 py-1 text-xs disabled:opacity-40"
                           aria-label="Move criterion up"
                         >
                           ↑
-                        </button>
-                        <button
+                        </PendingButton>
+                        <PendingButton
                           type="button"
+                          pending={isActionPending(`move-crit:${c.id}:down`)}
                           disabled={idx === criteria.length - 1 || isPending}
+                          pendingLabel="…"
                           onClick={() => {
                             const fd = new FormData()
                             fd.set('competition_id', competition.id)
                             fd.set('criterion_id', c.id)
                             fd.set('direction', 'down')
-                            runAction(() => moveCriterionAction(fd))
+                            runAction(`move-crit:${c.id}:down`, () =>
+                              moveCriterionAction(fd)
+                            )
                           }}
                           className="rounded-lg border border-slate-200 px-2 py-1 text-xs disabled:opacity-40"
                           aria-label="Move criterion down"
                         >
                           ↓
-                        </button>
+                        </PendingButton>
                         <button
                           type="button"
+                          disabled={isPending}
                           onClick={() => {
                             setEditingCriterionId(c.id)
                             setEditCritName(c.name)
                             setEditCritDesc(c.description ?? '')
                             setEditCritWeight(String(c.weight))
                           }}
-                          className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700"
+                          className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 disabled:opacity-60"
                         >
                           Edit
                         </button>
-                        <button
+                        <PendingButton
                           type="button"
+                          pending={isActionPending(`delete-crit:${c.id}`)}
                           disabled={isPending}
+                          pendingLabel="Removing…"
                           onClick={() => {
                             const fd = new FormData()
                             fd.set('competition_id', competition.id)
                             fd.set('criterion_id', c.id)
                             runAction(
+                              `delete-crit:${c.id}`,
                               () => deleteCriterionAction(fd),
                               'Criterion removed.'
                             )
                           }}
-                          className="rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-medium text-rose-700"
+                          className="rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-medium text-rose-700 disabled:opacity-60"
                         >
                           Remove
-                        </button>
+                        </PendingButton>
                       </div>
                     ) : null}
                   </>
@@ -1622,7 +1718,11 @@ export function CompetitionDetailClient({
             e.preventDefault()
             const fd = new FormData(e.currentTarget)
             fd.set('competition_id', competition.id)
-            runAction(() => updateCompetitionRulesAction(fd), 'Rules saved.')
+            runAction(
+              'save-rules',
+              () => updateCompetitionRulesAction(fd),
+              'Rules saved.'
+            )
           }}
           className="mt-3 space-y-3"
         >
@@ -1635,13 +1735,15 @@ export function CompetitionDetailClient({
             className="block w-full rounded-xl border border-slate-300 bg-white p-3 text-sm text-slate-900 read-only:bg-slate-50 focus:border-amber-600 focus:outline-none"
           />
           {isSetup ? (
-            <button
+            <PendingButton
               type="submit"
+              pending={isActionPending('save-rules')}
               disabled={isPending}
-              className="rounded-xl bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-700"
+              pendingLabel="Saving…"
+              className="rounded-xl bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-60"
             >
               Save Rules
-            </button>
+            </PendingButton>
           ) : null}
         </form>
       </section>
@@ -1659,8 +1761,9 @@ export function CompetitionDetailClient({
           </div>
           <button
             type="button"
+            disabled={isPending}
             onClick={() => deleteDialogRef.current?.showModal()}
-            className="rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-800 hover:bg-rose-100"
+            className="rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-800 hover:bg-rose-100 disabled:opacity-60"
           >
             Delete Competition…
           </button>
@@ -1763,10 +1866,11 @@ export function CompetitionDetailClient({
             fd.set('name', replaceName)
             fd.set('phone', replacePhone)
             fd.set('nominator_peeler_id', replaceNominatorId)
-            replaceJudgeDialogRef.current?.close()
             runAction(
+              'replace-judge',
               () => replaceJudgeAction(fd),
-              'Judge replaced and new Invite Link issued.'
+              'Judge replaced and new Invite Link issued.',
+              () => replaceJudgeDialogRef.current?.close()
             )
           }}
           className="mt-3 space-y-3"
@@ -1834,17 +1938,21 @@ export function CompetitionDetailClient({
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
+              disabled={isActionPending('replace-judge')}
               onClick={() => replaceJudgeDialogRef.current?.close()}
-              className="rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-700"
+              className="rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-700 disabled:opacity-60"
             >
               Cancel
             </button>
-            <button
+            <PendingButton
               type="submit"
-              className="rounded-xl bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-700"
+              pending={isActionPending('replace-judge')}
+              disabled={isPending}
+              pendingLabel="Replacing…"
+              className="rounded-xl bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-60"
             >
               Replace &amp; Issue New Link
-            </button>
+            </PendingButton>
           </div>
         </form>
       </dialog>
@@ -1865,26 +1973,31 @@ export function CompetitionDetailClient({
         <div className="mt-4 flex justify-end gap-2">
           <button
             type="button"
+            disabled={isActionPending('close-competition')}
             onClick={() => closeDialogRef.current?.close()}
-            className="rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-700"
+            className="rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-700 disabled:opacity-60"
           >
             Cancel
           </button>
-          <button
+          <PendingButton
             type="button"
+            pending={isActionPending('close-competition')}
+            disabled={isPending}
+            pendingLabel="Closing…"
             onClick={() => {
-              closeDialogRef.current?.close()
               const fd = new FormData()
               fd.set('competition_id', competition.id)
               runAction(
+                'close-competition',
                 () => closeCompetitionAction(fd),
-                'Competition closed. Results are now final.'
+                'Competition closed. Results are now final.',
+                () => closeDialogRef.current?.close()
               )
             }}
-            className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white"
+            className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white disabled:opacity-60"
           >
             Confirm Close
-          </button>
+          </PendingButton>
         </div>
       </dialog>
 
@@ -1904,26 +2017,31 @@ export function CompetitionDetailClient({
         <div className="mt-4 flex justify-end gap-2">
           <button
             type="button"
+            disabled={isActionPending('reopen-competition')}
             onClick={() => reopenDialogRef.current?.close()}
-            className="rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-700"
+            className="rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-700 disabled:opacity-60"
           >
             Cancel
           </button>
-          <button
+          <PendingButton
             type="button"
+            pending={isActionPending('reopen-competition')}
+            disabled={isPending}
+            pendingLabel="Reopening…"
             onClick={() => {
-              reopenDialogRef.current?.close()
               const fd = new FormData()
               fd.set('competition_id', competition.id)
               runAction(
+                'reopen-competition',
                 () => reopenCompetitionAction(fd),
-                'Competition reopened to Judging.'
+                'Competition reopened to Judging.',
+                () => reopenDialogRef.current?.close()
               )
             }}
-            className="rounded-xl bg-amber-600 px-4 py-2 text-xs font-semibold text-white"
+            className="rounded-xl bg-amber-600 px-4 py-2 text-xs font-semibold text-white disabled:opacity-60"
           >
             Confirm Reopen
-          </button>
+          </PendingButton>
         </div>
       </dialog>
 
@@ -1943,7 +2061,11 @@ export function CompetitionDetailClient({
         <form
           action={async (fd) => {
             fd.set('competition_id', competition.id)
-            await deleteCompetitionAction(fd)
+            const res = await deleteCompetitionAction(fd)
+            if (res && !res.ok) {
+              deleteDialogRef.current?.close()
+              setBannerError(res.error ?? 'Failed to delete Competition.')
+            }
           }}
           className="mt-4 flex justify-end gap-2"
         >
@@ -1954,12 +2076,13 @@ export function CompetitionDetailClient({
           >
             Cancel
           </button>
-          <button
+          <PendingButton
             type="submit"
-            className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700"
+            pendingLabel="Deleting…"
+            className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-60"
           >
             Permanently Delete
-          </button>
+          </PendingButton>
         </form>
       </dialog>
     </div>

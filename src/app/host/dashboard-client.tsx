@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
+import { PendingButton } from '@/components/pending-button'
 import {
   createCompetitionAction,
   createPeelerAction,
@@ -15,11 +16,14 @@ export function PeelersManager({ peelers }: { peelers: Peeler[] }) {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editingName, setEditingName] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const [pendingKey, setPendingKey] = useState<string | null>(null)
   const [isPending, startTransition] = useTransition()
 
   function handleAdd(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
+    if (isPending) return
     setError(null)
+    setPendingKey('add')
     const fd = new FormData()
     fd.set('name', newName)
     startTransition(async () => {
@@ -33,7 +37,9 @@ export function PeelersManager({ peelers }: { peelers: Peeler[] }) {
   }
 
   function handleSaveRename(id: string) {
+    if (isPending) return
     setError(null)
+    setPendingKey(`rename:${id}`)
     const fd = new FormData()
     fd.set('id', id)
     fd.set('name', editingName)
@@ -48,7 +54,9 @@ export function PeelersManager({ peelers }: { peelers: Peeler[] }) {
   }
 
   function handleDelete(id: string) {
+    if (isPending) return
     setError(null)
+    setPendingKey(`delete:${id}`)
     const fd = new FormData()
     fd.set('id', id)
     startTransition(async () => {
@@ -86,13 +94,15 @@ export function PeelersManager({ peelers }: { peelers: Peeler[] }) {
           placeholder="Add family member (e.g. Mum, Nan)…"
           className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-amber-600 focus:outline-none focus:ring-2 focus:ring-amber-600/20"
         />
-        <button
+        <PendingButton
           type="submit"
+          pending={isPending && pendingKey === 'add'}
           disabled={isPending}
+          pendingLabel="Adding…"
           className="shrink-0 rounded-xl bg-amber-600 px-4 py-2 text-sm font-semibold text-white shadow-xs transition hover:bg-amber-700 disabled:opacity-60"
         >
           Add Peeler
-        </button>
+        </PendingButton>
       </form>
 
       {error ? (
@@ -124,18 +134,21 @@ export function PeelersManager({ peelers }: { peelers: Peeler[] }) {
                     aria-label="Edit Peeler name"
                     className="min-w-0 flex-1 rounded-lg border border-slate-300 px-2.5 py-1 text-sm text-slate-900 focus:border-amber-600 focus:outline-none"
                   />
+                  <PendingButton
+                    type="button"
+                    pending={isPending && pendingKey === `rename:${peeler.id}`}
+                    disabled={isPending}
+                    pendingLabel="Saving…"
+                    onClick={() => handleSaveRename(peeler.id)}
+                    className="rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
+                  >
+                    Save
+                  </PendingButton>
                   <button
                     type="button"
                     disabled={isPending}
-                    onClick={() => handleSaveRename(peeler.id)}
-                    className="rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-700"
-                  >
-                    Save
-                  </button>
-                  <button
-                    type="button"
                     onClick={() => setEditingId(null)}
-                    className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100"
+                    className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 disabled:opacity-60"
                   >
                     Cancel
                   </button>
@@ -148,23 +161,28 @@ export function PeelersManager({ peelers }: { peelers: Peeler[] }) {
                   <div className="flex shrink-0 items-center gap-1.5">
                     <button
                       type="button"
+                      disabled={isPending}
                       onClick={() => {
                         setEditingId(peeler.id)
                         setEditingName(peeler.name)
                         setError(null)
                       }}
-                      className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                      className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-60"
                     >
                       Rename
                     </button>
-                    <button
+                    <PendingButton
                       type="button"
+                      pending={
+                        isPending && pendingKey === `delete:${peeler.id}`
+                      }
                       disabled={isPending}
+                      pendingLabel="Removing…"
                       onClick={() => handleDelete(peeler.id)}
-                      className="rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-50"
+                      className="rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-60"
                     >
                       Remove
-                    </button>
+                    </PendingButton>
                   </div>
                 </>
               )}
@@ -192,6 +210,7 @@ export function CreateCompetitionCard({
 
   function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
+    if (isPending) return
     setError(null)
     const fd = new FormData()
     fd.set('name', name)
@@ -312,13 +331,14 @@ export function CreateCompetitionCard({
           </div>
         ) : null}
 
-        <button
+        <PendingButton
           type="submit"
-          disabled={isPending}
+          pending={isPending}
+          pendingLabel="Creating…"
           className="w-full rounded-xl bg-amber-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-amber-700 disabled:opacity-60 sm:w-auto"
         >
-          {isPending ? 'Creating…' : 'Create Competition'}
-        </button>
+          Create Competition
+        </PendingButton>
       </form>
     </section>
   )

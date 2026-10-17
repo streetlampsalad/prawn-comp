@@ -3,6 +3,7 @@
 import { useState, useTransition } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
+import { PendingButton } from '@/components/pending-button'
 import { submitHostBehalfScorecardAction } from '@/app/host/actions'
 import {
   evaluateJudgeScorecardReview,
@@ -67,6 +68,7 @@ export function HostJudgeScorecardClient({
 
   function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
+    if (isPending) return
     setError(null)
     startTransition(async () => {
       const res = await submitHostBehalfScorecardAction({
@@ -241,15 +243,15 @@ export function HostJudgeScorecardClient({
             </div>
           ) : null}
 
-          <button
+          <PendingButton
             type="submit"
-            disabled={!review.canSubmit || isPending}
+            pending={isPending}
+            pendingLabel="Submitting Scorecard…"
+            disabled={!review.canSubmit}
             className="w-full rounded-xl bg-emerald-600 px-4 py-3 text-sm font-bold text-white shadow-xs hover:bg-emerald-700 disabled:opacity-50"
           >
-            {isPending
-              ? 'Submitting Scorecard…'
-              : `Submit Scorecard for ${judgeName} (Marked Entered by Host)`}
-          </button>
+            Submit Scorecard for {judgeName} (Marked Entered by Host)
+          </PendingButton>
         </form>
       </section>
     </div>
