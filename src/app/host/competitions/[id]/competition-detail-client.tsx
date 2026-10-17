@@ -1,6 +1,13 @@
 'use client'
 
-import { Fragment, useLayoutEffect, useRef, useState, useTransition } from 'react'
+import {
+  Fragment,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useTransition,
+} from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { PendingButton } from '@/components/pending-button'
@@ -523,26 +530,185 @@ export function CompetitionDetailClient({
     prevOrderKeyRef.current = currentOrderKey
   }, [currentOrderKey, showResults, selectedPrawnDetailId])
 
+  // Live results subscription + 15s polling fallback (Issue #31)
+  const [liveState, setLiveState] = useState<'live' | 'reconnecting' | 'offline'>(
+    'reconnecting'
+  )
+  const [lastUpdatedLabel, setLastUpdatedLabel] = useState<string>('')
+
+  useEffect(() => {
+    const updateTimestamp = () => {
+      setLastUpdatedLabel(
+        new Date().toLocaleTimeString([], {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        })
+      )
+    }
+    updateTimestamp()
+
+    const supabase = createClient()
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null
+
+    const triggerRefresh = () => {
+      if (debounceTimer) clearTimeout(debounceTimer)
+      debounceTimer = setTimeout(() => {
+        updateTimestamp()
+        router.refresh()
+      }, 200)
+    }
+
+    const channel = supabase
+      .channel(`host-competition-${competition.id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'competitions',
+          filter: `id=eq.${competition.id}`,
+        },
+        triggerRefresh
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'prawns',
+          filter: `competition_id=eq.${competition.id}`,
+        },
+        triggerRefresh
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'judges',
+          filter: `competition_id=eq.${competition.id}`,
+        },
+        triggerRefresh
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'scores',
+          filter: `competition_id=eq.${competition.id}`,
+        },
+        triggerRefresh
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'prawn_comments',
+          filter: `competition_id=eq.${competition.id}`,
+        },
+        triggerRefresh
+      )
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          setLiveState('live')
+          updateTimestamp()
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          setLiveState(
+            typeof navigator !== 'undefined' && navigator.onLine === false
+              ? 'offline'
+              : 'reconnecting'
+          )
+        } else if (status === 'CLOSED') {
+          setLiveState('offline')
+        }
+      })
+
+    const handleOffline = () => setLiveState('offline')
+    const handleOnline = () => {
+      setLiveState('reconnecting')
+      updateTimestamp()
+      router.refresh()
+    }
+
+    window.addEventListener('offline', handleOffline)
+    window.addEventListener('online', handleOnline)
+
+    // 15-second polling fallback
+    const pollInterval = setInterval(() => {
+      if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+        updateTimestamp()
+        router.refresh()
+      }
+    }, 15_000)
+
+    return () => {
+      if (debounceTimer) clearTimeout(debounceTimer)
+      clearInterval(pollInterval)
+      window.removeEventListener('offline', handleOffline)
+      window.removeEventListener('online', handleOnline)
+      void supabase.removeChannel(channel)
+    }
+  }, [competition.id, router])
+
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <Link
           href="/host"
           className="inline-flex items-center gap-1 text-xs font-semibold text-amber-800 hover:underline"
         >
           ← Back to Host Dashboard
         </Link>
-        <span
-          className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold ${
-            isSetup
-              ? 'bg-amber-100 text-amber-900'
-              : isJudging
-                ? 'bg-emerald-100 text-emerald-900'
-                : 'bg-slate-200 text-slate-800'
-          }`}
-        >
-          Stage: {competition.stage.toUpperCase()}
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            role="status"
+            aria-live="polite"
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
+              liveState === 'live'
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                : liveState === 'reconnecting'
+                  ? 'border-amber-200 bg-amber-50 text-amber-900'
+                  : 'border-slate-200 bg-slate-100 text-slate-600'
+            }`}
+          >
+            <span
+              aria-hidden="true"
+              className={`h-2 w-2 rounded-full ${
+                liveState === 'live'
+                  ? 'animate-pulse bg-emerald-500 motion-reduce:animate-none'
+                  : liveState === 'reconnecting'
+                    ? 'bg-amber-500'
+                    : 'bg-slate-400'
+              }`}
+            />
+            <span>
+              {liveState === 'live'
+                ? 'Live'
+                : liveState === 'reconnecting'
+                  ? 'Reconnecting…'
+                  : 'Offline'}
+            </span>
+            {lastUpdatedLabel ? (
+              <span className="font-normal text-slate-500">
+                · Updated {lastUpdatedLabel}
+              </span>
+            ) : null}
+          </span>
+          <span
+            className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold ${
+              isSetup
+                ? 'bg-amber-100 text-amber-900'
+                : isJudging
+                  ? 'bg-emerald-100 text-emerald-900'
+                  : 'bg-slate-200 text-slate-800'
+            }`}
+          >
+            Stage: {competition.stage.toUpperCase()}
+          </span>
+        </div>
       </div>
 
       {bannerError ? (
