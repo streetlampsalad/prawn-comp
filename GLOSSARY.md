@@ -26,6 +26,14 @@ _Avoid_: Peeler's judge, sponsored judge
 A judge added by the host whom no peeler nominated.
 _Avoid_: Extra judge, guest judge, wildcard
 
+**AI Judge**:
+An optional, non-human judge the host can switch on for a competition; it scores every prawn blind like a judge, adds commentary, and is shown apart from the human judges.
+_Avoid_: Robot judge, bot, AI scorer
+
+**AI Verdict**:
+One complete judging run by the AI Judge, with its scores, comments, top pick and overall commentary; a competition can have many, and the host chooses which one is active.
+_Avoid_: AI run, AI result, AI scorecard
+
 **Nominator**:
 The peeler who chose a nominated judge; it has no effect on scoring.
 _Avoid_: Sponsor, referrer
@@ -41,8 +49,16 @@ A single peeled prawn entered into a competition by one peeler, presented to jud
 _Avoid_: Entry, submission, item
 
 **Prawn Label**:
-The anonymous name a prawn is shown under (e.g. "Prawn C"), identical for every judge within a competition.
+The anonymous letter a prawn is shown under (e.g. "Prawn C"), chosen by the host to match the letter written on its plate; identical for every judge within a competition.
 _Avoid_: Prawn number, code, alias
+
+**Welcome Banner**:
+An optional image for a competition that greets judges when they open their invite link.
+_Avoid_: Cover, hero, header image
+
+**Starter Set**:
+The default criteria and rules a new competition begins with, unless it copies them from a previous competition instead.
+_Avoid_: Template, presets, defaults
 
 **Media**:
 The photos and videos of a prawn that judges assess it from.
