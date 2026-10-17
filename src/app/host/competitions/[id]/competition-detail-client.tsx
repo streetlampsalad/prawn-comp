@@ -1,6 +1,6 @@
 'use client'
 
-import { useRef, useState, useTransition } from 'react'
+import { Fragment, useLayoutEffect, useRef, useState, useTransition } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { PendingButton } from '@/components/pending-button'
@@ -468,9 +468,60 @@ export function CompetitionDetailClient({
     judges.map((j) => j.nominator_peeler_id).filter(Boolean) as string[]
   )
 
-  const selectedPrawnDetail = selectedPrawnDetailId
-    ? prawns.find((p) => p.id === selectedPrawnDetailId) ?? null
-    : null
+  const rankingRowRefs = useRef<Map<string, HTMLTableRowElement>>(new Map())
+  const prevRowTopsRef = useRef<Map<string, number>>(new Map())
+  const prevOrderKeyRef = useRef<string>('')
+
+  const currentOrderKey = [
+    ...results.rankedPrawns.map((r) => r.prawnId),
+    '|',
+    ...results.disqualifiedPrawns.map((r) => r.prawnId),
+  ].join(',')
+
+  useLayoutEffect(() => {
+    if (!showResults) {
+      prevRowTopsRef.current.clear()
+      prevOrderKeyRef.current = currentOrderKey
+      return
+    }
+
+    const newTops = new Map<string, number>()
+    for (const [prawnId, el] of rankingRowRefs.current.entries()) {
+      newTops.set(prawnId, el.getBoundingClientRect().top)
+    }
+
+    const orderChanged =
+      prevOrderKeyRef.current !== '' &&
+      prevOrderKeyRef.current !== currentOrderKey
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+
+    if (orderChanged && !prefersReducedMotion) {
+      for (const [prawnId, currentTop] of newTops.entries()) {
+        const prevTop = prevRowTopsRef.current.get(prawnId)
+        const el = rankingRowRefs.current.get(prawnId)
+        if (prevTop !== undefined && el) {
+          const deltaY = prevTop - currentTop
+          if (Math.abs(deltaY) > 1 && typeof el.animate === 'function') {
+            el.animate(
+              [
+                { transform: `translateY(${deltaY}px)` },
+                { transform: 'translateY(0)' },
+              ],
+              {
+                duration: 320,
+                easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+              }
+            )
+          }
+        }
+      }
+    }
+
+    prevRowTopsRef.current = newTops
+    prevOrderKeyRef.current = currentOrderKey
+  }, [currentOrderKey, showResults, selectedPrawnDetailId])
 
   return (
     <div className="space-y-6">
@@ -841,201 +892,251 @@ export function CompetitionDetailClient({
                 ) : null}
               </div>
 
-              <div className="overflow-x-auto rounded-xl border border-slate-200">
-                <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
+              <p className="text-[11px] text-slate-500">
+                Tap any Prawn row to expand each Judge&apos;s Judge Total, 1–10 Criterion Scores, and comment.
+              </p>
+
+              <div className="overflow-hidden rounded-xl border border-slate-200">
+                <table className="w-full divide-y divide-slate-200 text-left text-xs">
                   <thead className="bg-slate-50 font-semibold text-slate-700">
                     <tr>
-                      <th className="px-3 py-2.5">Place</th>
-                      <th className="px-3 py-2.5">Prawn</th>
-                      <th className="px-3 py-2.5">Peeler</th>
-                      <th className="px-3 py-2.5">Final Score</th>
-                      <th className="px-3 py-2.5">Top Picks</th>
-                      {results.countedJudges.map((j) => (
-                        <th key={j.id} className="px-3 py-2.5">
-                          {j.name}
-                          {j.isBonus ? ' (Bonus)' : ''}
-                          {j.enteredByHost ? ' *' : ''}
-                        </th>
-                      ))}
-                      <th className="px-3 py-2.5">Detail</th>
+                      <th className="px-2.5 py-2.5 sm:px-3">Place</th>
+                      <th className="px-2.5 py-2.5 sm:px-3">Prawn</th>
+                      <th className="px-2.5 py-2.5 sm:px-3">Peeler</th>
+                      <th className="px-2.5 py-2.5 text-right sm:px-3">
+                        Final Score
+                      </th>
+                      <th className="px-2.5 py-2.5 text-right sm:px-3">
+                        Top Picks
+                      </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 bg-white">
-                    {results.rankedPrawns.map((row) => (
-                      <tr key={row.prawnId} className="hover:bg-amber-50/40">
-                        <td className="px-3 py-2.5 font-bold text-slate-900">
-                          {row.sharedPlace ? `=${row.place}` : row.place}
-                        </td>
-                        <td className="px-3 py-2.5 font-semibold text-slate-900">
-                          Prawn {row.label}
-                        </td>
-                        <td className="px-3 py-2.5 font-medium text-emerald-900">
-                          {row.peelerName}
-                        </td>
-                        <td className="px-3 py-2.5 font-bold text-amber-900">
-                          {row.finalScore !== null
-                            ? row.finalScore.toFixed(2)
-                            : '—'}
-                        </td>
-                        <td className="px-3 py-2.5 font-semibold text-slate-800">
-                          {row.topPickCount}
-                        </td>
-                        {results.countedJudges.map((j) => (
-                          <td key={j.id} className="px-3 py-2.5 text-slate-700">
-                            {row.judgeTotals[j.id] !== null &&
-                            row.judgeTotals[j.id] !== undefined
-                              ? row.judgeTotals[j.id]
-                              : '—'}
-                          </td>
-                        ))}
-                        <td className="px-3 py-2.5">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setSelectedPrawnDetailId((prev) =>
-                                prev === row.prawnId ? null : row.prawnId
-                              )
-                            }
-                            className="rounded-lg border border-slate-200 px-2.5 py-1 font-semibold text-amber-800 hover:bg-amber-50"
-                          >
-                            {selectedPrawnDetailId === row.prawnId
-                              ? 'Hide'
-                              : 'Inspect'}
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
+                    {[
+                      ...results.rankedPrawns.map((row) => ({
+                        row,
+                        isDq: false,
+                      })),
+                      ...results.disqualifiedPrawns.map((row) => ({
+                        row,
+                        isDq: true,
+                      })),
+                    ].map(({ row, isDq }) => {
+                      const isExpanded = selectedPrawnDetailId === row.prawnId
+                      const detailRowId = `prawn-detail-${row.prawnId}`
+                      const submittedJudges = judges.filter((j) =>
+                        Boolean(j.submitted_at)
+                      )
 
-                    {results.disqualifiedPrawns.map((row) => (
-                      <tr
-                        key={row.prawnId}
-                        className="bg-rose-50/40 text-slate-500"
-                      >
-                        <td className="px-3 py-2.5 font-bold text-rose-700">
-                          DQ
-                        </td>
-                        <td className="px-3 py-2.5 font-semibold">
-                          Prawn {row.label}
-                        </td>
-                        <td className="px-3 py-2.5">{row.peelerName}</td>
-                        <td className="px-3 py-2.5">
-                          {row.finalScore !== null
-                            ? `${row.finalScore.toFixed(2)} (DQ)`
-                            : '—'}
-                        </td>
-                        <td className="px-3 py-2.5">{row.topPickCount}</td>
-                        {results.countedJudges.map((j) => (
-                          <td key={j.id} className="px-3 py-2.5">
-                            {row.judgeTotals[j.id] ?? '—'}
-                          </td>
-                        ))}
-                        <td className="px-3 py-2.5">
-                          <button
-                            type="button"
+                      return (
+                        <Fragment key={row.prawnId}>
+                          <tr
+                            ref={(el) => {
+                              if (el) {
+                                rankingRowRefs.current.set(row.prawnId, el)
+                              } else {
+                                rankingRowRefs.current.delete(row.prawnId)
+                              }
+                            }}
+                            style={{
+                              viewTransitionName: `prawn-rank-${row.prawnId}`,
+                            }}
                             onClick={() =>
                               setSelectedPrawnDetailId((prev) =>
                                 prev === row.prawnId ? null : row.prawnId
                               )
                             }
-                            className="rounded-lg border border-slate-200 px-2.5 py-1 font-semibold text-slate-700 hover:bg-white"
+                            className={`cursor-pointer transition-colors ${
+                              isDq
+                                ? 'bg-rose-50/40 text-slate-500 hover:bg-rose-50/70'
+                                : isExpanded
+                                  ? 'bg-amber-50/60 hover:bg-amber-50/80'
+                                  : 'hover:bg-amber-50/40'
+                            }`}
                           >
-                            {selectedPrawnDetailId === row.prawnId
-                              ? 'Hide'
-                              : 'Inspect'}
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
+                            <td
+                              className={`px-2.5 py-2.5 font-bold sm:px-3 ${
+                                isDq ? 'text-rose-700' : 'text-slate-900'
+                              }`}
+                            >
+                              {isDq
+                                ? 'DQ'
+                                : row.sharedPlace
+                                  ? `=${row.place}`
+                                  : row.place}
+                            </td>
+                            <td className="px-2.5 py-2.5 font-semibold text-slate-900 sm:px-3">
+                              <button
+                                type="button"
+                                aria-expanded={isExpanded}
+                                aria-controls={detailRowId}
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  setSelectedPrawnDetailId((prev) =>
+                                    prev === row.prawnId ? null : row.prawnId
+                                  )
+                                }}
+                                className="inline-flex items-center gap-1.5 text-left font-semibold text-slate-900 focus:outline-none focus-visible:underline"
+                              >
+                                <span
+                                  aria-hidden="true"
+                                  className="inline-block w-3 text-[10px] text-amber-800"
+                                >
+                                  {isExpanded ? '▾' : '▸'}
+                                </span>
+                                <span>Prawn {row.label}</span>
+                              </button>
+                            </td>
+                            <td
+                              className={`px-2.5 py-2.5 font-medium sm:px-3 ${
+                                isDq ? 'text-slate-500' : 'text-emerald-900'
+                              }`}
+                            >
+                              {row.peelerName}
+                            </td>
+                            <td
+                              className={`px-2.5 py-2.5 text-right font-bold sm:px-3 ${
+                                isDq ? 'text-slate-500' : 'text-amber-900'
+                              }`}
+                            >
+                              {row.finalScore !== null
+                                ? isDq
+                                  ? `${row.finalScore.toFixed(2)} (DQ)`
+                                  : row.finalScore.toFixed(2)
+                                : '—'}
+                            </td>
+                            <td className="px-2.5 py-2.5 text-right font-semibold text-slate-800 sm:px-3">
+                              {row.topPickCount}
+                            </td>
+                          </tr>
+
+                          {isExpanded ? (
+                            <tr
+                              id={detailRowId}
+                              className="bg-amber-50/30 text-xs"
+                            >
+                              <td colSpan={5} className="p-3 sm:p-4">
+                                <div className="space-y-2.5">
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <h3 className="text-xs font-bold text-slate-900">
+                                      Prawn {row.label} ({row.peelerName}
+                                      {isDq ? ' — Disqualified' : ''}) — Judge Breakdown
+                                    </h3>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setSelectedPrawnDetailId(null)
+                                      }
+                                      className="text-[11px] font-semibold text-slate-500 hover:text-slate-800"
+                                    >
+                                      Collapse ▴
+                                    </button>
+                                  </div>
+
+                                  {submittedJudges.length === 0 ? (
+                                    <p className="text-xs text-slate-500">
+                                      No submitted Judge Scorecards yet.
+                                    </p>
+                                  ) : (
+                                    <div className="space-y-2">
+                                      {submittedJudges.map((judge) => {
+                                        const judgeComment =
+                                          comments.find(
+                                            (c) =>
+                                              c.judge_id === judge.id &&
+                                              c.prawn_id === row.prawnId
+                                          )?.comment ?? ''
+                                        const judgeTotal =
+                                          row.judgeTotals[judge.id] ?? null
+                                        const isTopPick =
+                                          judge.top_pick_prawn_id ===
+                                          row.prawnId
+
+                                        return (
+                                          <div
+                                            key={judge.id}
+                                            className="rounded-lg border border-slate-200 bg-white p-3 text-xs"
+                                          >
+                                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                              <div className="flex flex-wrap items-center gap-1.5">
+                                                <span className="font-bold text-slate-900">
+                                                  {judge.name}
+                                                </span>
+                                                {!judge.nominator_peeler_id ? (
+                                                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700">
+                                                    Bonus Judge
+                                                  </span>
+                                                ) : null}
+                                                {judge.entered_by_host ? (
+                                                  <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
+                                                    Entered by Host
+                                                  </span>
+                                                ) : null}
+                                                {judge.excluded ? (
+                                                  <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-semibold text-rose-800">
+                                                    Excluded Scorecard
+                                                  </span>
+                                                ) : null}
+                                                {isTopPick ? (
+                                                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-900">
+                                                    ★ Top Pick
+                                                  </span>
+                                                ) : null}
+                                              </div>
+                                              <span className="rounded-lg bg-amber-50 px-2.5 py-1 font-bold text-amber-900">
+                                                Judge Total:{' '}
+                                                {judgeTotal !== null
+                                                  ? judgeTotal.toFixed(2)
+                                                  : '—'}
+                                              </span>
+                                            </div>
+
+                                            <div className="mt-2 flex flex-wrap gap-2">
+                                              {criteria.map((crit) => {
+                                                const sc = scores.find(
+                                                  (s) =>
+                                                    s.judge_id === judge.id &&
+                                                    s.prawn_id === row.prawnId &&
+                                                    s.criterion_id === crit.id
+                                                )
+                                                return (
+                                                  <span
+                                                    key={crit.id}
+                                                    className="rounded-md bg-slate-100 px-2 py-1 font-medium text-slate-800"
+                                                  >
+                                                    {crit.name}:{' '}
+                                                    <strong>
+                                                      {sc ? sc.value : '—'}
+                                                    </strong>
+                                                    /10
+                                                    {Number(crit.weight) !== 1
+                                                      ? ` (×${crit.weight})`
+                                                      : ''}
+                                                  </span>
+                                                )
+                                              })}
+                                            </div>
+
+                                            {judgeComment ? (
+                                              <p className="mt-2 italic text-slate-600">
+                                                &ldquo;{judgeComment}&rdquo;
+                                              </p>
+                                            ) : null}
+                                          </div>
+                                        )
+                                      })}
+                                    </div>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          ) : null}
+                        </Fragment>
+                      )
+                    })}
                   </tbody>
                 </table>
               </div>
-
-              {/* Per-prawn result detail breakdown (Issue #16) */}
-              {selectedPrawnDetail ? (
-                <div className="rounded-xl border border-amber-200 bg-amber-50/40 p-4">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-bold text-slate-900">
-                      Prawn {selectedPrawnDetail.label ?? '?'} —{' '}
-                      {selectedPrawnDetail.peeler_name}
-                      {selectedPrawnDetail.disqualified ? ' (Disqualified)' : ''}
-                    </h3>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedPrawnDetailId(null)}
-                      className="text-xs font-semibold text-slate-500 hover:text-slate-800"
-                    >
-                      Close detail ✕
-                    </button>
-                  </div>
-
-                  <div className="mt-3 space-y-2.5">
-                    {judges
-                      .filter((j) => Boolean(j.submitted_at))
-                      .map((judge) => {
-                        const judgeComment =
-                          comments.find(
-                            (c) =>
-                              c.judge_id === judge.id &&
-                              c.prawn_id === selectedPrawnDetail.id
-                          )?.comment ?? ''
-
-                        return (
-                          <div
-                            key={judge.id}
-                            className="rounded-lg border border-slate-200 bg-white p-3 text-xs"
-                          >
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <span className="font-bold text-slate-900">
-                                {judge.name}
-                              </span>
-                              <div className="flex items-center gap-1.5">
-                                {judge.entered_by_host ? (
-                                  <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
-                                    Entered by Host
-                                  </span>
-                                ) : null}
-                                {judge.excluded ? (
-                                  <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-semibold text-rose-800">
-                                    Excluded Scorecard
-                                  </span>
-                                ) : null}
-                              </div>
-                            </div>
-
-                            <div className="mt-2 flex flex-wrap gap-2">
-                              {criteria.map((crit) => {
-                                const sc = scores.find(
-                                  (s) =>
-                                    s.judge_id === judge.id &&
-                                    s.prawn_id === selectedPrawnDetail.id &&
-                                    s.criterion_id === crit.id
-                                )
-                                return (
-                                  <span
-                                    key={crit.id}
-                                    className="rounded-md bg-slate-100 px-2 py-1 font-medium text-slate-800"
-                                  >
-                                    {crit.name}:{' '}
-                                    <strong>{sc ? sc.value : '—'}</strong>/10
-                                    {Number(crit.weight) !== 1
-                                      ? ` (×${crit.weight})`
-                                      : ''}
-                                  </span>
-                                )
-                              })}
-                            </div>
-
-                            {judgeComment ? (
-                              <p className="mt-2 italic text-slate-600">
-                                &ldquo;{judgeComment}&rdquo;
-                              </p>
-                            ) : null}
-                          </div>
-                        )
-                      })}
-                  </div>
-                </div>
-              ) : null}
             </div>
           )}
         </section>
