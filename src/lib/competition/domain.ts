@@ -616,12 +616,24 @@ export interface RankedPrawnRow {
   judgeTotals: Record<string, number | null> // judgeId -> judgeTotal
 }
 
+export interface CountedAiVerdictInput {
+  id: string
+  modelId: string
+  topPickPrawnId: string | null
+  scores: {
+    prawn_id: string
+    criterion_id: string
+    value: number
+  }[]
+}
+
 export interface CompetitionResultsSummary {
   countedJudges: {
     id: string
     name: string
     enteredByHost: boolean
     isBonus: boolean
+    isAiJudge?: boolean
   }[]
   excludedJudges: {
     id: string
@@ -632,12 +644,12 @@ export interface CompetitionResultsSummary {
 }
 
 /**
- * Computes Competition Final Scores, Top Pick counts, tie-breaks, and shared places (Issue #13, #17).
+ * Computes Competition Final Scores, Top Pick counts, tie-breaks, and shared places (Issues #13, #17, #36).
  *
  * Rules:
  * - Judge Total(judge, prawn) = sum over criteria (Score * Weight)
- * - Final Score(prawn) = average of Judge Total over submitted, non-excluded Scorecards
- * - Bonus Judges and Nominated Judges count equally
+ * - Final Score(prawn) = average of Judge Total over submitted, non-excluded Scorecards (plus the Active AI Verdict when counted)
+ * - Bonus Judges, Nominated Judges, and a counted AI Verdict count equally
  * - Disqualified prawns are left out of the Ranking, but their scores are kept
  * - Tie-break: higher Top Pick count from counted Scorecards ranks higher; if still tied, share the place.
  */
@@ -665,16 +677,48 @@ export function calculateCompetitionResults(params: {
     criterion_id: string
     value: number
   }[]
+  countedAiVerdict?: CountedAiVerdictInput | null
 }): CompetitionResultsSummary {
-  const countedJudges = params.judges
+  const countedJudges: {
+    id: string
+    name: string
+    enteredByHost: boolean
+    isBonus: boolean
+    isAiJudge?: boolean
+    topPickPrawnId: string | null
+  }[] = params.judges
     .filter((j) => Boolean(j.submitted_at) && !j.excluded)
     .map((j) => ({
       id: j.id,
       name: j.name,
       enteredByHost: j.entered_by_host,
       isBonus: j.nominator_peeler_id === null,
+      isAiJudge: false,
       topPickPrawnId: j.top_pick_prawn_id,
     }))
+
+  const scoreLookup = new Map<string, number>()
+  for (const s of params.scores) {
+    scoreLookup.set(`${s.judge_id}:${s.prawn_id}:${s.criterion_id}`, s.value)
+  }
+
+  if (params.countedAiVerdict) {
+    const aiJudgeKey = 'ai-judge'
+    countedJudges.push({
+      id: aiJudgeKey,
+      name: `🤖 Judge Robo-Prawn (${params.countedAiVerdict.modelId})`,
+      enteredByHost: false,
+      isBonus: true,
+      isAiJudge: true,
+      topPickPrawnId: params.countedAiVerdict.topPickPrawnId,
+    })
+    for (const s of params.countedAiVerdict.scores) {
+      scoreLookup.set(
+        `${aiJudgeKey}:${s.prawn_id}:${s.criterion_id}`,
+        s.value
+      )
+    }
+  }
 
   const excludedJudges = params.judges
     .filter((j) => Boolean(j.submitted_at) && j.excluded)
@@ -682,11 +726,6 @@ export function calculateCompetitionResults(params: {
       id: j.id,
       name: j.name,
     }))
-
-  const scoreLookup = new Map<string, number>()
-  for (const s of params.scores) {
-    scoreLookup.set(`${s.judge_id}:${s.prawn_id}:${s.criterion_id}`, s.value)
-  }
 
   // Count Top Picks per prawn from counted Scorecards
   // If a judge's top_pick_prawn_id is null, derive it if they have a unique highest total
@@ -800,12 +839,15 @@ export function calculateCompetitionResults(params: {
   }
 
   return {
-    countedJudges: countedJudges.map(({ id, name, enteredByHost, isBonus }) => ({
-      id,
-      name,
-      enteredByHost,
-      isBonus,
-    })),
+    countedJudges: countedJudges.map(
+      ({ id, name, enteredByHost, isBonus, isAiJudge }) => ({
+        id,
+        name,
+        enteredByHost,
+        isBonus,
+        ...(isAiJudge ? { isAiJudge: true } : {}),
+      })
+    ),
     excludedJudges,
     rankedPrawns: activeRows,
     disqualifiedPrawns: disqualifiedRows,

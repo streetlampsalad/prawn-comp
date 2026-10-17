@@ -37,6 +37,7 @@ import {
   setActiveAiVerdictAction,
   startAiVerdictAction,
   startJudgingAction,
+  toggleAiJudgeCountInResultsAction,
   toggleAiJudgeEnabledAction,
   toggleDisqualifyPrawnAction,
   toggleExcludeScorecardAction,
@@ -264,6 +265,24 @@ export function CompetitionDetailClient({
   const [uploadingBanner, setUploadingBanner] = useState(false)
   const [copiedJudgeId, setCopiedJudgeId] = useState<string | null>(null)
 
+  // Issues #34, #35, #36: Active & running AI Verdict state
+  const runningAiVerdict =
+    aiVerdicts.find((v) => v.status === 'running') ?? null
+  const latestAiVerdict = aiVerdicts[0] ?? null
+  const activeAiVerdict =
+    aiVerdicts.find(
+      (v) =>
+        v.id === competition.active_ai_verdict_id && v.status === 'succeeded'
+    ) ??
+    aiVerdicts.find((v) => v.status === 'succeeded') ??
+    null
+  const activeAiScores = activeAiVerdict
+    ? aiVerdictScores.filter((s) => s.verdict_id === activeAiVerdict.id)
+    : []
+  const activeAiComments = activeAiVerdict
+    ? aiVerdictComments.filter((c) => c.verdict_id === activeAiVerdict.id)
+    : []
+
   const checklist = evaluateStartJudgingChecklist({
     prawns: prawns.map((p) => ({
       id: p.id,
@@ -304,6 +323,19 @@ export function CompetitionDetailClient({
       criterion_id: s.criterion_id,
       value: s.value,
     })),
+    countedAiVerdict:
+      competition.ai_judge_count_in_results && activeAiVerdict
+        ? {
+            id: activeAiVerdict.id,
+            modelId: activeAiVerdict.model_id,
+            topPickPrawnId: activeAiVerdict.top_pick_prawn_id,
+            scores: activeAiScores.map((s) => ({
+              prawn_id: s.prawn_id,
+              criterion_id: s.criterion_id,
+              value: s.value,
+            })),
+          }
+        : null,
   })
 
   const prawnIds = prawns.map((p) => p.id)
@@ -752,23 +784,6 @@ export function CompetitionDetailClient({
   }, [competition.id, router])
 
   // Issue #34: Poll running AI Verdict background job until it finishes
-  const runningAiVerdict =
-    aiVerdicts.find((v) => v.status === 'running') ?? null
-  const latestAiVerdict = aiVerdicts[0] ?? null
-  const activeAiVerdict =
-    aiVerdicts.find(
-      (v) =>
-        v.id === competition.active_ai_verdict_id && v.status === 'succeeded'
-    ) ??
-    aiVerdicts.find((v) => v.status === 'succeeded') ??
-    null
-  const activeAiScores = activeAiVerdict
-    ? aiVerdictScores.filter((s) => s.verdict_id === activeAiVerdict.id)
-    : []
-  const activeAiComments = activeAiVerdict
-    ? aiVerdictComments.filter((c) => c.verdict_id === activeAiVerdict.id)
-    : []
-
   const [inspectedVerdictId, setInspectedVerdictId] = useState<string | null>(
     null
   )
@@ -1287,6 +1302,50 @@ export function CompetitionDetailClient({
                         </span>
                       ) : null}
                     </div>
+
+                    {/* Issue #36: "Count in results" switch (off by default, changeable only during Judging) */}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[11px] font-medium text-slate-600">
+                        {competition.ai_judge_count_in_results
+                          ? 'Counted in results ✓'
+                          : 'Not counted in results'}
+                      </span>
+                      <PendingButton
+                        type="button"
+                        role="switch"
+                        aria-checked={Boolean(
+                          competition.ai_judge_count_in_results
+                        )}
+                        pending={isActionPending('toggle-ai-count-in-results')}
+                        disabled={!isJudging || isPending}
+                        pendingLabel="Updating…"
+                        onClick={() => {
+                          const fd = new FormData()
+                          fd.set('competition_id', competition.id)
+                          fd.set(
+                            'count_in_results',
+                            competition.ai_judge_count_in_results
+                              ? 'false'
+                              : 'true'
+                          )
+                          runAction(
+                            'toggle-ai-count-in-results',
+                            () => toggleAiJudgeCountInResultsAction(fd),
+                            competition.ai_judge_count_in_results
+                              ? '🤖 AI Judge removed from counted results.'
+                              : '🤖 AI Judge is now counted in results!'
+                          )
+                        }}
+                        className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                          competition.ai_judge_count_in_results
+                            ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                            : 'border border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
+                        }`}
+                      >
+                        Count in results:{' '}
+                        {competition.ai_judge_count_in_results ? 'ON' : 'OFF'}
+                      </PendingButton>
+                    </div>
                   </div>
 
                   {activeAiVerdict.overall_commentary ? (
@@ -1763,8 +1822,14 @@ export function CompetitionDetailClient({
             </div>
           ) : (
             <div className="mt-4 space-y-4">
-              {/* Notes on overrides (Issues #16, #17, #18) */}
+              {/* Notes on overrides & AI Judge (Issues #16, #17, #18, #36) */}
               <div className="space-y-1.5 text-xs text-slate-600">
+                {competition.ai_judge_count_in_results && activeAiVerdict ? (
+                  <p className="rounded-lg bg-emerald-50 px-3 py-1.5 text-emerald-900">
+                    <strong>🤖 AI Judge Counted:</strong> Judge Robo-Prawn (
+                    <code>{activeAiVerdict.model_id}</code>) is counted as 1 Scorecard in Final Scores and Top Pick tie-breaks.
+                  </p>
+                ) : null}
                 {results.countedJudges.some((j) => j.enteredByHost) ? (
                   <p className="rounded-lg bg-amber-50 px-3 py-1.5 text-amber-900">
                     <strong>Note (Entered by Host):</strong>{' '}
@@ -1791,7 +1856,7 @@ export function CompetitionDetailClient({
               </div>
 
               <p className="text-[11px] text-slate-500">
-                Tap any Prawn row to expand each Judge&apos;s Judge Total, 1–10 Criterion Scores, and comment.
+                Tap any Prawn row to expand each Judge&apos;s Judge Total, 1–10 Criterion Scores, comment, and the 🤖 AI Judge section.
               </p>
 
               <div className="overflow-hidden rounded-xl border border-slate-200">
@@ -1825,6 +1890,28 @@ export function CompetitionDetailClient({
                       const submittedJudges = judges.filter((j) =>
                         Boolean(j.submitted_at)
                       )
+
+                      const prawnAiScores = activeAiScores.filter(
+                        (s) => s.prawn_id === row.prawnId
+                      )
+                      const prawnAiComment =
+                        activeAiComments.find(
+                          (c) => c.prawn_id === row.prawnId
+                        )?.comment ?? ''
+                      const prawnAiTotal = activeAiVerdict
+                        ? calculateJudgeTotal(
+                            prawnAiScores.map((s) => ({
+                              criterion_id: s.criterion_id,
+                              value: s.value,
+                            })),
+                            criteria.map((c) => ({
+                              id: c.id,
+                              weight: Number(c.weight),
+                            }))
+                          )
+                        : null
+                      const isAiTopPick =
+                        activeAiVerdict?.top_pick_prawn_id === row.prawnId
 
                       return (
                         <Fragment key={row.prawnId}>
@@ -1914,7 +2001,7 @@ export function CompetitionDetailClient({
                               className="bg-amber-50/30 text-xs"
                             >
                               <td colSpan={5} className="p-3 sm:p-4">
-                                <div className="space-y-2.5">
+                                <div className="space-y-3">
                                   <div className="flex flex-wrap items-center justify-between gap-2">
                                     <h3 className="text-xs font-bold text-slate-900">
                                       Prawn {row.label} ({row.peelerName}
@@ -2025,6 +2112,73 @@ export function CompetitionDetailClient({
                                       })}
                                     </div>
                                   )}
+
+                                  {/* Issue #36: Separate, clearly marked 🤖 AI Judge section in per-Prawn result detail (shown whether or not counted) */}
+                                  {activeAiVerdict ? (
+                                    <div className="space-y-2 rounded-xl border border-amber-300/80 bg-amber-50/70 p-3 text-xs">
+                                      <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                          <span className="font-bold text-slate-900">
+                                            🤖 AI Judge (&ldquo;Judge Robo-Prawn&rdquo;)
+                                          </span>
+                                          <span className="rounded-md bg-white px-2 py-0.5 font-mono text-[11px] text-slate-700">
+                                            {activeAiVerdict.model_id}
+                                          </span>
+                                          <span
+                                            className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                                              competition.ai_judge_count_in_results
+                                                ? 'bg-emerald-100 text-emerald-900'
+                                                : 'bg-slate-200 text-slate-700'
+                                            }`}
+                                          >
+                                            {competition.ai_judge_count_in_results
+                                              ? 'Counted in Results'
+                                              : 'Not Counted in Results'}
+                                          </span>
+                                          {isAiTopPick ? (
+                                            <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-900">
+                                              ★ AI Top Pick
+                                            </span>
+                                          ) : null}
+                                        </div>
+                                        <span className="rounded-lg bg-white px-2.5 py-1 font-bold text-amber-900">
+                                          AI Judge Total:{' '}
+                                          {prawnAiTotal !== null
+                                            ? prawnAiTotal.toFixed(2)
+                                            : '—'}
+                                        </span>
+                                      </div>
+
+                                      <div className="flex flex-wrap gap-2">
+                                        {criteria.map((crit) => {
+                                          const sc = prawnAiScores.find(
+                                            (s) => s.criterion_id === crit.id
+                                          )
+                                          return (
+                                            <span
+                                              key={crit.id}
+                                              className="rounded-md bg-white px-2 py-1 font-medium text-slate-800"
+                                            >
+                                              {crit.name}:{' '}
+                                              <strong>
+                                                {sc ? sc.value : '—'}
+                                              </strong>
+                                              /10
+                                              {Number(crit.weight) !== 1
+                                                ? ` (×${crit.weight})`
+                                                : ''}
+                                            </span>
+                                          )
+                                        })}
+                                      </div>
+
+                                      {prawnAiComment ? (
+                                        <p className="italic text-slate-700">
+                                          &ldquo;{prawnAiComment}&rdquo;
+                                        </p>
+                                      ) : null}
+                                    </div>
+                                  ) : null}
                                 </div>
                               </td>
                             </tr>

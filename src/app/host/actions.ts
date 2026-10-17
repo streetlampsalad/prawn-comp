@@ -1557,3 +1557,46 @@ export async function setActiveAiVerdictAction(formData: FormData) {
   revalidatePath(`/host/competitions/${competitionId}`)
   return { ok: true }
 }
+
+// ============================================================================
+// Issue #36: Count AI Judge in results — toggle ai_judge_count_in_results
+// ============================================================================
+
+export async function toggleAiJudgeCountInResultsAction(formData: FormData) {
+  const supabase = await requireHostClient()
+  const competitionId = String(formData.get('competition_id') ?? '').trim()
+  const countInResults = formData.get('count_in_results') === 'true'
+
+  if (!competitionId) {
+    return { ok: false, error: 'Missing Competition ID.' }
+  }
+
+  const { data: comp } = await supabase
+    .from('competitions')
+    .select('stage')
+    .eq('id', competitionId)
+    .single()
+
+  if (!comp) {
+    return { ok: false, error: 'Competition not found.' }
+  }
+  if (comp.stage !== 'judging') {
+    return {
+      ok: false,
+      error:
+        '"Count in results" can only be changed while Judging is open. Reopen the Competition if you need to change it.',
+    }
+  }
+
+  const { error } = await supabase
+    .from('competitions')
+    .update({ ai_judge_count_in_results: countInResults })
+    .eq('id', competitionId)
+
+  if (error) {
+    return { ok: false, error: error.message }
+  }
+
+  revalidatePath(`/host/competitions/${competitionId}`)
+  return { ok: true }
+}

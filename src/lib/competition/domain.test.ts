@@ -823,3 +823,159 @@ describe('AI Verdict history & Re-judge rules (Issue #35)', () => {
     ).toBe(false)
   })
 })
+
+describe('Count AI Judge in results (Issue #36)', () => {
+  const prawns = [
+    {
+      id: 'pA',
+      label: 'A',
+      peeler_id: 'pe1',
+      peeler_name: 'Alice',
+      disqualified: false,
+    },
+    {
+      id: 'pB',
+      label: 'B',
+      peeler_id: 'pe2',
+      peeler_name: 'Bob',
+      disqualified: false,
+    },
+  ]
+  const criteria = [
+    { id: 'c1', weight: 1 },
+    { id: 'c2', weight: 1 },
+  ]
+  const judges = [
+    {
+      id: 'j1',
+      name: 'Judge One',
+      nominator_peeler_id: 'pe1',
+      submitted_at: '2026-10-18T01:00:00Z',
+      excluded: false,
+      entered_by_host: false,
+      top_pick_prawn_id: 'pA',
+    },
+    {
+      id: 'j2',
+      name: 'Judge Two',
+      nominator_peeler_id: 'pe2',
+      submitted_at: '2026-10-18T01:05:00Z',
+      excluded: false,
+      entered_by_host: false,
+      top_pick_prawn_id: 'pB',
+    },
+  ]
+  // Human judges give Prawn A and Prawn B identical Final Scores (16.00) and 1 Top Pick each -> shared 1st place (=1)
+  const humanScores = [
+    { judge_id: 'j1', prawn_id: 'pA', criterion_id: 'c1', value: 9 },
+    { judge_id: 'j1', prawn_id: 'pA', criterion_id: 'c2', value: 9 }, // 18
+    { judge_id: 'j1', prawn_id: 'pB', criterion_id: 'c1', value: 7 },
+    { judge_id: 'j1', prawn_id: 'pB', criterion_id: 'c2', value: 7 }, // 14
+    { judge_id: 'j2', prawn_id: 'pA', criterion_id: 'c1', value: 7 },
+    { judge_id: 'j2', prawn_id: 'pA', criterion_id: 'c2', value: 7 }, // 14
+    { judge_id: 'j2', prawn_id: 'pB', criterion_id: 'c1', value: 9 },
+    { judge_id: 'j2', prawn_id: 'pB', criterion_id: 'c2', value: 9 }, // 18
+  ]
+
+  it('leaves results completely unchanged when countedAiVerdict is null (not counted)', () => {
+    const res = calculateCompetitionResults({
+      prawns,
+      criteria,
+      judges,
+      scores: humanScores,
+      countedAiVerdict: null,
+    })
+
+    expect(res.countedJudges).toHaveLength(2)
+    expect(res.rankedPrawns).toHaveLength(2)
+    expect(res.rankedPrawns[0]).toMatchObject({
+      prawnId: 'pA',
+      finalScore: 16,
+      topPickCount: 1,
+      place: 1,
+      sharedPlace: true,
+    })
+    expect(res.rankedPrawns[1]).toMatchObject({
+      prawnId: 'pB',
+      finalScore: 16,
+      topPickCount: 1,
+      place: 1,
+      sharedPlace: true,
+    })
+  })
+
+  it('includes the Active AI Verdict as one extra scorecard in Final Score averages and Top Pick tie-breaks when counted', () => {
+    // Case 1: AI Verdict gives both Prawns 16 (keeps Final Score tied at 16.00), but picks Prawn B as Top Pick -> breaks the tie in favour of Prawn B!
+    const tieBreakRes = calculateCompetitionResults({
+      prawns,
+      criteria,
+      judges,
+      scores: humanScores,
+      countedAiVerdict: {
+        id: 'v1',
+        modelId: 'gemini-3.8-flash',
+        topPickPrawnId: 'pB',
+        scores: [
+          { prawn_id: 'pA', criterion_id: 'c1', value: 8 },
+          { prawn_id: 'pA', criterion_id: 'c2', value: 8 }, // 16
+          { prawn_id: 'pB', criterion_id: 'c1', value: 8 },
+          { prawn_id: 'pB', criterion_id: 'c2', value: 8 }, // 16
+        ],
+      },
+    })
+
+    expect(tieBreakRes.countedJudges).toHaveLength(3)
+    expect(tieBreakRes.countedJudges[2]).toMatchObject({
+      id: 'ai-judge',
+      isAiJudge: true,
+    })
+    expect(tieBreakRes.rankedPrawns[0]).toMatchObject({
+      prawnId: 'pB',
+      finalScore: 16,
+      topPickCount: 2,
+      place: 1,
+      sharedPlace: false,
+    })
+    expect(tieBreakRes.rankedPrawns[1]).toMatchObject({
+      prawnId: 'pA',
+      finalScore: 16,
+      topPickCount: 1,
+      place: 2,
+      sharedPlace: false,
+    })
+
+    // Case 2: AI Verdict shifts Final Score average (Prawn A gets 20 -> avg (18+14+20)/3 = 17.33; Prawn B gets 14 -> avg (14+18+14)/3 = 15.33)
+    const scoreShiftRes = calculateCompetitionResults({
+      prawns,
+      criteria,
+      judges,
+      scores: humanScores,
+      countedAiVerdict: {
+        id: 'v2',
+        modelId: 'gemini-3.8-pro',
+        topPickPrawnId: 'pA',
+        scores: [
+          { prawn_id: 'pA', criterion_id: 'c1', value: 10 },
+          { prawn_id: 'pA', criterion_id: 'c2', value: 10 }, // 20
+          { prawn_id: 'pB', criterion_id: 'c1', value: 7 },
+          { prawn_id: 'pB', criterion_id: 'c2', value: 7 }, // 14
+        ],
+      },
+    })
+
+    expect(scoreShiftRes.rankedPrawns[0]).toMatchObject({
+      prawnId: 'pA',
+      finalScore: 17.33,
+      topPickCount: 2,
+      place: 1,
+      sharedPlace: false,
+    })
+    expect(scoreShiftRes.rankedPrawns[1]).toMatchObject({
+      prawnId: 'pB',
+      finalScore: 15.33,
+      topPickCount: 1,
+      place: 2,
+      sharedPlace: false,
+    })
+  })
+})
