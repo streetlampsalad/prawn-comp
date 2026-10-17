@@ -1,0 +1,786 @@
+'use client'
+
+import { useRef, useState, useTransition } from 'react'
+import {
+  confirmJudgeRulesAction,
+  saveJudgeCommentAction,
+  saveJudgeScoreAction,
+  setJudgeTopPickAction,
+  submitJudgeScorecardAction,
+} from './actions'
+import {
+  computeJudgeProgress,
+  evaluateJudgeScorecardReview,
+  type Criterion,
+  type PrawnMedia,
+  type ScoreRecord,
+} from '@/lib/competition/domain'
+
+export interface JudgeSessionPrawn {
+  id: string
+  label: string
+  media: (PrawnMedia & { signed_url?: string })[]
+}
+
+function handleBackdropClose(
+  event: React.MouseEvent<HTMLDialogElement>,
+  dialog: HTMLDialogElement | null
+) {
+  if (!dialog || event.target !== dialog) return
+  const rect = dialog.getBoundingClientRect()
+  const isDialogContent =
+    rect.top <= event.clientY &&
+    event.clientY <= rect.top + rect.height &&
+    rect.left <= event.clientX &&
+    event.clientX <= rect.left + rect.width
+  if (!isDialogContent) {
+    dialog.close()
+  }
+}
+
+export function JudgeWorkflowClient({
+  token,
+  competition,
+  judge,
+  criteria,
+  prawns,
+  initialScores,
+  initialComments,
+}: {
+  token: string
+  competition: {
+    id: string
+    name: string
+    year: number
+    deadline: string | null
+    rules: string
+    stage: string
+  }
+  judge: {
+    id: string
+    name: string
+    rules_confirmed_at: string | null
+    submitted_at: string | null
+    top_pick_prawn_id: string | null
+  }
+  criteria: Criterion[]
+  prawns: JudgeSessionPrawn[]
+  initialScores: ScoreRecord[]
+  initialComments: { prawn_id: string; comment: string }[]
+}) {
+  const [rulesConfirmed, setRulesConfirmed] = useState(
+    Boolean(judge.rules_confirmed_at)
+  )
+  const [rulesCheckbox, setRulesCheckbox] = useState(false)
+  const [submittedAt, setSubmittedAt] = useState<string | null>(
+    judge.submitted_at
+  )
+  const [scores, setScores] = useState<ScoreRecord[]>(initialScores)
+  const [commentsByPrawn, setCommentsByPrawn] = useState<
+    Record<string, string>
+  >(() => {
+    const map: Record<string, string> = {}
+    for (const c of initialComments) {
+      map[c.prawn_id] = c.comment
+    }
+    return map
+  })
+  const [chosenTopPickId, setChosenTopPickId] = useState<string | null>(
+    judge.top_pick_prawn_id
+  )
+
+  // Current view: either a prawn index (0 .. prawns.length - 1) or 'review'
+  const [viewMode, setViewMode] = useState<'prawn' | 'review'>('prawn')
+  const [activePrawnIndex, setActivePrawnIndex] = useState(0)
+
+  // Save state indicator
+  const [saveState, setSaveState] = useState<
+    'idle' | 'saving' | 'saved' | 'error'
+  >('idle')
+  const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [isPending, startTransition] = useTransition()
+
+  // Full-screen lightbox & zoom state (Issue #10)
+  const lightboxDialogRef = useRef<HTMLDialogElement | null>(null)
+  const [lightboxMedia, setLightboxMedia] = useState<
+    (PrawnMedia & { signed_url?: string }) | null
+  >(null)
+  const [zoomed, setZoomed] = useState(false)
+
+  const progress = computeJudgeProgress({
+    openedAt: new Date().toISOString(),
+    submittedAt,
+    prawnIds: prawns.map((p) => p.id),
+    criterionIds: criteria.map((c) => c.id),
+    judgeScores: scores,
+  })
+
+  const review = evaluateJudgeScorecardReview({
+    prawns: prawns.map((p) => ({ id: p.id, label: p.label })),
+    criteria: criteria.map((c) => ({ id: c.id, weight: Number(c.weight) })),
+    scores,
+    chosenTopPickPrawnId: chosenTopPickId,
+  })
+
+  // 1. Submitted confirmation screen (Issue #12)
+  if (submittedAt) {
+    return (
+      <div className="mx-auto max-w-md space-y-5">
+        <section className="rounded-2xl border border-emerald-200 bg-white p-6 text-center shadow-xs">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-100 text-2xl">
+            🎉
+          </div>
+          <h1 className="mt-4 text-xl font-bold text-slate-900">
+            Scorecard Submitted!
+          </h1>
+          <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
+            Thank you, <strong>{judge.name}</strong>! Your Scorecard for{' '}
+            <strong>
+              {competition.name} ({competition.year})
+            </strong>{' '}
+            is now locked in.
+          </p>
+
+          <div className="mt-5 rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-left text-xs">
+            <p className="font-bold text-slate-800">Your Final Summary:</p>
+            <ul className="mt-2 space-y-1.5">
+              {review.prawnSummaries.map((row) => (
+                <li
+                  key={row.prawnId}
+                  className="flex items-center justify-between text-slate-700"
+                >
+                  <span>
+                    #{row.impliedPlace} · <strong>Prawn {row.label}</strong>
+                    {review.resolvedTopPickPrawnId === row.prawnId
+                      ? ' ⭐ Top Pick'
+                      : ''}
+                  </span>
+                  <span className="font-bold text-slate-900">
+                    {row.judgeTotal} pts
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </section>
+      </div>
+    )
+  }
+
+  // 2. Welcome & Rules Confirmation Screen (Issue #9)
+  if (!rulesConfirmed) {
+    return (
+      <div className="mx-auto max-w-md space-y-5">
+        <section className="rounded-2xl border border-amber-200/80 bg-white p-6 shadow-xs">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-900">
+            🦐 {competition.name} ({competition.year})
+          </span>
+          <h1 className="mt-3 text-2xl font-bold tracking-tight text-slate-900">
+            Welcome, {judge.name}!
+          </h1>
+          <p className="mt-1 text-sm text-slate-600">
+            You&apos;ve been invited to judge {prawns.length} anonymised Prawn
+            {prawns.length === 1 ? '' : 's'}.
+          </p>
+
+          {competition.deadline ? (
+            <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 text-xs font-medium text-amber-950">
+              ⏰ Please submit your Scorecard by{' '}
+              <strong>
+                {new Date(competition.deadline).toLocaleString('en-AU', {
+                  dateStyle: 'medium',
+                  timeStyle: 'short',
+                })}
+              </strong>
+              .
+            </div>
+          ) : null}
+
+          <div className="mt-5">
+            <h2 className="text-sm font-bold text-slate-900">
+              Competition Rules
+            </h2>
+            <div className="mt-2 whitespace-pre-wrap rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm leading-relaxed text-slate-800">
+              {competition.rules || 'Score each Prawn fairly across every Criterion.'}
+            </div>
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (!rulesCheckbox) return
+              setErrorMessage(null)
+              startTransition(async () => {
+                const res = await confirmJudgeRulesAction(token)
+                if (!res.ok) {
+                  setErrorMessage(res.error ?? 'Could not confirm rules.')
+                } else {
+                  setRulesConfirmed(true)
+                }
+              })
+            }}
+            className="mt-5 space-y-4"
+          >
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-slate-200 p-3 text-sm text-slate-800 hover:bg-slate-50">
+              <input
+                type="checkbox"
+                required
+                checked={rulesCheckbox}
+                onChange={(e) => setRulesCheckbox(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-amber-600 focus:ring-amber-600"
+              />
+              <span>I&apos;ve read the Competition Rules and am ready to score.</span>
+            </label>
+
+            {errorMessage ? (
+              <div
+                role="alert"
+                className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs text-rose-800"
+              >
+                ❌ {errorMessage}
+              </div>
+            ) : null}
+
+            <button
+              type="submit"
+              disabled={!rulesCheckbox || isPending}
+              className="w-full rounded-xl bg-amber-600 px-4 py-3 text-base font-semibold text-white shadow-xs transition hover:bg-amber-700 disabled:opacity-50"
+            >
+              {isPending ? 'Starting…' : 'Start Judging Prawns →'}
+            </button>
+          </form>
+        </section>
+      </div>
+    )
+  }
+
+  const currentPrawn = prawns[activePrawnIndex] ?? prawns[0]
+
+  async function handleSelectScore(
+    prawnId: string,
+    criterionId: string,
+    value: number
+  ) {
+    setErrorMessage(null)
+    setSaveState('saving')
+
+    // Optimistic local state update & clear stale Top Pick tie choice when scores change
+    setScores((prev) => {
+      const filtered = prev.filter(
+        (s) => !(s.prawn_id === prawnId && s.criterion_id === criterionId)
+      )
+      return [...filtered, { prawn_id: prawnId, criterion_id: criterionId, value }]
+    })
+    setChosenTopPickId(null)
+
+    const res = await saveJudgeScoreAction({
+      token,
+      prawnId,
+      criterionId,
+      value,
+    })
+
+    if (!res.ok) {
+      setSaveState('error')
+      setErrorMessage(res.error ?? 'Failed to save Score.')
+    } else {
+      setSaveState('saved')
+    }
+  }
+
+  async function handleSaveComment(prawnId: string, comment: string) {
+    setSaveState('saving')
+    const res = await saveJudgeCommentAction({
+      token,
+      prawnId,
+      comment,
+    })
+    if (!res.ok) {
+      setSaveState('error')
+      setErrorMessage(res.error ?? 'Failed to save comment.')
+    } else {
+      setSaveState('saved')
+    }
+  }
+
+  async function handleSelectTopPick(prawnId: string) {
+    setErrorMessage(null)
+    setChosenTopPickId(prawnId)
+    setSaveState('saving')
+    const res = await setJudgeTopPickAction({ token, prawnId })
+    if (!res.ok) {
+      setSaveState('error')
+      setErrorMessage(res.error ?? 'Failed to save Top Pick.')
+    } else {
+      setSaveState('saved')
+    }
+  }
+
+  function handleSubmitScorecard() {
+    setErrorMessage(null)
+    startTransition(async () => {
+      const res = await submitJudgeScorecardAction({
+        token,
+        chosenTopPickPrawnId: review.resolvedTopPickPrawnId,
+      })
+      if (!res.ok) {
+        setErrorMessage(res.error ?? 'Could not submit Scorecard.')
+      } else {
+        setSubmittedAt(new Date().toISOString())
+      }
+    })
+  }
+
+  return (
+    <div className="mx-auto max-w-lg space-y-4">
+      {/* Sticky Top Progress & Save State Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-200/80 bg-white px-4 py-3 shadow-xs">
+        <div>
+          <p className="text-xs font-bold text-slate-900">
+            Judge: {judge.name}
+          </p>
+          <p className="text-xs text-slate-500">
+            {progress.scoredPrawnsCount} of {progress.totalPrawnsCount} Prawns scored
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <span
+            aria-live="polite"
+            className="text-xs font-medium text-slate-500"
+          >
+            {saveState === 'saving'
+              ? 'Saving…'
+              : saveState === 'saved'
+                ? '✓ All changes saved'
+                : saveState === 'error'
+                  ? '⚠ Save error'
+                  : 'Autosave on'}
+          </span>
+
+          <button
+            type="button"
+            onClick={() =>
+              setViewMode((prev) => (prev === 'review' ? 'prawn' : 'review'))
+            }
+            className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+          >
+            {viewMode === 'review' ? '← Back to Prawns' : 'Review & Submit'}
+          </button>
+        </div>
+      </div>
+
+      {errorMessage ? (
+        <div
+          role="alert"
+          className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-800"
+        >
+          ❌ {errorMessage}
+        </div>
+      ) : null}
+
+      {/* Prawn Stepper Pills */}
+      <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+        {prawns.map((p, idx) => {
+          const summary = review.prawnSummaries.find((s) => s.prawnId === p.id)
+          const isCurrent = viewMode === 'prawn' && activePrawnIndex === idx
+          return (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => {
+                setActivePrawnIndex(idx)
+                setViewMode('prawn')
+              }}
+              className={`shrink-0 rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                isCurrent
+                  ? 'bg-amber-600 text-white shadow-xs'
+                  : summary?.isComplete
+                    ? 'border border-emerald-300 bg-emerald-50 text-emerald-900'
+                    : 'border border-slate-200 bg-white text-slate-700'
+              }`}
+            >
+              Prawn {p.label} {summary?.isComplete ? '✓' : ''}
+            </button>
+          )
+        })}
+        <button
+          type="button"
+          onClick={() => setViewMode('review')}
+          className={`shrink-0 rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+            viewMode === 'review'
+              ? 'bg-slate-900 text-white'
+              : 'border border-slate-300 bg-white text-slate-800'
+          }`}
+        >
+          Review ({progress.scoredPrawnsCount}/{progress.totalPrawnsCount})
+        </button>
+      </div>
+
+      {viewMode === 'prawn' && currentPrawn ? (
+        <section className="space-y-5 rounded-2xl border border-amber-200/80 bg-white p-5 shadow-xs">
+          <div className="flex items-center justify-between">
+            <div>
+              <span className="text-xs font-semibold uppercase tracking-wider text-amber-800">
+                Prawn {activePrawnIndex + 1} of {prawns.length}
+              </span>
+              <h1 className="text-2xl font-bold text-slate-900">
+                Prawn {currentPrawn.label}
+              </h1>
+            </div>
+            <div className="text-right">
+              <span className="text-xs text-slate-500">Your Total</span>
+              <p className="text-lg font-bold text-amber-900">
+                {review.prawnSummaries.find(
+                  (s) => s.prawnId === currentPrawn.id
+                )?.judgeTotal ?? 0}{' '}
+                pts
+              </p>
+            </div>
+          </div>
+
+          {/* Media Viewer (Issue #10) */}
+          {currentPrawn.media.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-6 text-center text-xs text-slate-500">
+              No photos or videos attached for Prawn {currentPrawn.label}.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {currentPrawn.media.map((m) => (
+                <div
+                  key={m.id}
+                  className="overflow-hidden rounded-2xl border border-slate-200 bg-slate-950"
+                >
+                  {m.signed_url ? (
+                    m.kind === 'video' ? (
+                      <video
+                        src={m.signed_url}
+                        controls
+                        playsInline
+                        className="max-h-80 w-full object-contain"
+                      />
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLightboxMedia(m)
+                          setZoomed(false)
+                          lightboxDialogRef.current?.showModal()
+                        }}
+                        className="group relative block w-full focus:outline-none"
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={m.signed_url}
+                          alt={
+                            m.caption || `Prawn ${currentPrawn.label} photo`
+                          }
+                          className="max-h-80 w-full object-contain"
+                        />
+                        <span className="absolute right-2.5 bottom-2.5 rounded-lg bg-black/70 px-2.5 py-1 text-[11px] font-semibold text-white">
+                          🔍 Tap to zoom full-screen
+                        </span>
+                      </button>
+                    )
+                  ) : null}
+                  {m.caption ? (
+                    <p className="bg-white px-3.5 py-2 text-xs text-slate-700">
+                      {m.caption}
+                    </p>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Criteria 1-10 Tap Rows (Issue #11) */}
+          <div className="space-y-4 pt-1">
+            {criteria.map((crit) => {
+              const currentScore = scores.find(
+                (s) =>
+                  s.prawn_id === currentPrawn.id && s.criterion_id === crit.id
+              )?.value
+
+              return (
+                <div
+                  key={crit.id}
+                  className="rounded-xl border border-slate-200/90 bg-slate-50/60 p-3.5"
+                >
+                  <div className="flex items-baseline justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-bold text-slate-900">
+                        {crit.name}
+                        {Number(crit.weight) !== 1 ? (
+                          <span className="ml-1.5 text-xs font-medium text-amber-800">
+                            (×{crit.weight})
+                          </span>
+                        ) : null}
+                      </p>
+                      {crit.description ? (
+                        <p className="text-xs text-slate-500">
+                          {crit.description}
+                        </p>
+                      ) : null}
+                    </div>
+                    <span className="text-xs font-bold text-amber-900">
+                      {currentScore ? `${currentScore} / 10` : 'Not scored'}
+                    </span>
+                  </div>
+
+                  <div
+                    role="group"
+                    aria-label={`Score ${crit.name} from 1 to 10`}
+                    className="mt-2.5 grid grid-cols-5 gap-1.5 sm:grid-cols-10"
+                  >
+                    {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((num) => {
+                      const active = currentScore === num
+                      return (
+                        <button
+                          key={num}
+                          type="button"
+                          onClick={() =>
+                            handleSelectScore(currentPrawn.id, crit.id, num)
+                          }
+                          className={`flex h-10 items-center justify-center rounded-xl text-sm font-bold transition ${
+                            active
+                              ? 'bg-amber-600 text-white shadow-xs ring-2 ring-amber-600/30'
+                              : 'border border-slate-300 bg-white text-slate-800 hover:bg-amber-50'
+                          }`}
+                        >
+                          {num}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+
+          {/* Optional Prawn Comment (Issue #11) */}
+          <div>
+            <label
+              htmlFor={`comment-${currentPrawn.id}`}
+              className="block text-xs font-semibold text-slate-700"
+            >
+              Optional Comment for Prawn {currentPrawn.label}
+            </label>
+            <textarea
+              id={`comment-${currentPrawn.id}`}
+              rows={2}
+              value={commentsByPrawn[currentPrawn.id] ?? ''}
+              onChange={(e) => {
+                const val = e.target.value
+                setCommentsByPrawn((prev) => ({
+                  ...prev,
+                  [currentPrawn.id]: val,
+                }))
+              }}
+              onBlur={(e) => handleSaveComment(currentPrawn.id, e.target.value)}
+              placeholder="Leave a note on peeling technique or presentation…"
+              className="mt-1 block w-full rounded-xl border border-slate-300 bg-white p-2.5 text-sm text-slate-900 focus:border-amber-600 focus:outline-none"
+            />
+          </div>
+
+          {/* Previous / Next Prawn Navigation */}
+          <div className="flex items-center justify-between gap-3 border-t border-slate-100 pt-4">
+            <button
+              type="button"
+              disabled={activePrawnIndex === 0}
+              onClick={() => setActivePrawnIndex((i) => Math.max(0, i - 1))}
+              className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 disabled:opacity-40"
+            >
+              ← Previous Prawn
+            </button>
+
+            {activePrawnIndex < prawns.length - 1 ? (
+              <button
+                type="button"
+                onClick={() =>
+                  setActivePrawnIndex((i) => Math.min(prawns.length - 1, i + 1))
+                }
+                className="rounded-xl bg-amber-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-amber-700"
+              >
+                Next Prawn →
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setViewMode('review')}
+                className="rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-emerald-700"
+              >
+                Review Scorecard →
+              </button>
+            )}
+          </div>
+        </section>
+      ) : (
+        /* 3. Review & Submit Screen (Issue #12) */
+        <section className="space-y-5 rounded-2xl border border-amber-200/80 bg-white p-5 shadow-xs">
+          <div>
+            <h1 className="text-xl font-bold text-slate-900">
+              Review Your Scorecard
+            </h1>
+            <p className="mt-0.5 text-xs text-slate-600">
+              Check your Judge Totals and implied order below. Tap any Prawn to return and adjust its Scores.
+            </p>
+          </div>
+
+          <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200">
+            {review.prawnSummaries.map((row) => {
+              const prawnIdx = prawns.findIndex((p) => p.id === row.prawnId)
+              const isTopPick = review.resolvedTopPickPrawnId === row.prawnId
+              return (
+                <li key={row.prawnId}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (prawnIdx !== -1) {
+                        setActivePrawnIndex(prawnIdx)
+                        setViewMode('prawn')
+                      }
+                    }}
+                    className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition hover:bg-amber-50/50"
+                  >
+                    <div className="flex items-center gap-3">
+                      <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-slate-100 text-xs font-bold text-slate-800">
+                        #{row.impliedPlace}
+                      </span>
+                      <div>
+                        <p className="text-sm font-bold text-slate-900">
+                          Prawn {row.label}{' '}
+                          {isTopPick ? (
+                            <span className="ml-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
+                              ⭐ Top Pick
+                            </span>
+                          ) : null}
+                        </p>
+                        <p className="text-xs text-slate-500">
+                          {row.isComplete
+                            ? 'All criteria scored · Tap to edit'
+                            : `${row.missingCriteriaCount} criterion score(s) missing · Tap to complete`}
+                        </p>
+                      </div>
+                    </div>
+
+                    <span className="text-sm font-bold text-amber-900">
+                      {row.judgeTotal} pts
+                    </span>
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+
+          {/* Conditional Top Pick tie-breaker prompt (Issue #12) */}
+          {review.requiresTopPickChoice ? (
+            <div className="rounded-xl border border-amber-300 bg-amber-50 p-4">
+              <p className="text-sm font-bold text-amber-950">
+                Choose Your Top Pick (Tie-Breaker)
+              </p>
+              <p className="mt-1 text-xs text-amber-900">
+                You gave {review.highestPrawnIds.length} Prawns the same highest Judge Total ({review.highestTotal} pts). Pick which one is your #1 favourite before submitting:
+              </p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {review.highestPrawnIds.map((pid) => {
+                  const p = prawns.find((item) => item.id === pid)
+                  const selected = review.resolvedTopPickPrawnId === pid
+                  return (
+                    <button
+                      key={pid}
+                      type="button"
+                      onClick={() => handleSelectTopPick(pid)}
+                      className={`rounded-xl px-4 py-2 text-xs font-bold transition ${
+                        selected
+                          ? 'bg-amber-600 text-white shadow-xs'
+                          : 'border border-amber-300 bg-white text-amber-950 hover:bg-amber-100'
+                      }`}
+                    >
+                      {selected ? '⭐ ' : ''}Prawn {p?.label ?? '?'}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          ) : review.allPrawnsComplete && review.resolvedTopPickPrawnId ? (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-xs text-emerald-950">
+              ⭐ Your <strong>Top Pick</strong> is automatically set to{' '}
+              <strong>
+                Prawn{' '}
+                {prawns.find((p) => p.id === review.resolvedTopPickPrawnId)
+                  ?.label ?? '?'}
+              </strong>{' '}
+              (your highest Judge Total).
+            </div>
+          ) : null}
+
+          {review.blockingReasons.length > 0 ? (
+            <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-3.5 text-xs text-amber-950">
+              <p className="font-semibold">Before you can submit:</p>
+              <ul className="mt-1 list-disc space-y-1 pl-4">
+                {review.blockingReasons.map((r) => (
+                  <li key={r}>{r}</li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+
+          <button
+            type="button"
+            disabled={!review.canSubmit || isPending}
+            onClick={handleSubmitScorecard}
+            className="w-full rounded-xl bg-emerald-600 px-4 py-3.5 text-base font-bold text-white shadow-xs transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {isPending ? 'Submitting Scorecard…' : 'Submit Final Scorecard'}
+          </button>
+        </section>
+      )}
+
+      {/* Full-Screen Photo Lightbox Dialog with Zoom (Issue #10) */}
+      <dialog
+        ref={lightboxDialogRef}
+        closedby="any"
+        onClick={(e) => handleBackdropClose(e, lightboxDialogRef.current)}
+        className="m-auto max-h-[92dvh] w-full max-w-3xl overflow-hidden rounded-2xl bg-slate-950 p-3 text-white shadow-2xl backdrop:bg-black/80"
+      >
+        <div className="flex items-center justify-between pb-2">
+          <span className="text-xs font-semibold text-slate-300">
+            {lightboxMedia?.caption || `Prawn ${currentPrawn?.label ?? ''}`}
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setZoomed((z) => !z)}
+              className="rounded-lg bg-slate-800 px-2.5 py-1 text-xs font-semibold text-white hover:bg-slate-700"
+            >
+              {zoomed ? 'Fit to Screen' : 'Zoom 2×'}
+            </button>
+            <button
+              type="button"
+              onClick={() => lightboxDialogRef.current?.close()}
+              className="rounded-lg bg-slate-800 px-2.5 py-1 text-xs font-semibold text-white hover:bg-slate-700"
+            >
+              Close ✕
+            </button>
+          </div>
+        </div>
+
+        <div className="max-h-[80dvh] overflow-auto rounded-xl bg-black">
+          {lightboxMedia?.signed_url ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={lightboxMedia.signed_url}
+              alt={lightboxMedia.caption || 'Prawn full screen'}
+              onClick={() => setZoomed((z) => !z)}
+              className={`mx-auto transition-transform ${
+                zoomed
+                  ? 'w-[180%] max-w-none cursor-zoom-out'
+                  : 'max-h-[78dvh] w-full cursor-zoom-in object-contain'
+              }`}
+            />
+          ) : null}
+        </div>
+      </dialog>
+    </div>
+  )
+}

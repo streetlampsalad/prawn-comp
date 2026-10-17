@@ -1,0 +1,164 @@
+import { Suspense } from 'react'
+import { createClient as createSupabaseClient } from '@supabase/supabase-js'
+import {
+  JudgeWorkflowClient,
+  type JudgeSessionPrawn,
+} from './judge-workflow-client'
+import type { Criterion, PrawnMedia, ScoreRecord } from '@/lib/competition/domain'
+
+function createAnonJudgeSupabase(token: string) {
+  return createSupabaseClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!,
+    {
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+      },
+      global: {
+        headers: {
+          'x-judge-token': token.trim(),
+        },
+      },
+    }
+  )
+}
+
+async function JudgeSessionContent({
+  paramsPromise,
+}: {
+  paramsPromise: Promise<{ token: string }>
+}) {
+  const { token } = await paramsPromise
+  const supabase = createAnonJudgeSupabase(token)
+
+  const { data: sessionPayload, error } = await supabase.rpc(
+    'judge_get_session',
+    { p_token: token }
+  )
+
+  if (error || !sessionPayload || sessionPayload.status === 'invalid_token') {
+    return (
+      <div className="mx-auto max-w-sm rounded-2xl border border-rose-200 bg-white p-6 text-center shadow-xs">
+        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-rose-100 text-2xl">
+          🔒
+        </div>
+        <h1 className="mt-4 text-xl font-bold text-slate-900">
+          Invite Link Not Valid
+        </h1>
+        <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
+          This Judge Invite Link is invalid or has been replaced. Please ask the Host for your latest link on WhatsApp.
+        </p>
+      </div>
+    )
+  }
+
+  if (sessionPayload.status === 'setup') {
+    return (
+      <div className="mx-auto max-w-sm rounded-2xl border border-amber-200 bg-white p-6 text-center shadow-xs">
+        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-100 text-2xl">
+          ⏳
+        </div>
+        <h1 className="mt-4 text-xl font-bold text-slate-900">
+          Judging Not Open Yet
+        </h1>
+        <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
+          Hi <strong>{sessionPayload.judge?.name}</strong>!{' '}
+          <strong>
+            {sessionPayload.competition?.name} ({sessionPayload.competition?.year})
+          </strong>{' '}
+          is still being prepared by the Host. Reopen this link once Judging begins.
+        </p>
+      </div>
+    )
+  }
+
+  if (sessionPayload.status === 'closed') {
+    return (
+      <div className="mx-auto max-w-sm rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-xs">
+        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-100 text-2xl">
+          🦐
+        </div>
+        <h1 className="mt-4 text-xl font-bold text-slate-900">
+          Thanks, Judging is Closed
+        </h1>
+        <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
+          Thank you, <strong>{sessionPayload.judge?.name}</strong>! Judging for{' '}
+          <strong>
+            {sessionPayload.competition?.name} ({sessionPayload.competition?.year})
+          </strong>{' '}
+          has now closed.
+        </p>
+      </div>
+    )
+  }
+
+  // Stage is 'judging': generate expiring signed URLs for each prawn's media
+  const rawPrawns = (sessionPayload.prawns ?? []) as {
+    id: string
+    label: string
+    media: PrawnMedia[]
+  }[]
+
+  const allPaths: string[] = []
+  for (const p of rawPrawns) {
+    for (const m of p.media ?? []) {
+      if (m.storage_path) allPaths.push(m.storage_path)
+    }
+  }
+
+  const signedUrlByPath = new Map<string, string>()
+  if (allPaths.length > 0) {
+    const { data: signedList } = await supabase.storage
+      .from('prawn-media')
+      .createSignedUrls(allPaths, 3600)
+    for (const item of signedList ?? []) {
+      if (item.path && item.signedUrl) {
+        signedUrlByPath.set(item.path, item.signedUrl)
+      }
+    }
+  }
+
+  const prawnsWithSignedUrls: JudgeSessionPrawn[] = rawPrawns.map((p) => ({
+    id: p.id,
+    label: p.label,
+    media: (p.media ?? []).map((m) => ({
+      ...m,
+      signed_url: signedUrlByPath.get(m.storage_path),
+    })),
+  }))
+
+  return (
+    <JudgeWorkflowClient
+      token={token}
+      competition={sessionPayload.competition}
+      judge={sessionPayload.judge}
+      criteria={(sessionPayload.criteria ?? []) as Criterion[]}
+      prawns={prawnsWithSignedUrls}
+      initialScores={(sessionPayload.scores ?? []) as ScoreRecord[]}
+      initialComments={
+        (sessionPayload.comments ?? []) as { prawn_id: string; comment: string }[]
+      }
+    />
+  )
+}
+
+export default function JudgePage({
+  params,
+}: {
+  params: Promise<{ token: string }>
+}) {
+  return (
+    <main className="min-h-dvh bg-amber-50/40 px-4 py-6 text-slate-900">
+      <Suspense
+        fallback={
+          <div className="mx-auto max-w-sm rounded-2xl border border-amber-200/80 bg-white p-6 text-center text-sm text-slate-500">
+            Loading Judge Scorecard…
+          </div>
+        }
+      >
+        <JudgeSessionContent paramsPromise={params} />
+      </Suspense>
+    </main>
+  )
+}

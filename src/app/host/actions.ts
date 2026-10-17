@@ -1,0 +1,1143 @@
+'use server'
+
+import { revalidatePath } from 'next/cache'
+import { redirect } from 'next/navigation'
+import { randomBytes } from 'crypto'
+import { createClient } from '@/lib/supabase/server'
+import { isHostEmail } from '@/lib/auth/host'
+import {
+  evaluateStartJudgingChecklist,
+  generatePrawnLabels,
+  shuffleArray,
+} from '@/lib/competition/domain'
+
+async function requireHostClient() {
+  const supabase = await createClient()
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+
+  if (!user || !isHostEmail(user.email)) {
+    throw new Error('Unauthorized: Host sign-in required.')
+  }
+
+  return supabase
+}
+
+function generateInviteToken(): string {
+  return randomBytes(24).toString('hex')
+}
+
+// ============================================================================
+// Issue #3: Peeler family list actions
+// ============================================================================
+
+export async function createPeelerAction(formData: FormData) {
+  const supabase = await requireHostClient()
+  const name = String(formData.get('name') ?? '').trim()
+  if (!name) {
+    return { ok: false, error: 'Please enter a Peeler name.' }
+  }
+
+  const { error } = await supabase.from('peelers').insert({ name })
+  if (error) {
+    if (error.code === '23505') {
+      return { ok: false, error: `A Peeler named "${name}" already exists.` }
+    }
+    return { ok: false, error: error.message }
+  }
+
+  revalidatePath('/host')
+  return { ok: true }
+}
+
+export async function renamePeelerAction(formData: FormData) {
+  const supabase = await requireHostClient()
+  const id = String(formData.get('id') ?? '').trim()
+  const name = String(formData.get('name') ?? '').trim()
+  if (!id || !name) {
+    return { ok: false, error: 'Peeler ID and name are required.' }
+  }
+
+  const { error } = await supabase.from('peelers').update({ name }).eq('id', id)
+  if (error) {
+    if (error.code === '23505') {
+      return { ok: false, error: `A Peeler named "${name}" already exists.` }
+    }
+    return { ok: false, error: error.message }
+  }
+
+  revalidatePath('/host')
+  return { ok: true }
+}
+
+export async function deletePeelerAction(formData: FormData) {
+  const supabase = await requireHostClient()
+  const id = String(formData.get('id') ?? '').trim()
+  if (!id) {
+    return { ok: false, error: 'Peeler ID is required.' }
+  }
+
+  // Prevent silent deletion of a Peeler already entered or nominating in a Competition
+  const [{ count: prawnCount }, { count: judgeCount }] = await Promise.all([
+    supabase
+      .from('prawns')
+      .select('id', { count: 'exact', head: true })
+      .eq('peeler_id', id),
+    supabase
+      .from('judges')
+      .select('id', { count: 'exact', head: true })
+      .eq('nominator_peeler_id', id),
+  ])
+
+  if ((prawnCount ?? 0) > 0 || (judgeCount ?? 0) > 0) {
+    return {
+      ok: false,
+      error:
+        'Cannot remove this Peeler because they are already part of a Competition (either entered with a Prawn or listed as a Nominator).',
+    }
+  }
+
+  const { error } = await supabase.from('peelers').delete().eq('id', id)
+  if (error) {
+    return { ok: false, error: error.message }
+  }
+
+  revalidatePath('/host')
+  return { ok: true }
+}
+
+// ============================================================================
+// Issues #4, #20, #21: Competition creation, copy setup, update, delete
+// ============================================================================
+
+export async function createCompetitionAction(formData: FormData) {
+  const supabase = await requireHostClient()
+  const name = String(formData.get('name') ?? '').trim()
+  const yearRaw = Number(formData.get('year') ?? new Date().getFullYear())
+  const deadlineRaw = String(formData.get('deadline') ?? '').trim()
+  const copyFromCompetitionId = String(
+    formData.get('copy_from_competition_id') ?? ''
+  ).trim()
+
+  if (!name) {
+    return { ok: false, error: 'Competition name is required.' }
+  }
+  if (!Number.isInteger(yearRaw) || yearRaw < 2000 || yearRaw > 2100) {
+    return { ok: false, error: 'Please enter a valid year (2000–2100).' }
+  }
+
+  let initialRules = ''
+  let sourceCriteria: {
+    name: string
+    description: string
+    weight: number
+    sort_order: number
+  }[] = []
+
+  // Issue #20: Copy Criteria, Weights and Rules from a previous Competition (never Prawns or Judges)
+  if (copyFromCompetitionId) {
+    const { data: sourceComp } = await supabase
+      .from('competitions')
+      .select('rules')
+      .eq('id', copyFromCompetitionId)
+      .single()
+
+    if (sourceComp) {
+      initialRules = sourceComp.rules ?? ''
+    }
+
+    const { data: criteriaRows } = await supabase
+      .from('criteria')
+      .select('name, description, weight, sort_order')
+      .eq('competition_id', copyFromCompetitionId)
+      .order('sort_order', { ascending: true })
+      .order('created_at', { ascending: true })
+
+    if (criteriaRows && criteriaRows.length > 0) {
+      sourceCriteria = criteriaRows.map((c, idx) => ({
+        name: c.name,
+        description: c.description ?? '',
+        weight: Number(c.weight ?? 1),
+        sort_order: idx,
+      }))
+    }
+  }
+
+  const deadlineIso = deadlineRaw ? new Date(deadlineRaw).toISOString() : null
+
+  const { data: created, error } = await supabase
+    .from('competitions')
+    .insert({
+      name,
+      year: yearRaw,
+      deadline: deadlineIso,
+      rules: initialRules,
+      stage: 'setup',
+    })
+    .select('id')
+    .single()
+
+  if (error || !created) {
+    return { ok: false, error: error?.message ?? 'Failed to create Competition.' }
+  }
+
+  if (sourceCriteria.length > 0) {
+    await supabase.from('criteria').insert(
+      sourceCriteria.map((c) => ({
+        competition_id: created.id,
+        name: c.name,
+        description: c.description,
+        weight: c.weight,
+        sort_order: c.sort_order,
+      }))
+    )
+  }
+
+  revalidatePath('/host')
+  return { ok: true, competitionId: created.id }
+}
+
+export async function updateCompetitionDetailsAction(formData: FormData) {
+  const supabase = await requireHostClient()
+  const competitionId = String(formData.get('competition_id') ?? '').trim()
+  const name = String(formData.get('name') ?? '').trim()
+  const yearRaw = Number(formData.get('year'))
+  const deadlineRaw = String(formData.get('deadline') ?? '').trim()
+
+  if (!competitionId || !name || !Number.isInteger(yearRaw)) {
+    return { ok: false, error: 'Competition name and valid year are required.' }
+  }
+
+  const deadlineIso = deadlineRaw ? new Date(deadlineRaw).toISOString() : null
+
+  const { error } = await supabase
+    .from('competitions')
+    .update({
+      name,
+      year: yearRaw,
+      deadline: deadlineIso,
+    })
+    .eq('id', competitionId)
+
+  if (error) {
+    return { ok: false, error: error.message }
+  }
+
+  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath('/host')
+  return { ok: true }
+}
+
+export async function updateCompetitionRulesAction(formData: FormData) {
+  const supabase = await requireHostClient()
+  const competitionId = String(formData.get('competition_id') ?? '').trim()
+  const rules = String(formData.get('rules') ?? '')
+
+  const { data: comp } = await supabase
+    .from('competitions')
+    .select('stage')
+    .eq('id', competitionId)
+    .single()
+
+  if (!comp) {
+    return { ok: false, error: 'Competition not found.' }
+  }
+  if (comp.stage !== 'setup') {
+    return {
+      ok: false,
+      error: 'Rules are locked once Judging starts.',
+    }
+  }
+
+  const { error } = await supabase
+    .from('competitions')
+    .update({ rules })
+    .eq('id', competitionId)
+
+  if (error) {
+    return { ok: false, error: error.message }
+  }
+
+  revalidatePath(`/host/competitions/${competitionId}`)
+  return { ok: true }
+}
+
+export async function deleteCompetitionAction(formData: FormData) {
+  const supabase = await requireHostClient()
+  const competitionId = String(formData.get('competition_id') ?? '').trim()
+  if (!competitionId) {
+    return { ok: false, error: 'Competition ID is required.' }
+  }
+
+  // Delete all storage files for this Competition first
+  const { data: mediaRows } = await supabase
+    .from('prawn_media')
+    .select('storage_path')
+    .eq('competition_id', competitionId)
+
+  if (mediaRows && mediaRows.length > 0) {
+    const paths = mediaRows.map((m) => m.storage_path).filter(Boolean)
+    if (paths.length > 0) {
+      await supabase.storage.from('prawn-media').remove(paths)
+    }
+  }
+
+  const { error } = await supabase
+    .from('competitions')
+    .delete()
+    .eq('id', competitionId)
+
+  if (error) {
+    return { ok: false, error: error.message }
+  }
+
+  revalidatePath('/host')
+  redirect('/host')
+}
+
+// ============================================================================
+// Issue #4: Criteria CRUD & reorder (locked outside Setup)
+// ============================================================================
+
+async function assertCompetitionInSetup(
+  supabase: Awaited<ReturnType<typeof requireHostClient>>,
+  competitionId: string
+) {
+  const { data: comp } = await supabase
+    .from('competitions')
+    .select('stage')
+    .eq('id', competitionId)
+    .single()
+  if (!comp) {
+    throw new Error('Competition not found.')
+  }
+  if (comp.stage !== 'setup') {
+    throw new Error(
+      'Prawns, Media, Criteria, Weights, and Rules are locked once Judging starts.'
+    )
+  }
+}
+
+export async function addCriterionAction(formData: FormData) {
+  const supabase = await requireHostClient()
+  const competitionId = String(formData.get('competition_id') ?? '').trim()
+  const name = String(formData.get('name') ?? '').trim()
+  const description = String(formData.get('description') ?? '').trim()
+  const weightRaw = Number(formData.get('weight') ?? 1)
+
+  if (!competitionId || !name) {
+    return { ok: false, error: 'Criterion name is required.' }
+  }
+  if (!Number.isFinite(weightRaw) || weightRaw <= 0) {
+    return { ok: false, error: 'Weight must be greater than 0.' }
+  }
+
+  try {
+    await assertCompetitionInSetup(supabase, competitionId)
+  } catch (e) {
+    return { ok: false, error: (e as Error).message }
+  }
+
+  const { count } = await supabase
+    .from('criteria')
+    .select('id', { count: 'exact', head: true })
+    .eq('competition_id', competitionId)
+
+  const { error } = await supabase.from('criteria').insert({
+    competition_id: competitionId,
+    name,
+    description,
+    weight: weightRaw,
+    sort_order: count ?? 0,
+  })
+
+  if (error) {
+    return { ok: false, error: error.message }
+  }
+
+  revalidatePath(`/host/competitions/${competitionId}`)
+  return { ok: true }
+}
+
+export async function updateCriterionAction(formData: FormData) {
+  const supabase = await requireHostClient()
+  const competitionId = String(formData.get('competition_id') ?? '').trim()
+  const criterionId = String(formData.get('criterion_id') ?? '').trim()
+  const name = String(formData.get('name') ?? '').trim()
+  const description = String(formData.get('description') ?? '').trim()
+  const weightRaw = Number(formData.get('weight') ?? 1)
+
+  if (!competitionId || !criterionId || !name) {
+    return { ok: false, error: 'Criterion name is required.' }
+  }
+  if (!Number.isFinite(weightRaw) || weightRaw <= 0) {
+    return { ok: false, error: 'Weight must be greater than 0.' }
+  }
+
+  try {
+    await assertCompetitionInSetup(supabase, competitionId)
+  } catch (e) {
+    return { ok: false, error: (e as Error).message }
+  }
+
+  const { error } = await supabase
+    .from('criteria')
+    .update({
+      name,
+      description,
+      weight: weightRaw,
+    })
+    .eq('id', criterionId)
+    .eq('competition_id', competitionId)
+
+  if (error) {
+    return { ok: false, error: error.message }
+  }
+
+  revalidatePath(`/host/competitions/${competitionId}`)
+  return { ok: true }
+}
+
+export async function moveCriterionAction(formData: FormData) {
+  const supabase = await requireHostClient()
+  const competitionId = String(formData.get('competition_id') ?? '').trim()
+  const criterionId = String(formData.get('criterion_id') ?? '').trim()
+  const direction = String(formData.get('direction') ?? 'up')
+
+  try {
+    await assertCompetitionInSetup(supabase, competitionId)
+  } catch (e) {
+    return { ok: false, error: (e as Error).message }
+  }
+
+  const { data: list } = await supabase
+    .from('criteria')
+    .select('id, sort_order')
+    .eq('competition_id', competitionId)
+    .order('sort_order', { ascending: true })
+    .order('created_at', { ascending: true })
+
+  if (!list || list.length < 2) {
+    return { ok: true }
+  }
+
+  const idx = list.findIndex((c) => c.id === criterionId)
+  if (idx === -1) return { ok: true }
+
+  const swapIdx = direction === 'up' ? idx - 1 : idx + 1
+  if (swapIdx < 0 || swapIdx >= list.length) return { ok: true }
+
+  const reordered = [...list]
+  const temp = reordered[idx]
+  reordered[idx] = reordered[swapIdx]
+  reordered[swapIdx] = temp
+
+  for (let i = 0; i < reordered.length; i++) {
+    await supabase
+      .from('criteria')
+      .update({ sort_order: i })
+      .eq('id', reordered[i].id)
+  }
+
+  revalidatePath(`/host/competitions/${competitionId}`)
+  return { ok: true }
+}
+
+export async function deleteCriterionAction(formData: FormData) {
+  const supabase = await requireHostClient()
+  const competitionId = String(formData.get('competition_id') ?? '').trim()
+  const criterionId = String(formData.get('criterion_id') ?? '').trim()
+
+  try {
+    await assertCompetitionInSetup(supabase, competitionId)
+  } catch (e) {
+    return { ok: false, error: (e as Error).message }
+  }
+
+  const { error } = await supabase
+    .from('criteria')
+    .delete()
+    .eq('id', criterionId)
+    .eq('competition_id', competitionId)
+
+  if (error) {
+    return { ok: false, error: error.message }
+  }
+
+  revalidatePath(`/host/competitions/${competitionId}`)
+  return { ok: true }
+}
+
+// ============================================================================
+// Issue #5: Prawns and Media (locked outside Setup)
+// ============================================================================
+
+export async function addPrawnAction(formData: FormData) {
+  const supabase = await requireHostClient()
+  const competitionId = String(formData.get('competition_id') ?? '').trim()
+  const peelerId = String(formData.get('peeler_id') ?? '').trim()
+
+  if (!competitionId || !peelerId) {
+    return { ok: false, error: 'Please select a Peeler.' }
+  }
+
+  try {
+    await assertCompetitionInSetup(supabase, competitionId)
+  } catch (e) {
+    return { ok: false, error: (e as Error).message }
+  }
+
+  const { error } = await supabase.from('prawns').insert({
+    competition_id: competitionId,
+    peeler_id: peelerId,
+  })
+
+  if (error) {
+    if (error.code === '23505') {
+      return {
+        ok: false,
+        error: 'That Peeler already has a Prawn in this Competition.',
+      }
+    }
+    return { ok: false, error: error.message }
+  }
+
+  revalidatePath(`/host/competitions/${competitionId}`)
+  return { ok: true }
+}
+
+export async function deletePrawnAction(formData: FormData) {
+  const supabase = await requireHostClient()
+  const competitionId = String(formData.get('competition_id') ?? '').trim()
+  const prawnId = String(formData.get('prawn_id') ?? '').trim()
+
+  try {
+    await assertCompetitionInSetup(supabase, competitionId)
+  } catch (e) {
+    return { ok: false, error: (e as Error).message }
+  }
+
+  const { data: mediaRows } = await supabase
+    .from('prawn_media')
+    .select('storage_path')
+    .eq('prawn_id', prawnId)
+
+  if (mediaRows && mediaRows.length > 0) {
+    const paths = mediaRows.map((m) => m.storage_path).filter(Boolean)
+    if (paths.length > 0) {
+      await supabase.storage.from('prawn-media').remove(paths)
+    }
+  }
+
+  const { error } = await supabase
+    .from('prawns')
+    .delete()
+    .eq('id', prawnId)
+    .eq('competition_id', competitionId)
+
+  if (error) {
+    return { ok: false, error: error.message }
+  }
+
+  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath('/host')
+  return { ok: true }
+}
+
+export async function recordPrawnMediaAction(params: {
+  competitionId: string
+  prawnId: string
+  storagePath: string
+  kind: 'photo' | 'video'
+  mimeType: string
+  byteSize: number
+  caption: string
+}) {
+  const supabase = await requireHostClient()
+
+  try {
+    await assertCompetitionInSetup(supabase, params.competitionId)
+  } catch (e) {
+    return { ok: false, error: (e as Error).message }
+  }
+
+  const { count } = await supabase
+    .from('prawn_media')
+    .select('id', { count: 'exact', head: true })
+    .eq('prawn_id', params.prawnId)
+
+  const { error } = await supabase.from('prawn_media').insert({
+    competition_id: params.competitionId,
+    prawn_id: params.prawnId,
+    storage_path: params.storagePath,
+    kind: params.kind,
+    mime_type: params.mimeType,
+    byte_size: params.byteSize,
+    caption: params.caption.trim(),
+    sort_order: count ?? 0,
+  })
+
+  if (error) {
+    return { ok: false, error: error.message }
+  }
+
+  revalidatePath(`/host/competitions/${params.competitionId}`)
+  revalidatePath('/host')
+  return { ok: true }
+}
+
+export async function deletePrawnMediaAction(formData: FormData) {
+  const supabase = await requireHostClient()
+  const competitionId = String(formData.get('competition_id') ?? '').trim()
+  const mediaId = String(formData.get('media_id') ?? '').trim()
+
+  try {
+    await assertCompetitionInSetup(supabase, competitionId)
+  } catch (e) {
+    return { ok: false, error: (e as Error).message }
+  }
+
+  const { data: row } = await supabase
+    .from('prawn_media')
+    .select('storage_path')
+    .eq('id', mediaId)
+    .eq('competition_id', competitionId)
+    .single()
+
+  if (row?.storage_path) {
+    await supabase.storage.from('prawn-media').remove([row.storage_path])
+  }
+
+  const { error } = await supabase
+    .from('prawn_media')
+    .delete()
+    .eq('id', mediaId)
+    .eq('competition_id', competitionId)
+
+  if (error) {
+    return { ok: false, error: error.message }
+  }
+
+  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath('/host')
+  return { ok: true }
+}
+
+// ============================================================================
+// Issues #6, #19: Judges, Nominations, Invite Links, Replace Judge
+// ============================================================================
+
+export async function addJudgeAction(formData: FormData) {
+  const supabase = await requireHostClient()
+  const competitionId = String(formData.get('competition_id') ?? '').trim()
+  const name = String(formData.get('name') ?? '').trim()
+  const phone = String(formData.get('phone') ?? '').trim()
+  const nominatorRaw = String(formData.get('nominator_peeler_id') ?? '').trim()
+  const nominatorPeelerId = nominatorRaw ? nominatorRaw : null
+
+  if (!competitionId || !name) {
+    return { ok: false, error: 'Judge name is required.' }
+  }
+
+  const { data: comp } = await supabase
+    .from('competitions')
+    .select('stage')
+    .eq('id', competitionId)
+    .single()
+
+  if (!comp) {
+    return { ok: false, error: 'Competition not found.' }
+  }
+  if (comp.stage === 'closed') {
+    return {
+      ok: false,
+      error: 'Cannot add a Judge while the Competition is Closed.',
+    }
+  }
+
+  const { error } = await supabase.from('judges').insert({
+    competition_id: competitionId,
+    name,
+    phone,
+    nominator_peeler_id: nominatorPeelerId,
+    invite_token: generateInviteToken(),
+  })
+
+  if (error) {
+    if (error.code === '23505') {
+      return {
+        ok: false,
+        error:
+          'That Peeler has already nominated a Judge in this Competition. Each Peeler can nominate at most one Judge.',
+      }
+    }
+    return { ok: false, error: error.message }
+  }
+
+  revalidatePath(`/host/competitions/${competitionId}`)
+  return { ok: true }
+}
+
+export async function regenerateJudgeLinkAction(formData: FormData) {
+  const supabase = await requireHostClient()
+  const competitionId = String(formData.get('competition_id') ?? '').trim()
+  const judgeId = String(formData.get('judge_id') ?? '').trim()
+
+  const { error } = await supabase
+    .from('judges')
+    .update({ invite_token: generateInviteToken() })
+    .eq('id', judgeId)
+    .eq('competition_id', competitionId)
+
+  if (error) {
+    return { ok: false, error: error.message }
+  }
+
+  revalidatePath(`/host/competitions/${competitionId}`)
+  return { ok: true }
+}
+
+export async function replaceJudgeAction(formData: FormData) {
+  const supabase = await requireHostClient()
+  const competitionId = String(formData.get('competition_id') ?? '').trim()
+  const judgeId = String(formData.get('judge_id') ?? '').trim()
+  const name = String(formData.get('name') ?? '').trim()
+  const phone = String(formData.get('phone') ?? '').trim()
+  const nominatorRaw = String(formData.get('nominator_peeler_id') ?? '').trim()
+  const nominatorPeelerId = nominatorRaw ? nominatorRaw : null
+
+  if (!competitionId || !judgeId || !name) {
+    return { ok: false, error: 'Replacement Judge name is required.' }
+  }
+
+  const { data: existing } = await supabase
+    .from('judges')
+    .select('submitted_at')
+    .eq('id', judgeId)
+    .eq('competition_id', competitionId)
+    .single()
+
+  if (!existing) {
+    return { ok: false, error: 'Judge not found.' }
+  }
+  if (existing.submitted_at) {
+    return {
+      ok: false,
+      error:
+        'A Judge who has already submitted their Scorecard cannot be replaced.',
+    }
+  }
+
+  // Clear any draft scores/comments from the previous person and issue a fresh Invite Link token
+  await Promise.all([
+    supabase.from('scores').delete().eq('judge_id', judgeId),
+    supabase.from('prawn_comments').delete().eq('judge_id', judgeId),
+  ])
+
+  const { error } = await supabase
+    .from('judges')
+    .update({
+      name,
+      phone,
+      nominator_peeler_id: nominatorPeelerId,
+      invite_token: generateInviteToken(),
+      opened_at: null,
+      rules_confirmed_at: null,
+      submitted_at: null,
+      entered_by_host: false,
+      top_pick_prawn_id: null,
+      prawn_order: [],
+    })
+    .eq('id', judgeId)
+    .eq('competition_id', competitionId)
+
+  if (error) {
+    if (error.code === '23505') {
+      return {
+        ok: false,
+        error: 'That Peeler has already nominated another Judge.',
+      }
+    }
+    return { ok: false, error: error.message }
+  }
+
+  revalidatePath(`/host/competitions/${competitionId}`)
+  return { ok: true }
+}
+
+export async function deleteJudgeAction(formData: FormData) {
+  const supabase = await requireHostClient()
+  const competitionId = String(formData.get('competition_id') ?? '').trim()
+  const judgeId = String(formData.get('judge_id') ?? '').trim()
+
+  const { data: existing } = await supabase
+    .from('judges')
+    .select('submitted_at')
+    .eq('id', judgeId)
+    .eq('competition_id', competitionId)
+    .single()
+
+  if (existing?.submitted_at) {
+    return {
+      ok: false,
+      error:
+        'Cannot delete a Judge who has submitted a Scorecard. Use Exclude Scorecard instead.',
+    }
+  }
+
+  const { error } = await supabase
+    .from('judges')
+    .delete()
+    .eq('id', judgeId)
+    .eq('competition_id', competitionId)
+
+  if (error) {
+    return { ok: false, error: error.message }
+  }
+
+  revalidatePath(`/host/competitions/${competitionId}`)
+  return { ok: true }
+}
+
+// ============================================================================
+// Issues #8, #15: Competition stage transitions (Setup <-> Judging <-> Closed)
+// ============================================================================
+
+export async function startJudgingAction(formData: FormData) {
+  const supabase = await requireHostClient()
+  const competitionId = String(formData.get('competition_id') ?? '').trim()
+
+  const [
+    { data: comp },
+    { data: prawnsData },
+    { count: criteriaCount },
+    { data: judgesData },
+  ] = await Promise.all([
+    supabase
+      .from('competitions')
+      .select('id, stage, rules')
+      .eq('id', competitionId)
+      .single(),
+    supabase
+      .from('prawns')
+      .select('id, peeler_id, peelers(name)')
+      .eq('competition_id', competitionId),
+    supabase
+      .from('criteria')
+      .select('id', { count: 'exact', head: true })
+      .eq('competition_id', competitionId),
+    supabase
+      .from('judges')
+      .select('id, name, nominator_peeler_id')
+      .eq('competition_id', competitionId),
+  ])
+
+  if (!comp) {
+    return { ok: false, error: 'Competition not found.' }
+  }
+  if (comp.stage !== 'setup') {
+    return { ok: false, error: 'Competition is already past Setup.' }
+  }
+
+  const prawnsList = (prawnsData ?? []).map((p) => {
+    const peelerRel = Array.isArray(p.peelers) ? p.peelers[0] : p.peelers
+    return {
+      id: p.id,
+      peeler_id: p.peeler_id,
+      peeler_name: (peelerRel as { name?: string } | null)?.name ?? 'Peeler',
+    }
+  })
+
+  const checklist = evaluateStartJudgingChecklist({
+    prawns: prawnsList,
+    criteriaCount: criteriaCount ?? 0,
+    rulesText: comp.rules ?? '',
+    judges: judgesData ?? [],
+  })
+
+  if (!checklist.ready) {
+    return {
+      ok: false,
+      error: `Cannot start Judging yet: ${checklist.unmetReasons.join(' ')}`,
+    }
+  }
+
+  // Randomly shuffle Prawns and assign fixed Prawn Labels (A, B, C, ...)
+  const shuffledPrawns = shuffleArray(prawnsList)
+  const labels = generatePrawnLabels(shuffledPrawns.length)
+
+  for (let i = 0; i < shuffledPrawns.length; i++) {
+    await supabase
+      .from('prawns')
+      .update({ label: labels[i] })
+      .eq('id', shuffledPrawns[i].id)
+  }
+
+  // Also pre-assign a unique shuffled prawn_order for each existing Judge
+  const allPrawnIds = shuffledPrawns.map((p) => p.id)
+  for (const judge of judgesData ?? []) {
+    await supabase
+      .from('judges')
+      .update({ prawn_order: shuffleArray(allPrawnIds) })
+      .eq('id', judge.id)
+  }
+
+  const { error } = await supabase
+    .from('competitions')
+    .update({ stage: 'judging' })
+    .eq('id', competitionId)
+
+  if (error) {
+    return { ok: false, error: error.message }
+  }
+
+  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath('/host')
+  return { ok: true }
+}
+
+export async function revertToSetupAction(formData: FormData) {
+  const supabase = await requireHostClient()
+  const competitionId = String(formData.get('competition_id') ?? '').trim()
+
+  const { count: scoreCount } = await supabase
+    .from('scores')
+    .select('id', { count: 'exact', head: true })
+    .eq('competition_id', competitionId)
+
+  if ((scoreCount ?? 0) > 0) {
+    return {
+      ok: false,
+      error:
+        'Cannot move back to Setup because one or more Scores have already been saved.',
+    }
+  }
+
+  await supabase
+    .from('prawns')
+    .update({ label: null })
+    .eq('competition_id', competitionId)
+
+  await supabase
+    .from('judges')
+    .update({
+      opened_at: null,
+      rules_confirmed_at: null,
+      prawn_order: [],
+    })
+    .eq('competition_id', competitionId)
+
+  const { error } = await supabase
+    .from('competitions')
+    .update({ stage: 'setup' })
+    .eq('id', competitionId)
+
+  if (error) {
+    return { ok: false, error: error.message }
+  }
+
+  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath('/host')
+  return { ok: true }
+}
+
+export async function closeCompetitionAction(formData: FormData) {
+  const supabase = await requireHostClient()
+  const competitionId = String(formData.get('competition_id') ?? '').trim()
+
+  const { error } = await supabase
+    .from('competitions')
+    .update({ stage: 'closed' })
+    .eq('id', competitionId)
+
+  if (error) {
+    return { ok: false, error: error.message }
+  }
+
+  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath('/host')
+  return { ok: true }
+}
+
+export async function reopenCompetitionAction(formData: FormData) {
+  const supabase = await requireHostClient()
+  const competitionId = String(formData.get('competition_id') ?? '').trim()
+
+  const { error } = await supabase
+    .from('competitions')
+    .update({ stage: 'judging' })
+    .eq('id', competitionId)
+
+  if (error) {
+    return { ok: false, error: error.message }
+  }
+
+  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath('/host')
+  return { ok: true }
+}
+
+// ============================================================================
+// Issue #17: Host overrides (Disqualify Prawn, Exclude Scorecard, Reopen Scorecard)
+// ============================================================================
+
+export async function toggleDisqualifyPrawnAction(formData: FormData) {
+  const supabase = await requireHostClient()
+  const competitionId = String(formData.get('competition_id') ?? '').trim()
+  const prawnId = String(formData.get('prawn_id') ?? '').trim()
+  const disqualified = formData.get('disqualified') === 'true'
+
+  const { error } = await supabase
+    .from('prawns')
+    .update({ disqualified })
+    .eq('id', prawnId)
+    .eq('competition_id', competitionId)
+
+  if (error) {
+    return { ok: false, error: error.message }
+  }
+
+  revalidatePath(`/host/competitions/${competitionId}`)
+  return { ok: true }
+}
+
+export async function toggleExcludeScorecardAction(formData: FormData) {
+  const supabase = await requireHostClient()
+  const competitionId = String(formData.get('competition_id') ?? '').trim()
+  const judgeId = String(formData.get('judge_id') ?? '').trim()
+  const excluded = formData.get('excluded') === 'true'
+
+  const { error } = await supabase
+    .from('judges')
+    .update({ excluded })
+    .eq('id', judgeId)
+    .eq('competition_id', competitionId)
+
+  if (error) {
+    return { ok: false, error: error.message }
+  }
+
+  revalidatePath(`/host/competitions/${competitionId}`)
+  return { ok: true }
+}
+
+export async function reopenJudgeScorecardAction(formData: FormData) {
+  const supabase = await requireHostClient()
+  const competitionId = String(formData.get('competition_id') ?? '').trim()
+  const judgeId = String(formData.get('judge_id') ?? '').trim()
+
+  const { data: comp } = await supabase
+    .from('competitions')
+    .select('stage')
+    .eq('id', competitionId)
+    .single()
+
+  if (!comp || comp.stage !== 'judging') {
+    return {
+      ok: false,
+      error: 'A Judge Scorecard can only be reopened while the Competition is in Judging.',
+    }
+  }
+
+  const { error } = await supabase
+    .from('judges')
+    .update({ submitted_at: null })
+    .eq('id', judgeId)
+    .eq('competition_id', competitionId)
+
+  if (error) {
+    return { ok: false, error: error.message }
+  }
+
+  revalidatePath(`/host/competitions/${competitionId}`)
+  return { ok: true }
+}
+
+// ============================================================================
+// Issue #18: Enter a Scorecard on a Judge's behalf (marked "entered by host")
+// ============================================================================
+
+export async function submitHostBehalfScorecardAction(params: {
+  competitionId: string
+  judgeId: string
+  scores: { prawnId: string; criterionId: string; value: number }[]
+  comments: { prawnId: string; comment: string }[]
+  chosenTopPickPrawnId: string | null
+}) {
+  const supabase = await requireHostClient()
+
+  const { data: judge } = await supabase
+    .from('judges')
+    .select('id, invite_token, submitted_at')
+    .eq('id', params.judgeId)
+    .eq('competition_id', params.competitionId)
+    .single()
+
+  if (!judge) {
+    return { ok: false, error: 'Judge not found.' }
+  }
+
+  // If already submitted, reopen temporarily so the Host can update/submit
+  if (judge.submitted_at) {
+    await supabase
+      .from('judges')
+      .update({ submitted_at: null })
+      .eq('id', judge.id)
+  }
+
+  // Upsert all scores
+  if (params.scores.length > 0) {
+    const scoreRows = params.scores.map((s) => ({
+      competition_id: params.competitionId,
+      judge_id: judge.id,
+      prawn_id: s.prawnId,
+      criterion_id: s.criterionId,
+      value: s.value,
+      updated_at: new Date().toISOString(),
+    }))
+    const { error: scoreErr } = await supabase
+      .from('scores')
+      .upsert(scoreRows, { onConflict: 'judge_id,prawn_id,criterion_id' })
+    if (scoreErr) {
+      return { ok: false, error: scoreErr.message }
+    }
+  }
+
+  // Upsert all comments
+  if (params.comments.length > 0) {
+    const commentRows = params.comments.map((c) => ({
+      competition_id: params.competitionId,
+      judge_id: judge.id,
+      prawn_id: c.prawnId,
+      comment: c.comment.trim(),
+      updated_at: new Date().toISOString(),
+    }))
+    const { error: commentErr } = await supabase
+      .from('prawn_comments')
+      .upsert(commentRows, { onConflict: 'judge_id,prawn_id' })
+    if (commentErr) {
+      return { ok: false, error: commentErr.message }
+    }
+  }
+
+  // Validate and submit via the same RPC used by judges
+  const { error: rpcErr } = await supabase.rpc('judge_submit_scorecard', {
+    p_token: judge.invite_token,
+    p_chosen_top_pick_prawn_id: params.chosenTopPickPrawnId,
+  })
+
+  if (rpcErr) {
+    return { ok: false, error: rpcErr.message }
+  }
+
+  // Mark entered_by_host = true
+  await supabase
+    .from('judges')
+    .update({ entered_by_host: true })
+    .eq('id', judge.id)
+
+  revalidatePath(`/host/competitions/${params.competitionId}`)
+  revalidatePath(`/host/competitions/${params.competitionId}/judges/${judge.id}/scorecard`)
+  return { ok: true }
+}

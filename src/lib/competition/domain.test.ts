@@ -1,0 +1,329 @@
+import { describe, expect, it } from 'vitest'
+import {
+  buildDefaultWhatsAppMessage,
+  buildWhatsAppInviteUrl,
+  calculateCompetitionResults,
+  computeJudgeProgress,
+  evaluateJudgeScorecardReview,
+  evaluateStartJudgingChecklist,
+  generateAnonymousStoragePath,
+  generatePrawnLabels,
+} from './domain'
+
+describe('generatePrawnLabels', () => {
+  it('generates sequential alphabetical Prawn Labels', () => {
+    expect(generatePrawnLabels(4)).toEqual(['A', 'B', 'C', 'D'])
+    expect(generatePrawnLabels(28).slice(25)).toEqual(['Z', 'AA', 'AB'])
+  })
+})
+
+describe('evaluateStartJudgingChecklist (Issue #8)', () => {
+  it('lists every unmet requirement by name, including Peelers without a Nominated Judge', () => {
+    const result = evaluateStartJudgingChecklist({
+      prawns: [
+        { id: 'p1', peeler_id: 'peeler-mum', peeler_name: 'Mum' },
+        { id: 'p2', peeler_id: 'peeler-nan', peeler_name: 'Nan' },
+      ],
+      criteriaCount: 2,
+      rulesText: 'No knives allowed.',
+      judges: [
+        { id: 'j1', name: 'Uncle Bob', nominator_peeler_id: 'peeler-mum' },
+        { id: 'j2', name: 'Bonus Judge Sam', nominator_peeler_id: null },
+      ],
+    })
+
+    expect(result.ready).toBe(false)
+    expect(result.unmetReasons).toEqual(["Nan hasn't nominated a Judge yet."])
+  })
+
+  it('passes when all Peelers have a Prawn and a Nominated Judge, plus Criteria and Rules', () => {
+    const result = evaluateStartJudgingChecklist({
+      prawns: [
+        { id: 'p1', peeler_id: 'peeler-mum', peeler_name: 'Mum' },
+        { id: 'p2', peeler_id: 'peeler-nan', peeler_name: 'Nan' },
+      ],
+      criteriaCount: 2,
+      rulesText: 'Peel cleanly.',
+      judges: [
+        { id: 'j1', name: 'Uncle Bob', nominator_peeler_id: 'peeler-mum' },
+        { id: 'j2', name: 'Auntie Sue', nominator_peeler_id: 'peeler-nan' },
+        { id: 'j3', name: 'Bonus Sam', nominator_peeler_id: null },
+      ],
+    })
+
+    expect(result.ready).toBe(true)
+    expect(result.unmetReasons).toEqual([])
+  })
+})
+
+describe('computeJudgeProgress (Issue #14)', () => {
+  it('reports Not opened, In progress (x of N), and Submitted accurately', () => {
+    const prawnIds = ['p1', 'p2']
+    const criterionIds = ['c1', 'c2']
+
+    expect(
+      computeJudgeProgress({
+        openedAt: null,
+        submittedAt: null,
+        prawnIds,
+        criterionIds,
+        judgeScores: [],
+      })
+    ).toEqual({
+      kind: 'not_opened',
+      label: 'Not opened',
+      scoredPrawnsCount: 0,
+      totalPrawnsCount: 2,
+    })
+
+    expect(
+      computeJudgeProgress({
+        openedAt: '2026-10-17T10:00:00Z',
+        submittedAt: null,
+        prawnIds,
+        criterionIds,
+        judgeScores: [
+          { prawn_id: 'p1', criterion_id: 'c1', value: 8 },
+          { prawn_id: 'p1', criterion_id: 'c2', value: 9 },
+          { prawn_id: 'p2', criterion_id: 'c1', value: 7 },
+        ],
+      })
+    ).toEqual({
+      kind: 'in_progress',
+      label: 'In progress (1 of 2 prawns scored)',
+      scoredPrawnsCount: 1,
+      totalPrawnsCount: 2,
+    })
+
+    expect(
+      computeJudgeProgress({
+        openedAt: '2026-10-17T10:00:00Z',
+        submittedAt: '2026-10-17T10:15:00Z',
+        prawnIds,
+        criterionIds,
+        judgeScores: [
+          { prawn_id: 'p1', criterion_id: 'c1', value: 8 },
+          { prawn_id: 'p1', criterion_id: 'c2', value: 9 },
+          { prawn_id: 'p2', criterion_id: 'c1', value: 7 },
+          { prawn_id: 'p2', criterion_id: 'c2', value: 7 },
+        ],
+      })
+    ).toEqual({
+      kind: 'submitted',
+      label: 'Submitted',
+      scoredPrawnsCount: 2,
+      totalPrawnsCount: 2,
+    })
+  })
+})
+
+describe('evaluateJudgeScorecardReview (Issue #12)', () => {
+  const prawns = [
+    { id: 'p1', label: 'A' },
+    { id: 'p2', label: 'B' },
+  ]
+  const criteria = [
+    { id: 'c1', weight: 2 },
+    { id: 'c2', weight: 1 },
+  ]
+
+  it('defaults Top Pick to the single highest-scoring Prawn without requiring a choice', () => {
+    const review = evaluateJudgeScorecardReview({
+      prawns,
+      criteria,
+      scores: [
+        { prawn_id: 'p1', criterion_id: 'c1', value: 9 }, // 18 + 8 = 26
+        { prawn_id: 'p1', criterion_id: 'c2', value: 8 },
+        { prawn_id: 'p2', criterion_id: 'c1', value: 7 }, // 14 + 6 = 20
+        { prawn_id: 'p2', criterion_id: 'c2', value: 6 },
+      ],
+      chosenTopPickPrawnId: null,
+    })
+
+    expect(review.allPrawnsComplete).toBe(true)
+    expect(review.requiresTopPickChoice).toBe(false)
+    expect(review.resolvedTopPickPrawnId).toBe('p1')
+    expect(review.canSubmit).toBe(true)
+  })
+
+  it('requires an explicit Top Pick choice when two Prawns tie for the highest Judge Total', () => {
+    const tiedScores = [
+      { prawn_id: 'p1', criterion_id: 'c1', value: 8 }, // 16 + 8 = 24
+      { prawn_id: 'p1', criterion_id: 'c2', value: 8 },
+      { prawn_id: 'p2', criterion_id: 'c1', value: 9 }, // 18 + 6 = 24
+      { prawn_id: 'p2', criterion_id: 'c2', value: 6 },
+    ]
+
+    const withoutChoice = evaluateJudgeScorecardReview({
+      prawns,
+      criteria,
+      scores: tiedScores,
+      chosenTopPickPrawnId: null,
+    })
+
+    expect(withoutChoice.requiresTopPickChoice).toBe(true)
+    expect(withoutChoice.canSubmit).toBe(false)
+
+    const withChoice = evaluateJudgeScorecardReview({
+      prawns,
+      criteria,
+      scores: tiedScores,
+      chosenTopPickPrawnId: 'p2',
+    })
+
+    expect(withChoice.requiresTopPickChoice).toBe(true)
+    expect(withChoice.resolvedTopPickPrawnId).toBe('p2')
+    expect(withChoice.canSubmit).toBe(true)
+  })
+})
+
+describe('calculateCompetitionResults (Issues #13, #17)', () => {
+  const prawns = [
+    { id: 'p1', label: 'A', peeler_id: 'pe1', peeler_name: 'Mum', disqualified: false },
+    { id: 'p2', label: 'B', peeler_id: 'pe2', peeler_name: 'Dad', disqualified: false },
+    { id: 'p3', label: 'C', peeler_id: 'pe3', peeler_name: 'Jack', disqualified: false },
+    { id: 'p4', label: 'D', peeler_id: 'pe4', peeler_name: 'Cheater', disqualified: true },
+  ]
+  const criteria = [
+    { id: 'c1', weight: 1 },
+    { id: 'c2', weight: 1 },
+  ]
+
+  it('computes Final Score from submitted non-excluded Scorecards, breaks ties by Top Pick count, and shares places when still tied', () => {
+    const judges = [
+      {
+        id: 'j1',
+        name: 'Nominated 1',
+        nominator_peeler_id: 'pe1',
+        submitted_at: '2026-10-17T12:00:00Z',
+        excluded: false,
+        entered_by_host: false,
+        top_pick_prawn_id: 'p1',
+      },
+      {
+        id: 'j2',
+        name: 'Bonus 1',
+        nominator_peeler_id: null,
+        submitted_at: '2026-10-17T12:05:00Z',
+        excluded: false,
+        entered_by_host: true,
+        top_pick_prawn_id: 'p2',
+      },
+      {
+        id: 'j3-draft',
+        name: 'Draft Judge',
+        nominator_peeler_id: 'pe2',
+        submitted_at: null,
+        excluded: false,
+        entered_by_host: false,
+        top_pick_prawn_id: null,
+      },
+      {
+        id: 'j4-excluded',
+        name: 'Excluded Judge',
+        nominator_peeler_id: 'pe3',
+        submitted_at: '2026-10-17T12:10:00Z',
+        excluded: true,
+        entered_by_host: false,
+        top_pick_prawn_id: 'p3',
+      },
+    ]
+
+    // j1 gives p1=18 (top pick), p2=16, p3=17, p4=20
+    // j2 gives p1=16, p2=18 (top pick), p3=17, p4=20
+    // Both p1 and p2 have Final Score = 17.0 and 1 Top Pick -> tied for 1st!
+    // p3 has Final Score = 17.0 and 0 Top Picks -> 3rd place!
+    // p4 is disqualified -> excluded from rankedPrawns but present in disqualifiedPrawns.
+    const scores = [
+      { judge_id: 'j1', prawn_id: 'p1', criterion_id: 'c1', value: 9 },
+      { judge_id: 'j1', prawn_id: 'p1', criterion_id: 'c2', value: 9 },
+      { judge_id: 'j1', prawn_id: 'p2', criterion_id: 'c1', value: 8 },
+      { judge_id: 'j1', prawn_id: 'p2', criterion_id: 'c2', value: 8 },
+      { judge_id: 'j1', prawn_id: 'p3', criterion_id: 'c1', value: 9 },
+      { judge_id: 'j1', prawn_id: 'p3', criterion_id: 'c2', value: 8 },
+      { judge_id: 'j1', prawn_id: 'p4', criterion_id: 'c1', value: 10 },
+      { judge_id: 'j1', prawn_id: 'p4', criterion_id: 'c2', value: 10 },
+
+      { judge_id: 'j2', prawn_id: 'p1', criterion_id: 'c1', value: 8 },
+      { judge_id: 'j2', prawn_id: 'p1', criterion_id: 'c2', value: 8 },
+      { judge_id: 'j2', prawn_id: 'p2', criterion_id: 'c1', value: 9 },
+      { judge_id: 'j2', prawn_id: 'p2', criterion_id: 'c2', value: 9 },
+      { judge_id: 'j2', prawn_id: 'p3', criterion_id: 'c1', value: 9 },
+      { judge_id: 'j2', prawn_id: 'p3', criterion_id: 'c2', value: 8 },
+      { judge_id: 'j2', prawn_id: 'p4', criterion_id: 'c1', value: 10 },
+      { judge_id: 'j2', prawn_id: 'p4', criterion_id: 'c2', value: 10 },
+
+      // Draft judge scores should be ignored
+      { judge_id: 'j3-draft', prawn_id: 'p3', criterion_id: 'c1', value: 1 },
+      { judge_id: 'j3-draft', prawn_id: 'p3', criterion_id: 'c2', value: 1 },
+
+      // Excluded judge scores should be ignored
+      { judge_id: 'j4-excluded', prawn_id: 'p3', criterion_id: 'c1', value: 10 },
+      { judge_id: 'j4-excluded', prawn_id: 'p3', criterion_id: 'c2', value: 10 },
+    ]
+
+    const res = calculateCompetitionResults({
+      prawns,
+      criteria,
+      judges,
+      scores,
+    })
+
+    expect(res.countedJudges.map((j) => j.id)).toEqual(['j1', 'j2'])
+    expect(res.excludedJudges.map((j) => j.id)).toEqual(['j4-excluded'])
+    expect(res.disqualifiedPrawns.map((p) => p.prawnId)).toEqual(['p4'])
+
+    expect(res.rankedPrawns).toHaveLength(3)
+    expect(res.rankedPrawns[0]).toMatchObject({
+      prawnId: 'p1',
+      place: 1,
+      sharedPlace: true,
+      finalScore: 17,
+      topPickCount: 1,
+    })
+    expect(res.rankedPrawns[1]).toMatchObject({
+      prawnId: 'p2',
+      place: 1,
+      sharedPlace: true,
+      finalScore: 17,
+      topPickCount: 1,
+    })
+    expect(res.rankedPrawns[2]).toMatchObject({
+      prawnId: 'p3',
+      place: 3,
+      sharedPlace: false,
+      finalScore: 17,
+      topPickCount: 0,
+    })
+  })
+})
+
+describe('WhatsApp and anonymous storage helpers (Issues #5, #7)', () => {
+  it('builds wa.me URLs with or without a phone number', () => {
+    const msg = buildDefaultWhatsAppMessage({
+      judgeName: 'Grandpa',
+      competitionName: 'Christmas Prawns',
+      competitionYear: 2026,
+      inviteUrl: 'https://prawn-comp.vercel.app/judge/tok123',
+    })
+    expect(msg).toContain('Grandpa')
+    expect(msg).toContain('https://prawn-comp.vercel.app/judge/tok123')
+
+    expect(buildWhatsAppInviteUrl({ phone: '+61 412 345 678', message: 'Hello' })).toBe(
+      'https://wa.me/61412345678?text=Hello'
+    )
+    expect(buildWhatsAppInviteUrl({ phone: '', message: 'Hello' })).toBe(
+      'https://wa.me/?text=Hello'
+    )
+  })
+
+  it('generates anonymous storage paths with zero original filename leakage', () => {
+    const path = generateAnonymousStoragePath({
+      competitionId: 'comp-1',
+      prawnId: 'prawn-2',
+      mimeType: 'image/jpeg',
+      randomId: 'uuid-999',
+    })
+    expect(path).toBe('comp-1/prawn-2/uuid-999.jpg')
+  })
+})

@@ -1,0 +1,1967 @@
+'use client'
+
+import { useRef, useState, useTransition } from 'react'
+import Link from 'next/link'
+import { createClient } from '@/lib/supabase/client'
+import {
+  addCriterionAction,
+  addJudgeAction,
+  addPrawnAction,
+  closeCompetitionAction,
+  deleteCompetitionAction,
+  deleteCriterionAction,
+  deleteJudgeAction,
+  deletePrawnAction,
+  deletePrawnMediaAction,
+  moveCriterionAction,
+  recordPrawnMediaAction,
+  regenerateJudgeLinkAction,
+  reopenCompetitionAction,
+  reopenJudgeScorecardAction,
+  replaceJudgeAction,
+  revertToSetupAction,
+  startJudgingAction,
+  toggleDisqualifyPrawnAction,
+  toggleExcludeScorecardAction,
+  updateCompetitionDetailsAction,
+  updateCompetitionRulesAction,
+  updateCriterionAction,
+} from '@/app/host/actions'
+import {
+  buildDefaultWhatsAppMessage,
+  buildWhatsAppInviteUrl,
+  calculateCompetitionResults,
+  computeJudgeProgress,
+  evaluateStartJudgingChecklist,
+  generateAnonymousStoragePath,
+  type Competition,
+  type Criterion,
+  type Judge,
+  type Peeler,
+  type Prawn,
+  type PrawnCommentRecord,
+  type ScoreRecord,
+} from '@/lib/competition/domain'
+
+const MAX_VIDEO_BYTES = 50 * 1024 * 1024 // 50 MB
+
+/**
+ * Strips all EXIF/location/device metadata from a photo and resizes it to max 1600px
+ * by re-encoding onto an HTMLCanvasElement as a fresh JPEG blob (Issue #5).
+ */
+async function sanitizeAndShrinkPhoto(file: File): Promise<{
+  blob: Blob
+  mimeType: string
+}> {
+  return new Promise((resolve, reject) => {
+    const img = new Image()
+    const objectUrl = URL.createObjectURL(file)
+    img.onload = () => {
+      URL.revokeObjectURL(objectUrl)
+      const maxDim = 1600
+      let width = img.naturalWidth || img.width
+      let height = img.naturalHeight || img.height
+      if (width > maxDim || height > maxDim) {
+        if (width >= height) {
+          height = Math.round((height * maxDim) / width)
+          width = maxDim
+        } else {
+          width = Math.round((width * maxDim) / height)
+          height = maxDim
+        }
+      }
+      const canvas = document.createElement('canvas')
+      canvas.width = width
+      canvas.height = height
+      const ctx = canvas.getContext('2d')
+      if (!ctx) {
+        reject(new Error('Could not initialize image canvas.'))
+        return
+      }
+      ctx.drawImage(img, 0, 0, width, height)
+      canvas.toBlob(
+        (blob) => {
+          if (!blob) {
+            reject(new Error('Failed to encode resized photo.'))
+            return
+          }
+          resolve({ blob, mimeType: 'image/jpeg' })
+        },
+        'image/jpeg',
+        0.85
+      )
+    }
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl)
+      reject(new Error('Could not decode image file.'))
+    }
+    img.src = objectUrl
+  })
+}
+
+function handleBackdropClose(
+  event: React.MouseEvent<HTMLDialogElement>,
+  dialog: HTMLDialogElement | null
+) {
+  if (!dialog || event.target !== dialog) return
+  const rect = dialog.getBoundingClientRect()
+  const isDialogContent =
+    rect.top <= event.clientY &&
+    event.clientY <= rect.top + rect.height &&
+    rect.left <= event.clientX &&
+    event.clientX <= rect.left + rect.width
+  if (!isDialogContent) {
+    dialog.close()
+  }
+}
+
+export function CompetitionDetailClient({
+  competition,
+  peelers,
+  criteria,
+  prawns,
+  judges,
+  scores,
+  comments,
+  siteOrigin,
+}: {
+  competition: Competition
+  peelers: Peeler[]
+  criteria: Criterion[]
+  prawns: Prawn[]
+  judges: Judge[]
+  scores: ScoreRecord[]
+  comments: PrawnCommentRecord[]
+  siteOrigin: string
+}) {
+  const isSetup = competition.stage === 'setup'
+  const isJudging = competition.stage === 'judging'
+  const isClosed = competition.stage === 'closed'
+
+  const [bannerError, setBannerError] = useState<string | null>(null)
+  const [bannerSuccess, setBannerSuccess] = useState<string | null>(null)
+  const [isPending, startTransition] = useTransition()
+
+  // Show results toggle (Issue #13: hidden behind toggle during Judging so Host is not spoiled)
+  const [showResults, setShowResults] = useState(isClosed)
+  const [selectedPrawnDetailId, setSelectedPrawnDetailId] = useState<
+    string | null
+  >(null)
+
+  // WhatsApp modal state (Issue #7)
+  const whatsAppDialogRef = useRef<HTMLDialogElement | null>(null)
+  const [whatsAppJudgeName, setWhatsAppJudgeName] = useState<string>('')
+  const [whatsAppPhone, setWhatsAppPhone] = useState('')
+  const [whatsAppMessage, setWhatsAppMessage] = useState('')
+
+  // Replace judge modal state (Issue #19)
+  const replaceJudgeDialogRef = useRef<HTMLDialogElement | null>(null)
+  const [replacingJudge, setReplacingJudge] = useState<Judge | null>(null)
+  const [replaceName, setReplaceName] = useState('')
+  const [replacePhone, setReplacePhone] = useState('')
+  const [replaceNominatorId, setReplaceNominatorId] = useState('')
+
+  // Confirm close / reopen / delete dialogs (Issues #15, #21)
+  const closeDialogRef = useRef<HTMLDialogElement | null>(null)
+  const reopenDialogRef = useRef<HTMLDialogElement | null>(null)
+  const deleteDialogRef = useRef<HTMLDialogElement | null>(null)
+
+  // Criterion edit state
+  const [editingCriterionId, setEditingCriterionId] = useState<string | null>(
+    null
+  )
+  const [editCritName, setEditCritName] = useState('')
+  const [editCritDesc, setEditCritDesc] = useState('')
+  const [editCritWeight, setEditCritWeight] = useState('1')
+
+  // Media upload busy state per prawn
+  const [uploadingPrawnId, setUploadingPrawnId] = useState<string | null>(null)
+  const [copiedJudgeId, setCopiedJudgeId] = useState<string | null>(null)
+
+  const checklist = evaluateStartJudgingChecklist({
+    prawns: prawns.map((p) => ({
+      id: p.id,
+      peeler_id: p.peeler_id,
+      peeler_name: p.peeler_name ?? 'Peeler',
+    })),
+    criteriaCount: criteria.length,
+    rulesText: competition.rules,
+    judges: judges.map((j) => ({
+      id: j.id,
+      name: j.name,
+      nominator_peeler_id: j.nominator_peeler_id,
+    })),
+  })
+
+  const results = calculateCompetitionResults({
+    prawns: prawns.map((p) => ({
+      id: p.id,
+      label: p.label,
+      peeler_id: p.peeler_id,
+      peeler_name: p.peeler_name ?? 'Peeler',
+      disqualified: p.disqualified,
+    })),
+    criteria: criteria.map((c) => ({ id: c.id, weight: Number(c.weight) })),
+    judges: judges.map((j) => ({
+      id: j.id,
+      name: j.name,
+      nominator_peeler_id: j.nominator_peeler_id,
+      submitted_at: j.submitted_at,
+      excluded: j.excluded,
+      entered_by_host: j.entered_by_host,
+      top_pick_prawn_id: j.top_pick_prawn_id,
+    })),
+    scores: scores.map((s) => ({
+      judge_id: s.judge_id ?? '',
+      prawn_id: s.prawn_id,
+      criterion_id: s.criterion_id,
+      value: s.value,
+    })),
+  })
+
+  const prawnIds = prawns.map((p) => p.id)
+  const criterionIds = criteria.map((c) => c.id)
+
+  function runAction(
+    fn: () => Promise<{ ok: boolean; error?: string }>,
+    successMsg?: string
+  ) {
+    setBannerError(null)
+    setBannerSuccess(null)
+    startTransition(async () => {
+      const res = await fn()
+      if (!res.ok) {
+        setBannerError(res.error ?? 'Operation failed.')
+      } else if (successMsg) {
+        setBannerSuccess(successMsg)
+      }
+    })
+  }
+
+  function getInviteUrl(judge: Judge): string {
+    return `${siteOrigin}/judge/${judge.invite_token}`
+  }
+
+  async function handleCopyInviteLink(judge: Judge) {
+    const url = getInviteUrl(judge)
+    await navigator.clipboard.writeText(url)
+    setCopiedJudgeId(judge.id)
+    setTimeout(() => {
+      setCopiedJudgeId((prev) => (prev === judge.id ? null : prev))
+    }, 2000)
+  }
+
+  function openWhatsAppModal(judge: Judge) {
+    const inviteUrl = getInviteUrl(judge)
+    setWhatsAppJudgeName(judge.name)
+    setWhatsAppPhone(judge.phone ?? '')
+    setWhatsAppMessage(
+      buildDefaultWhatsAppMessage({
+        judgeName: judge.name,
+        competitionName: competition.name,
+        competitionYear: competition.year,
+        inviteUrl,
+        deadline: competition.deadline,
+      })
+    )
+    whatsAppDialogRef.current?.showModal()
+  }
+
+  function openReplaceJudgeModal(judge: Judge) {
+    setReplacingJudge(judge)
+    setReplaceName(judge.name)
+    setReplacePhone(judge.phone ?? '')
+    setReplaceNominatorId(judge.nominator_peeler_id ?? '')
+    replaceJudgeDialogRef.current?.showModal()
+  }
+
+  async function handleMediaUpload(
+    e: React.FormEvent<HTMLFormElement>,
+    prawnId: string
+  ) {
+    e.preventDefault()
+    setBannerError(null)
+    setBannerSuccess(null)
+    const form = e.currentTarget
+    const fileInput = form.elements.namedItem('files') as HTMLInputElement | null
+    const captionInput = form.elements.namedItem(
+      'caption'
+    ) as HTMLInputElement | null
+    const files = fileInput?.files
+    if (!files || files.length === 0) {
+      setBannerError('Please select at least one photo or video to upload.')
+      return
+    }
+    const caption = captionInput?.value ?? ''
+
+    // Validate sizes upfront (Videos capped at 50 MB)
+    for (const file of Array.from(files)) {
+      const isVideo = file.type.startsWith('video/')
+      const isPhoto = file.type.startsWith('image/')
+      if (!isVideo && !isPhoto) {
+        setBannerError(
+          `Unsupported file type (${file.type || 'unknown'}). Please upload photos or videos only.`
+        )
+        return
+      }
+      if (isVideo && file.size > MAX_VIDEO_BYTES) {
+        const mb = (file.size / (1024 * 1024)).toFixed(1)
+        setBannerError(
+          `Video "${file.name}" is ${mb} MB, which exceeds the 50 MB video limit. Please trim or compress the clip and try again.`
+        )
+        return
+      }
+    }
+
+    setUploadingPrawnId(prawnId)
+    try {
+      const supabase = createClient()
+      for (const file of Array.from(files)) {
+        const isPhoto = file.type.startsWith('image/')
+        let uploadBlob: Blob = file
+        let mimeType = file.type
+        if (isPhoto) {
+          const processed = await sanitizeAndShrinkPhoto(file)
+          uploadBlob = processed.blob
+          mimeType = processed.mimeType
+        }
+
+        const randomId = crypto.randomUUID()
+        const storagePath = generateAnonymousStoragePath({
+          competitionId: competition.id,
+          prawnId,
+          mimeType,
+          randomId,
+        })
+
+        const { error: storageErr } = await supabase.storage
+          .from('prawn-media')
+          .upload(storagePath, uploadBlob, {
+            contentType: mimeType,
+            upsert: false,
+          })
+
+        if (storageErr) {
+          throw new Error(storageErr.message)
+        }
+
+        const res = await recordPrawnMediaAction({
+          competitionId: competition.id,
+          prawnId,
+          storagePath,
+          kind: isPhoto ? 'photo' : 'video',
+          mimeType,
+          byteSize: uploadBlob.size,
+          caption,
+        })
+        if (!res.ok) {
+          throw new Error(res.error ?? 'Failed to save media record.')
+        }
+      }
+      form.reset()
+      setBannerSuccess('Media uploaded with metadata stripped and filename anonymised.')
+    } catch (err) {
+      setBannerError((err as Error).message)
+    } finally {
+      setUploadingPrawnId(null)
+    }
+  }
+
+  const peelersWithPrawns = new Set(prawns.map((p) => p.peeler_id))
+  const availablePeelersForPrawns = peelers.filter(
+    (pe) => !peelersWithPrawns.has(pe.id)
+  )
+
+  const nominatedPeelerIds = new Set(
+    judges.map((j) => j.nominator_peeler_id).filter(Boolean) as string[]
+  )
+
+  const selectedPrawnDetail = selectedPrawnDetailId
+    ? prawns.find((p) => p.id === selectedPrawnDetailId) ?? null
+    : null
+
+  return (
+    <div className="space-y-6">
+      <div className="flex items-center justify-between gap-2">
+        <Link
+          href="/host"
+          className="inline-flex items-center gap-1 text-xs font-semibold text-amber-800 hover:underline"
+        >
+          ← Back to Host Dashboard
+        </Link>
+        <span
+          className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold ${
+            isSetup
+              ? 'bg-amber-100 text-amber-900'
+              : isJudging
+                ? 'bg-emerald-100 text-emerald-900'
+                : 'bg-slate-200 text-slate-800'
+          }`}
+        >
+          Stage: {competition.stage.toUpperCase()}
+        </span>
+      </div>
+
+      {bannerError ? (
+        <div
+          role="alert"
+          className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-800"
+        >
+          ❌ {bannerError}
+        </div>
+      ) : null}
+
+      {bannerSuccess ? (
+        <div
+          role="status"
+          className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-900"
+        >
+          ✓ {bannerSuccess}
+        </div>
+      ) : null}
+
+      {/* 1. Competition Header & Stage Controls (Issues #4, #8, #15) */}
+      <section className="rounded-2xl border border-amber-200/80 bg-white p-5 shadow-xs">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            const fd = new FormData(e.currentTarget)
+            fd.set('competition_id', competition.id)
+            runAction(() => updateCompetitionDetailsAction(fd), 'Competition details saved.')
+          }}
+          className="space-y-3"
+        >
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="sm:col-span-2">
+              <label
+                htmlFor="edit-comp-name"
+                className="block text-xs font-semibold text-slate-700"
+              >
+                Competition Name *
+              </label>
+              <input
+                id="edit-comp-name"
+                name="name"
+                type="text"
+                required
+                defaultValue={competition.name}
+                className="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold text-slate-900 focus:border-amber-600 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="edit-comp-year"
+                className="block text-xs font-semibold text-slate-700"
+              >
+                Year *
+              </label>
+              <input
+                id="edit-comp-year"
+                name="year"
+                type="number"
+                required
+                defaultValue={competition.year}
+                className="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-amber-600 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+            <div className="flex-1">
+              <label
+                htmlFor="edit-comp-deadline"
+                className="block text-xs font-semibold text-slate-700"
+              >
+                Advisory Deadline (shown to Judges, never auto-closes)
+              </label>
+              <input
+                id="edit-comp-deadline"
+                name="deadline"
+                type="datetime-local"
+                defaultValue={
+                  competition.deadline
+                    ? new Date(
+                        new Date(competition.deadline).getTime() -
+                          new Date(competition.deadline).getTimezoneOffset() *
+                            60000
+                      )
+                        .toISOString()
+                        .slice(0, 16)
+                    : ''
+                }
+                className="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-amber-600 focus:outline-none"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={isPending}
+              className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+            >
+              Save Details
+            </button>
+          </div>
+        </form>
+
+        {/* Stage Transition Banner */}
+        <div className="mt-5 border-t border-slate-100 pt-4">
+          {isSetup ? (
+            <div className="space-y-3">
+              <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900">
+                    Ready to Start Judging?
+                  </h2>
+                  <p className="text-xs text-slate-600">
+                    Starting randomly assigns Prawn Labels (A, B, C…), activates Judge Invite Links, and locks Prawns, Media, Criteria, Weights, and Rules.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={!checklist.ready || isPending}
+                  onClick={() => {
+                    const fd = new FormData()
+                    fd.set('competition_id', competition.id)
+                    runAction(
+                      () => startJudgingAction(fd),
+                      'Judging started! Prawn Labels have been assigned and Judge Invite Links are now active.'
+                    )
+                  }}
+                  className="shrink-0 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Start Judging
+                </button>
+              </div>
+
+              {!checklist.ready ? (
+                <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-3.5 text-xs text-amber-950">
+                  <p className="font-semibold">
+                    Complete these items before starting Judging:
+                  </p>
+                  <ul className="mt-1.5 list-disc space-y-1 pl-4">
+                    {checklist.unmetReasons.map((reason) => (
+                      <li key={reason}>{reason}</li>
+                    ))}
+                  </ul>
+                </div>
+              ) : (
+                <p className="text-xs font-medium text-emerald-700">
+                  ✓ All preconditions met. Every Peeler has a Prawn and a Nominated Judge.
+                </p>
+              )}
+            </div>
+          ) : isJudging ? (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-sm font-bold text-emerald-900">
+                  Judging is Live
+                </p>
+                <p className="text-xs text-slate-600">
+                  Prawns, Media, Criteria, Weights, and Rules are locked.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {scores.length === 0 ? (
+                  <button
+                    type="button"
+                    disabled={isPending}
+                    onClick={() => {
+                      const fd = new FormData()
+                      fd.set('competition_id', competition.id)
+                      runAction(
+                        () => revertToSetupAction(fd),
+                        'Competition moved back to Setup.'
+                      )
+                    }}
+                    className="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    Move Back to Setup
+                  </button>
+                ) : null}
+
+                <button
+                  type="button"
+                  onClick={() => closeDialogRef.current?.showModal()}
+                  className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                >
+                  Close Competition…
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-sm font-bold text-slate-900">
+                  Competition is Closed
+                </p>
+                <p className="text-xs text-slate-600">
+                  Scoring has ended and the Ranking below is final.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => reopenDialogRef.current?.showModal()}
+                className="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+              >
+                Reopen to Judging…
+              </button>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* 2. Results & Ranking Section (Issues #13, #16, #17) */}
+      {!isSetup ? (
+        <section className="rounded-2xl border border-amber-200/80 bg-white p-5 shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-lg font-bold tracking-tight text-slate-900">
+                Ranking &amp; Results
+              </h2>
+              <p className="text-xs text-slate-600">
+                Computed from {results.countedJudges.length} submitted, non-excluded Scorecard
+                {results.countedJudges.length === 1 ? '' : 's'}. Drafts are ignored.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowResults((prev) => !prev)}
+              className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+            >
+              {showResults ? 'Hide Results' : 'Show Results'}
+            </button>
+          </div>
+
+          {!showResults ? (
+            <div className="mt-4 rounded-xl border border-dashed border-slate-200 bg-slate-50/70 p-6 text-center text-xs text-slate-600">
+              Live Ranking is hidden so you don&apos;t accidentally spoil the results. Tap{' '}
+              <strong>Show Results</strong> above to reveal the table.
+            </div>
+          ) : (
+            <div className="mt-4 space-y-4">
+              {/* Notes on overrides (Issues #16, #17, #18) */}
+              <div className="space-y-1.5 text-xs text-slate-600">
+                {results.countedJudges.some((j) => j.enteredByHost) ? (
+                  <p className="rounded-lg bg-amber-50 px-3 py-1.5 text-amber-900">
+                    <strong>Note (Entered by Host):</strong>{' '}
+                    {results.countedJudges
+                      .filter((j) => j.enteredByHost)
+                      .map((j) => j.name)
+                      .join(', ')}
+                  </p>
+                ) : null}
+                {results.excludedJudges.length > 0 ? (
+                  <p className="rounded-lg bg-rose-50 px-3 py-1.5 text-rose-900">
+                    <strong>Note (Excluded Scorecards):</strong>{' '}
+                    {results.excludedJudges.map((j) => j.name).join(', ')} (left out of Final Scores and Top Pick counts)
+                  </p>
+                ) : null}
+                {results.disqualifiedPrawns.length > 0 ? (
+                  <p className="rounded-lg bg-slate-100 px-3 py-1.5 text-slate-800">
+                    <strong>Note (Disqualified Prawns):</strong>{' '}
+                    {results.disqualifiedPrawns
+                      .map((p) => `Prawn ${p.label} (${p.peelerName})`)
+                      .join(', ')}
+                  </p>
+                ) : null}
+              </div>
+
+              <div className="overflow-x-auto rounded-xl border border-slate-200">
+                <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
+                  <thead className="bg-slate-50 font-semibold text-slate-700">
+                    <tr>
+                      <th className="px-3 py-2.5">Place</th>
+                      <th className="px-3 py-2.5">Prawn</th>
+                      <th className="px-3 py-2.5">Peeler</th>
+                      <th className="px-3 py-2.5">Final Score</th>
+                      <th className="px-3 py-2.5">Top Picks</th>
+                      {results.countedJudges.map((j) => (
+                        <th key={j.id} className="px-3 py-2.5">
+                          {j.name}
+                          {j.isBonus ? ' (Bonus)' : ''}
+                          {j.enteredByHost ? ' *' : ''}
+                        </th>
+                      ))}
+                      <th className="px-3 py-2.5">Detail</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 bg-white">
+                    {results.rankedPrawns.map((row) => (
+                      <tr key={row.prawnId} className="hover:bg-amber-50/40">
+                        <td className="px-3 py-2.5 font-bold text-slate-900">
+                          {row.sharedPlace ? `=${row.place}` : row.place}
+                        </td>
+                        <td className="px-3 py-2.5 font-semibold text-slate-900">
+                          Prawn {row.label}
+                        </td>
+                        <td className="px-3 py-2.5 font-medium text-emerald-900">
+                          {row.peelerName}
+                        </td>
+                        <td className="px-3 py-2.5 font-bold text-amber-900">
+                          {row.finalScore !== null
+                            ? row.finalScore.toFixed(2)
+                            : '—'}
+                        </td>
+                        <td className="px-3 py-2.5 font-semibold text-slate-800">
+                          {row.topPickCount}
+                        </td>
+                        {results.countedJudges.map((j) => (
+                          <td key={j.id} className="px-3 py-2.5 text-slate-700">
+                            {row.judgeTotals[j.id] !== null &&
+                            row.judgeTotals[j.id] !== undefined
+                              ? row.judgeTotals[j.id]
+                              : '—'}
+                          </td>
+                        ))}
+                        <td className="px-3 py-2.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedPrawnDetailId((prev) =>
+                                prev === row.prawnId ? null : row.prawnId
+                              )
+                            }
+                            className="rounded-lg border border-slate-200 px-2.5 py-1 font-semibold text-amber-800 hover:bg-amber-50"
+                          >
+                            {selectedPrawnDetailId === row.prawnId
+                              ? 'Hide'
+                              : 'Inspect'}
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+
+                    {results.disqualifiedPrawns.map((row) => (
+                      <tr
+                        key={row.prawnId}
+                        className="bg-rose-50/40 text-slate-500"
+                      >
+                        <td className="px-3 py-2.5 font-bold text-rose-700">
+                          DQ
+                        </td>
+                        <td className="px-3 py-2.5 font-semibold">
+                          Prawn {row.label}
+                        </td>
+                        <td className="px-3 py-2.5">{row.peelerName}</td>
+                        <td className="px-3 py-2.5">
+                          {row.finalScore !== null
+                            ? `${row.finalScore.toFixed(2)} (DQ)`
+                            : '—'}
+                        </td>
+                        <td className="px-3 py-2.5">{row.topPickCount}</td>
+                        {results.countedJudges.map((j) => (
+                          <td key={j.id} className="px-3 py-2.5">
+                            {row.judgeTotals[j.id] ?? '—'}
+                          </td>
+                        ))}
+                        <td className="px-3 py-2.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedPrawnDetailId((prev) =>
+                                prev === row.prawnId ? null : row.prawnId
+                              )
+                            }
+                            className="rounded-lg border border-slate-200 px-2.5 py-1 font-semibold text-slate-700 hover:bg-white"
+                          >
+                            {selectedPrawnDetailId === row.prawnId
+                              ? 'Hide'
+                              : 'Inspect'}
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Per-prawn result detail breakdown (Issue #16) */}
+              {selectedPrawnDetail ? (
+                <div className="rounded-xl border border-amber-200 bg-amber-50/40 p-4">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-bold text-slate-900">
+                      Prawn {selectedPrawnDetail.label ?? '?'} —{' '}
+                      {selectedPrawnDetail.peeler_name}
+                      {selectedPrawnDetail.disqualified ? ' (Disqualified)' : ''}
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedPrawnDetailId(null)}
+                      className="text-xs font-semibold text-slate-500 hover:text-slate-800"
+                    >
+                      Close detail ✕
+                    </button>
+                  </div>
+
+                  <div className="mt-3 space-y-2.5">
+                    {judges
+                      .filter((j) => Boolean(j.submitted_at))
+                      .map((judge) => {
+                        const judgeComment =
+                          comments.find(
+                            (c) =>
+                              c.judge_id === judge.id &&
+                              c.prawn_id === selectedPrawnDetail.id
+                          )?.comment ?? ''
+
+                        return (
+                          <div
+                            key={judge.id}
+                            className="rounded-lg border border-slate-200 bg-white p-3 text-xs"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-bold text-slate-900">
+                                {judge.name}
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                {judge.entered_by_host ? (
+                                  <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
+                                    Entered by Host
+                                  </span>
+                                ) : null}
+                                {judge.excluded ? (
+                                  <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-semibold text-rose-800">
+                                    Excluded Scorecard
+                                  </span>
+                                ) : null}
+                              </div>
+                            </div>
+
+                            <div className="mt-2 flex flex-wrap gap-2">
+                              {criteria.map((crit) => {
+                                const sc = scores.find(
+                                  (s) =>
+                                    s.judge_id === judge.id &&
+                                    s.prawn_id === selectedPrawnDetail.id &&
+                                    s.criterion_id === crit.id
+                                )
+                                return (
+                                  <span
+                                    key={crit.id}
+                                    className="rounded-md bg-slate-100 px-2 py-1 font-medium text-slate-800"
+                                  >
+                                    {crit.name}:{' '}
+                                    <strong>{sc ? sc.value : '—'}</strong>/10
+                                    {Number(crit.weight) !== 1
+                                      ? ` (×${crit.weight})`
+                                      : ''}
+                                  </span>
+                                )
+                              })}
+                            </div>
+
+                            {judgeComment ? (
+                              <p className="mt-2 italic text-slate-600">
+                                &ldquo;{judgeComment}&rdquo;
+                              </p>
+                            ) : null}
+                          </div>
+                        )
+                      })}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          )}
+        </section>
+      ) : null}
+
+      {/* 3. Judges & Progress Dashboard (Issues #6, #7, #14, #17, #18, #19) */}
+      <section className="rounded-2xl border border-amber-200/80 bg-white p-5 shadow-xs">
+        <h2 className="text-lg font-bold tracking-tight text-slate-900">
+          Judges ({judges.length})
+        </h2>
+        <p className="mt-0.5 text-xs text-slate-600">
+          Each Peeler nominates one <strong>Nominated Judge</strong>. You can also add{' '}
+          <strong>Bonus Judges</strong> (no Nominator). All Scorecards count equally.
+        </p>
+
+        {!isClosed ? (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              const form = e.currentTarget
+              const fd = new FormData(form)
+              fd.set('competition_id', competition.id)
+              runAction(async () => {
+                const res = await addJudgeAction(fd)
+                if (res.ok) form.reset()
+                return res
+              }, 'Judge added with a unique Invite Link.')
+            }}
+            className="mt-4 grid grid-cols-1 gap-2.5 rounded-xl border border-slate-200/80 bg-slate-50/60 p-3.5 sm:grid-cols-4"
+          >
+            <div>
+              <label
+                htmlFor="judge-name"
+                className="block text-xs font-semibold text-slate-700"
+              >
+                Judge Name *
+              </label>
+              <input
+                id="judge-name"
+                name="name"
+                type="text"
+                required
+                placeholder="e.g. Uncle Bob"
+                className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="judge-phone"
+                className="block text-xs font-semibold text-slate-700"
+              >
+                Phone (optional, for WhatsApp)
+              </label>
+              <input
+                id="judge-phone"
+                name="phone"
+                type="tel"
+                placeholder="+61 4..."
+                className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="judge-nominator"
+                className="block text-xs font-semibold text-slate-700"
+              >
+                Nominator (or Bonus Judge)
+              </label>
+              <select
+                id="judge-nominator"
+                name="nominator_peeler_id"
+                defaultValue=""
+                className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+              >
+                <option value="">Bonus Judge (no Nominator)</option>
+                {peelers.map((pe) => {
+                  const alreadyNominated = nominatedPeelerIds.has(pe.id)
+                  return (
+                    <option
+                      key={pe.id}
+                      value={pe.id}
+                      disabled={alreadyNominated}
+                    >
+                      Nominated by {pe.name}
+                      {alreadyNominated ? ' (already nominated a judge)' : ''}
+                    </option>
+                  )
+                })}
+              </select>
+            </div>
+
+            <div className="flex items-end">
+              <button
+                type="submit"
+                disabled={isPending}
+                className="w-full rounded-lg bg-amber-600 px-3 py-2 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-60"
+              >
+                Add Judge
+              </button>
+            </div>
+          </form>
+        ) : null}
+
+        {judges.length === 0 ? (
+          <p className="mt-4 rounded-xl border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500">
+            No Judges added yet.
+          </p>
+        ) : (
+          <ul className="mt-4 divide-y divide-slate-100 rounded-xl border border-slate-200">
+            {judges.map((judge) => {
+              const judgeScores = scores.filter((s) => s.judge_id === judge.id)
+              const progress = computeJudgeProgress({
+                openedAt: judge.opened_at,
+                submittedAt: judge.submitted_at,
+                prawnIds,
+                criterionIds,
+                judgeScores,
+              })
+
+              return (
+                <li key={judge.id} className="space-y-2.5 p-4">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-bold text-slate-900">
+                          {judge.name}
+                        </span>
+                        <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700">
+                          {judge.nominator_name
+                            ? `Nominated by ${judge.nominator_name}`
+                            : 'Bonus Judge'}
+                        </span>
+                        {judge.entered_by_host ? (
+                          <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-900">
+                            Entered by Host
+                          </span>
+                        ) : null}
+                        {judge.excluded ? (
+                          <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-xs font-semibold text-rose-800">
+                            Excluded Scorecard
+                          </span>
+                        ) : null}
+                      </div>
+                      {judge.phone ? (
+                        <p className="mt-0.5 text-xs text-slate-500">
+                          Phone: {judge.phone}
+                        </p>
+                      ) : null}
+                    </div>
+
+                    {/* Judge Status Badge (Issue #14) */}
+                    <span
+                      className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold ${
+                        progress.kind === 'submitted'
+                          ? 'bg-emerald-100 text-emerald-900'
+                          : progress.kind === 'in_progress'
+                            ? 'bg-amber-100 text-amber-900'
+                            : 'bg-slate-100 text-slate-700'
+                      }`}
+                    >
+                      {progress.label}
+                    </span>
+                  </div>
+
+                  {/* Per-judge Action Bar */}
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => handleCopyInviteLink(judge)}
+                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+                    >
+                      {copiedJudgeId === judge.id
+                        ? '✓ Link Copied'
+                        : 'Copy Invite Link'}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => openWhatsAppModal(judge)}
+                      className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                    >
+                      Send on WhatsApp
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isPending}
+                      onClick={() => {
+                        const fd = new FormData()
+                        fd.set('competition_id', competition.id)
+                        fd.set('judge_id', judge.id)
+                        runAction(
+                          () => regenerateJudgeLinkAction(fd),
+                          `Revoked old link and generated a new Invite Link for ${judge.name}.`
+                        )
+                      }}
+                      className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                    >
+                      Revoke &amp; New Link
+                    </button>
+
+                    {!judge.submitted_at && !isClosed ? (
+                      <button
+                        type="button"
+                        onClick={() => openReplaceJudgeModal(judge)}
+                        className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                      >
+                        Replace Judge…
+                      </button>
+                    ) : null}
+
+                    {isJudging ? (
+                      <Link
+                        href={`/host/competitions/${competition.id}/judges/${judge.id}/scorecard`}
+                        className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+                      >
+                        Enter Scorecard for Judge
+                      </Link>
+                    ) : null}
+
+                    {judge.submitted_at && isJudging ? (
+                      <button
+                        type="button"
+                        disabled={isPending}
+                        onClick={() => {
+                          const fd = new FormData()
+                          fd.set('competition_id', competition.id)
+                          fd.set('judge_id', judge.id)
+                          runAction(
+                            () => reopenJudgeScorecardAction(fd),
+                            `Reopened ${judge.name}'s Scorecard for editing.`
+                          )
+                        }}
+                        className="rounded-lg border border-amber-300 px-2.5 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-50"
+                      >
+                        Reopen Scorecard
+                      </button>
+                    ) : null}
+
+                    {judge.submitted_at ? (
+                      <button
+                        type="button"
+                        disabled={isPending}
+                        onClick={() => {
+                          const fd = new FormData()
+                          fd.set('competition_id', competition.id)
+                          fd.set('judge_id', judge.id)
+                          fd.set('excluded', String(!judge.excluded))
+                          runAction(
+                            () => toggleExcludeScorecardAction(fd),
+                            judge.excluded
+                              ? `Restored ${judge.name}'s Scorecard.`
+                              : `Excluded ${judge.name}'s Scorecard from results.`
+                          )
+                        }}
+                        className="rounded-lg border border-rose-200 px-2.5 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50"
+                      >
+                        {judge.excluded
+                          ? 'Include Scorecard'
+                          : 'Exclude Scorecard'}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={isPending}
+                        onClick={() => {
+                          const fd = new FormData()
+                          fd.set('competition_id', competition.id)
+                          fd.set('judge_id', judge.id)
+                          runAction(
+                            () => deleteJudgeAction(fd),
+                            `Removed Judge ${judge.name}.`
+                          )
+                        }}
+                        className="rounded-lg border border-rose-200 px-2.5 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50"
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </section>
+
+      {/* 4. Prawns & Media Section (Issues #5, #17) */}
+      <section className="rounded-2xl border border-amber-200/80 bg-white p-5 shadow-xs">
+        <div className="flex items-center justify-between">
+          <div>
+            <h2 className="text-lg font-bold tracking-tight text-slate-900">
+              Prawns &amp; Media ({prawns.length})
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-600">
+              One Prawn per Peeler. Photos are automatically shrunk and stripped of metadata; videos are capped at 50 MB.
+            </p>
+          </div>
+        </div>
+
+        {isSetup ? (
+          availablePeelersForPrawns.length > 0 ? (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault()
+                const fd = new FormData(e.currentTarget)
+                fd.set('competition_id', competition.id)
+                runAction(() => addPrawnAction(fd), 'Prawn added for Peeler.')
+              }}
+              className="mt-4 flex flex-wrap gap-2"
+            >
+              <label htmlFor="add-prawn-peeler" className="sr-only">
+                Select Peeler
+              </label>
+              <select
+                id="add-prawn-peeler"
+                name="peeler_id"
+                required
+                defaultValue={availablePeelersForPrawns[0]?.id ?? ''}
+                className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+              >
+                {availablePeelersForPrawns.map((pe) => (
+                  <option key={pe.id} value={pe.id}>
+                    {pe.name}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="submit"
+                disabled={isPending}
+                className="rounded-xl bg-amber-600 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-700 disabled:opacity-60"
+              >
+                Add Peeler&apos;s Prawn
+              </button>
+            </form>
+          ) : (
+            <p className="mt-3 text-xs text-slate-500">
+              {peelers.length === 0
+                ? 'Add family Peelers on the main Host Dashboard first.'
+                : 'Every Peeler in your family list has a Prawn in this Competition.'}
+            </p>
+          )
+        ) : null}
+
+        {prawns.length === 0 ? (
+          <p className="mt-4 rounded-xl border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500">
+            No Prawns entered yet.
+          </p>
+        ) : (
+          <div className="mt-4 space-y-4">
+            {prawns.map((prawn) => (
+              <div
+                key={prawn.id}
+                className="rounded-xl border border-slate-200 p-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    {prawn.label ? (
+                      <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-amber-100 text-xs font-bold text-amber-900">
+                        {prawn.label}
+                      </span>
+                    ) : null}
+                    <div>
+                      <p className="text-sm font-bold text-slate-900">
+                        {prawn.peeler_name}&apos;s Prawn
+                        {prawn.label ? ` (Prawn ${prawn.label})` : ''}
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        {prawn.media.length} media item
+                        {prawn.media.length === 1 ? '' : 's'}
+                      </p>
+                    </div>
+                    {prawn.disqualified ? (
+                      <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-xs font-semibold text-rose-800">
+                        Disqualified (DQ)
+                      </span>
+                    ) : null}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    {!isSetup ? (
+                      <button
+                        type="button"
+                        disabled={isPending}
+                        onClick={() => {
+                          const fd = new FormData()
+                          fd.set('competition_id', competition.id)
+                          fd.set('prawn_id', prawn.id)
+                          fd.set('disqualified', String(!prawn.disqualified))
+                          runAction(
+                            () => toggleDisqualifyPrawnAction(fd),
+                            prawn.disqualified
+                              ? `Reinstated Prawn ${prawn.label ?? ''}.`
+                              : `Disqualified Prawn ${prawn.label ?? ''}.`
+                          )
+                        }}
+                        className="rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                      >
+                        {prawn.disqualified ? 'Undo Disqualify' : 'Disqualify Prawn'}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={isPending}
+                        onClick={() => {
+                          const fd = new FormData()
+                          fd.set('competition_id', competition.id)
+                          fd.set('prawn_id', prawn.id)
+                          runAction(() => deletePrawnAction(fd), 'Prawn removed.')
+                        }}
+                        className="rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-50"
+                      >
+                        Remove Prawn
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Media Gallery */}
+                {prawn.media.length > 0 ? (
+                  <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
+                    {prawn.media.map((m) => (
+                      <div
+                        key={m.id}
+                        className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50"
+                      >
+                        {m.signed_url ? (
+                          m.kind === 'video' ? (
+                            <video
+                              src={m.signed_url}
+                              controls
+                              playsInline
+                              className="h-36 w-full bg-black object-cover"
+                            />
+                          ) : (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={m.signed_url}
+                              alt={m.caption || 'Prawn photo'}
+                              className="h-36 w-full object-cover"
+                            />
+                          )
+                        ) : (
+                          <div className="flex h-36 items-center justify-center text-xs text-slate-400">
+                            Private media
+                          </div>
+                        )}
+                        <div className="flex items-center justify-between gap-1 p-2">
+                          <span className="truncate text-xs text-slate-600">
+                            {m.caption || (m.kind === 'video' ? 'Video' : 'Photo')}
+                          </span>
+                          {isSetup ? (
+                            <button
+                              type="button"
+                              disabled={isPending}
+                              onClick={() => {
+                                const fd = new FormData()
+                                fd.set('competition_id', competition.id)
+                                fd.set('media_id', m.id)
+                                runAction(
+                                  () => deletePrawnMediaAction(fd),
+                                  'Media removed.'
+                                )
+                              }}
+                              className="shrink-0 text-xs font-semibold text-rose-700 hover:underline"
+                            >
+                              Delete
+                            </button>
+                          ) : null}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+
+                {/* Upload Media Form (only in Setup) */}
+                {isSetup ? (
+                  <form
+                    onSubmit={(e) => handleMediaUpload(e, prawn.id)}
+                    className="mt-3 flex flex-col gap-2 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-3 sm:flex-row sm:items-center"
+                  >
+                    <input
+                      type="file"
+                      name="files"
+                      accept="image/*,video/*"
+                      multiple
+                      required
+                      aria-label={`Upload photos or videos for ${prawn.peeler_name}'s Prawn`}
+                      className="text-xs text-slate-700 file:mr-2 file:rounded-lg file:border-0 file:bg-amber-100 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-amber-900"
+                    />
+                    <input
+                      type="text"
+                      name="caption"
+                      placeholder="Optional caption…"
+                      className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                    />
+                    <button
+                      type="submit"
+                      disabled={uploadingPrawnId === prawn.id}
+                      className="shrink-0 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+                    >
+                      {uploadingPrawnId === prawn.id
+                        ? 'Uploading…'
+                        : 'Upload Media'}
+                    </button>
+                  </form>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* 5. Criteria & Weights Section (Issue #4) */}
+      <section className="rounded-2xl border border-amber-200/80 bg-white p-5 shadow-xs">
+        <h2 className="text-lg font-bold tracking-tight text-slate-900">
+          Criteria &amp; Weights ({criteria.length})
+        </h2>
+        <p className="mt-0.5 text-xs text-slate-600">
+          Judges score each Criterion from 1 to 10. Weight defaults to 1.{' '}
+          {!isSetup ? 'Locked while Judging or Closed.' : ''}
+        </p>
+
+        {isSetup ? (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              const form = e.currentTarget
+              const fd = new FormData(form)
+              fd.set('competition_id', competition.id)
+              runAction(async () => {
+                const res = await addCriterionAction(fd)
+                if (res.ok) form.reset()
+                return res
+              }, 'Criterion added.')
+            }}
+            className="mt-4 grid grid-cols-1 gap-2.5 rounded-xl border border-slate-200/80 bg-slate-50/60 p-3.5 sm:grid-cols-4"
+          >
+            <div>
+              <label
+                htmlFor="crit-name"
+                className="block text-xs font-semibold text-slate-700"
+              >
+                Criterion Name *
+              </label>
+              <input
+                id="crit-name"
+                name="name"
+                type="text"
+                required
+                placeholder="e.g. Cleanliness"
+                className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="crit-desc"
+                className="block text-xs font-semibold text-slate-700"
+              >
+                Description (optional)
+              </label>
+              <input
+                id="crit-desc"
+                name="description"
+                type="text"
+                placeholder="No shell or vein left"
+                className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="crit-weight"
+                className="block text-xs font-semibold text-slate-700"
+              >
+                Weight *
+              </label>
+              <input
+                id="crit-weight"
+                name="weight"
+                type="number"
+                step="0.1"
+                min="0.1"
+                defaultValue="1"
+                required
+                className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+              />
+            </div>
+            <div className="flex items-end">
+              <button
+                type="submit"
+                disabled={isPending}
+                className="w-full rounded-lg bg-amber-600 px-3 py-2 text-xs font-semibold text-white hover:bg-amber-700"
+              >
+                Add Criterion
+              </button>
+            </div>
+          </form>
+        ) : null}
+
+        {criteria.length === 0 ? (
+          <p className="mt-4 rounded-xl border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500">
+            No Criteria added yet.
+          </p>
+        ) : (
+          <ul className="mt-4 divide-y divide-slate-100 rounded-xl border border-slate-200">
+            {criteria.map((c, idx) => (
+              <li
+                key={c.id}
+                className="flex flex-wrap items-center justify-between gap-2 px-4 py-3"
+              >
+                {editingCriterionId === c.id && isSetup ? (
+                  <div className="flex flex-1 flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      value={editCritName}
+                      onChange={(e) => setEditCritName(e.target.value)}
+                      className="rounded-lg border border-slate-300 px-2.5 py-1 text-sm"
+                    />
+                    <input
+                      type="text"
+                      value={editCritDesc}
+                      onChange={(e) => setEditCritDesc(e.target.value)}
+                      placeholder="Description"
+                      className="flex-1 rounded-lg border border-slate-300 px-2.5 py-1 text-sm"
+                    />
+                    <input
+                      type="number"
+                      step="0.1"
+                      min="0.1"
+                      value={editCritWeight}
+                      onChange={(e) => setEditCritWeight(e.target.value)}
+                      className="w-20 rounded-lg border border-slate-300 px-2.5 py-1 text-sm"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const fd = new FormData()
+                        fd.set('competition_id', competition.id)
+                        fd.set('criterion_id', c.id)
+                        fd.set('name', editCritName)
+                        fd.set('description', editCritDesc)
+                        fd.set('weight', editCritWeight)
+                        runAction(async () => {
+                          const res = await updateCriterionAction(fd)
+                          if (res.ok) setEditingCriterionId(null)
+                          return res
+                        }, 'Criterion updated.')
+                      }}
+                      className="rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white"
+                    >
+                      Save
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingCriterionId(null)}
+                      className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-bold text-slate-900">
+                          {c.name}
+                        </span>
+                        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900">
+                          Weight ×{c.weight}
+                        </span>
+                      </div>
+                      {c.description ? (
+                        <p className="text-xs text-slate-500">{c.description}</p>
+                      ) : null}
+                    </div>
+
+                    {isSetup ? (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={idx === 0 || isPending}
+                          onClick={() => {
+                            const fd = new FormData()
+                            fd.set('competition_id', competition.id)
+                            fd.set('criterion_id', c.id)
+                            fd.set('direction', 'up')
+                            runAction(() => moveCriterionAction(fd))
+                          }}
+                          className="rounded-lg border border-slate-200 px-2 py-1 text-xs disabled:opacity-40"
+                          aria-label="Move criterion up"
+                        >
+                          ↑
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === criteria.length - 1 || isPending}
+                          onClick={() => {
+                            const fd = new FormData()
+                            fd.set('competition_id', competition.id)
+                            fd.set('criterion_id', c.id)
+                            fd.set('direction', 'down')
+                            runAction(() => moveCriterionAction(fd))
+                          }}
+                          className="rounded-lg border border-slate-200 px-2 py-1 text-xs disabled:opacity-40"
+                          aria-label="Move criterion down"
+                        >
+                          ↓
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingCriterionId(c.id)
+                            setEditCritName(c.name)
+                            setEditCritDesc(c.description ?? '')
+                            setEditCritWeight(String(c.weight))
+                          }}
+                          className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700"
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isPending}
+                          onClick={() => {
+                            const fd = new FormData()
+                            fd.set('competition_id', competition.id)
+                            fd.set('criterion_id', c.id)
+                            runAction(
+                              () => deleteCriterionAction(fd),
+                              'Criterion removed.'
+                            )
+                          }}
+                          className="rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-medium text-rose-700"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    ) : null}
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      {/* 6. Competition Rules Section (Issue #4) */}
+      <section className="rounded-2xl border border-amber-200/80 bg-white p-5 shadow-xs">
+        <h2 className="text-lg font-bold tracking-tight text-slate-900">
+          Competition Rules
+        </h2>
+        <p className="mt-0.5 text-xs text-slate-600">
+          Every Judge must read and confirm these Rules before scoring.
+        </p>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            const fd = new FormData(e.currentTarget)
+            fd.set('competition_id', competition.id)
+            runAction(() => updateCompetitionRulesAction(fd), 'Rules saved.')
+          }}
+          className="mt-3 space-y-3"
+        >
+          <textarea
+            name="rules"
+            rows={5}
+            readOnly={!isSetup}
+            defaultValue={competition.rules}
+            placeholder="Write the judging rules here (e.g. tail must stay intact, vein removed, no knives allowed)…"
+            className="block w-full rounded-xl border border-slate-300 bg-white p-3 text-sm text-slate-900 read-only:bg-slate-50 focus:border-amber-600 focus:outline-none"
+          />
+          {isSetup ? (
+            <button
+              type="submit"
+              disabled={isPending}
+              className="rounded-xl bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-700"
+            >
+              Save Rules
+            </button>
+          ) : null}
+        </form>
+      </section>
+
+      {/* 7. Danger Zone: Delete Competition (Issue #21) */}
+      <section className="rounded-2xl border border-rose-200 bg-white p-5 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-bold text-rose-900">
+              Delete Competition
+            </h2>
+            <p className="text-xs text-slate-600">
+              Permanently deletes this Competition, its Scorecards, and all uploaded Media files.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => deleteDialogRef.current?.showModal()}
+            className="rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-800 hover:bg-rose-100"
+          >
+            Delete Competition…
+          </button>
+        </div>
+      </section>
+
+      {/* WhatsApp Invite Modal (Issue #7) */}
+      <dialog
+        ref={whatsAppDialogRef}
+        closedby="any"
+        onClick={(e) => handleBackdropClose(e, whatsAppDialogRef.current)}
+        className="m-auto w-full max-w-md rounded-2xl border border-amber-200 bg-white p-5 shadow-xl backdrop:bg-slate-900/50"
+      >
+        <h3 className="text-base font-bold text-slate-900">
+          Send Invite Link on WhatsApp{whatsAppJudgeName ? ` to ${whatsAppJudgeName}` : ''}
+        </h3>
+        <p className="mt-1 text-xs text-slate-600">
+          Edit the message below if you like, then tap Open WhatsApp.
+        </p>
+
+        <div className="mt-3 space-y-3">
+          <div>
+            <label
+              htmlFor="wa-phone"
+              className="block text-xs font-semibold text-slate-700"
+            >
+              Phone Number (optional — leave blank to pick chat in WhatsApp)
+            </label>
+            <input
+              id="wa-phone"
+              type="tel"
+              value={whatsAppPhone}
+              onChange={(e) => setWhatsAppPhone(e.target.value)}
+              placeholder="+61 4..."
+              className="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="wa-msg"
+              className="block text-xs font-semibold text-slate-700"
+            >
+              Message
+            </label>
+            <textarea
+              id="wa-msg"
+              rows={5}
+              value={whatsAppMessage}
+              onChange={(e) => setWhatsAppMessage(e.target.value)}
+              className="mt-1 block w-full rounded-xl border border-slate-300 p-3 text-xs leading-relaxed"
+            />
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => whatsAppDialogRef.current?.close()}
+              className="rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-700"
+            >
+              Cancel
+            </button>
+            <a
+              href={buildWhatsAppInviteUrl({
+                phone: whatsAppPhone,
+                message: whatsAppMessage,
+              })}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => whatsAppDialogRef.current?.close()}
+              className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+            >
+              Open WhatsApp →
+            </a>
+          </div>
+        </div>
+      </dialog>
+
+      {/* Replace Judge Modal (Issue #19) */}
+      <dialog
+        ref={replaceJudgeDialogRef}
+        closedby="any"
+        onClick={(e) => handleBackdropClose(e, replaceJudgeDialogRef.current)}
+        className="m-auto w-full max-w-md rounded-2xl border border-amber-200 bg-white p-5 shadow-xl backdrop:bg-slate-900/50"
+      >
+        <h3 className="text-base font-bold text-slate-900">
+          Replace Judge {replacingJudge ? `(${replacingJudge.name})` : ''}
+        </h3>
+        <p className="mt-1 text-xs text-slate-600">
+          Transfers their nomination to the replacement and issues a brand-new Invite Link. The old link stops working immediately.
+        </p>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (!replacingJudge) return
+            const fd = new FormData()
+            fd.set('competition_id', competition.id)
+            fd.set('judge_id', replacingJudge.id)
+            fd.set('name', replaceName)
+            fd.set('phone', replacePhone)
+            fd.set('nominator_peeler_id', replaceNominatorId)
+            replaceJudgeDialogRef.current?.close()
+            runAction(
+              () => replaceJudgeAction(fd),
+              'Judge replaced and new Invite Link issued.'
+            )
+          }}
+          className="mt-3 space-y-3"
+        >
+          <div>
+            <label
+              htmlFor="rep-name"
+              className="block text-xs font-semibold text-slate-700"
+            >
+              Replacement Judge Name *
+            </label>
+            <input
+              id="rep-name"
+              type="text"
+              required
+              value={replaceName}
+              onChange={(e) => setReplaceName(e.target.value)}
+              className="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="rep-phone"
+              className="block text-xs font-semibold text-slate-700"
+            >
+              Phone Number (optional)
+            </label>
+            <input
+              id="rep-phone"
+              type="tel"
+              value={replacePhone}
+              onChange={(e) => setReplacePhone(e.target.value)}
+              className="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="rep-nom"
+              className="block text-xs font-semibold text-slate-700"
+            >
+              Nominator
+            </label>
+            <select
+              id="rep-nom"
+              value={replaceNominatorId}
+              onChange={(e) => setReplaceNominatorId(e.target.value)}
+              className="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+            >
+              <option value="">Bonus Judge (no Nominator)</option>
+              {peelers.map((pe) => {
+                const usedByOther =
+                  nominatedPeelerIds.has(pe.id) &&
+                  replacingJudge?.nominator_peeler_id !== pe.id
+                return (
+                  <option key={pe.id} value={pe.id} disabled={usedByOther}>
+                    Nominated by {pe.name}
+                  </option>
+                )
+              })}
+            </select>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => replaceJudgeDialogRef.current?.close()}
+              className="rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-700"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="rounded-xl bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-700"
+            >
+              Replace &amp; Issue New Link
+            </button>
+          </div>
+        </form>
+      </dialog>
+
+      {/* Confirm Close Competition Dialog (Issue #15) */}
+      <dialog
+        ref={closeDialogRef}
+        closedby="any"
+        onClick={(e) => handleBackdropClose(e, closeDialogRef.current)}
+        className="m-auto w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 shadow-xl backdrop:bg-slate-900/50"
+      >
+        <h3 className="text-base font-bold text-slate-900">
+          Close Competition?
+        </h3>
+        <p className="mt-1 text-xs leading-relaxed text-slate-600">
+          Closing stops all Judge scoring. Only submitted Scorecards count towards the final Ranking; unfinished drafts are ignored. You can reopen the Competition later if needed.
+        </p>
+        <div className="mt-4 flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={() => closeDialogRef.current?.close()}
+            className="rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-700"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              closeDialogRef.current?.close()
+              const fd = new FormData()
+              fd.set('competition_id', competition.id)
+              runAction(
+                () => closeCompetitionAction(fd),
+                'Competition closed. Results are now final.'
+              )
+            }}
+            className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white"
+          >
+            Confirm Close
+          </button>
+        </div>
+      </dialog>
+
+      {/* Confirm Reopen Competition Dialog (Issue #15) */}
+      <dialog
+        ref={reopenDialogRef}
+        closedby="any"
+        onClick={(e) => handleBackdropClose(e, reopenDialogRef.current)}
+        className="m-auto w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 shadow-xl backdrop:bg-slate-900/50"
+      >
+        <h3 className="text-base font-bold text-slate-900">
+          Reopen Competition to Judging?
+        </h3>
+        <p className="mt-1 text-xs leading-relaxed text-slate-600">
+          Judge Invite Links will become active again so unsubmitted or reopened Judges can submit their Scorecards.
+        </p>
+        <div className="mt-4 flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={() => reopenDialogRef.current?.close()}
+            className="rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-700"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              reopenDialogRef.current?.close()
+              const fd = new FormData()
+              fd.set('competition_id', competition.id)
+              runAction(
+                () => reopenCompetitionAction(fd),
+                'Competition reopened to Judging.'
+              )
+            }}
+            className="rounded-xl bg-amber-600 px-4 py-2 text-xs font-semibold text-white"
+          >
+            Confirm Reopen
+          </button>
+        </div>
+      </dialog>
+
+      {/* Confirm Delete Competition Dialog (Issue #21) */}
+      <dialog
+        ref={deleteDialogRef}
+        closedby="any"
+        onClick={(e) => handleBackdropClose(e, deleteDialogRef.current)}
+        className="m-auto w-full max-w-sm rounded-2xl border border-rose-200 bg-white p-5 shadow-xl backdrop:bg-slate-900/50"
+      >
+        <h3 className="text-base font-bold text-rose-900">
+          Delete {competition.name}?
+        </h3>
+        <p className="mt-1 text-xs leading-relaxed text-slate-600">
+          This permanently deletes the Competition, all Prawns, all uploaded photos and videos, and all Judge Scorecards. This cannot be undone.
+        </p>
+        <form
+          action={async (fd) => {
+            fd.set('competition_id', competition.id)
+            await deleteCompetitionAction(fd)
+          }}
+          className="mt-4 flex justify-end gap-2"
+        >
+          <button
+            type="button"
+            onClick={() => deleteDialogRef.current?.close()}
+            className="rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-700"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700"
+          >
+            Permanently Delete
+          </button>
+        </form>
+      </dialog>
+    </div>
+  )
+}

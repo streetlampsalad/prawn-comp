@@ -1,0 +1,648 @@
+export type CompetitionStage = 'setup' | 'judging' | 'closed'
+
+export interface Peeler {
+  id: string
+  name: string
+  created_at?: string
+}
+
+export interface Competition {
+  id: string
+  name: string
+  year: number
+  deadline: string | null
+  rules: string
+  stage: CompetitionStage
+  created_at?: string
+}
+
+export interface Criterion {
+  id: string
+  competition_id?: string
+  name: string
+  description: string
+  weight: number
+  sort_order: number
+}
+
+export interface PrawnMedia {
+  id: string
+  competition_id?: string
+  prawn_id?: string
+  storage_path: string
+  kind: 'photo' | 'video'
+  mime_type: string
+  byte_size?: number
+  caption: string
+  sort_order: number
+  signed_url?: string
+}
+
+export interface Prawn {
+  id: string
+  competition_id?: string
+  peeler_id: string
+  peeler_name?: string
+  label: string | null
+  disqualified: boolean
+  media: PrawnMedia[]
+}
+
+export interface Judge {
+  id: string
+  competition_id?: string
+  name: string
+  phone: string
+  nominator_peeler_id: string | null
+  nominator_name?: string | null
+  invite_token: string
+  opened_at: string | null
+  rules_confirmed_at: string | null
+  submitted_at: string | null
+  entered_by_host: boolean
+  excluded: boolean
+  top_pick_prawn_id: string | null
+  prawn_order?: string[]
+}
+
+export interface ScoreRecord {
+  prawn_id: string
+  criterion_id: string
+  value: number
+  judge_id?: string
+}
+
+export interface PrawnCommentRecord {
+  prawn_id: string
+  comment: string
+  judge_id?: string
+}
+
+export type JudgeStatusKind = 'not_opened' | 'in_progress' | 'submitted'
+
+export interface JudgeProgressStatus {
+  kind: JudgeStatusKind
+  label: string
+  scoredPrawnsCount: number
+  totalPrawnsCount: number
+}
+
+/**
+ * Computes Prawn Labels ('A', 'B', ..., 'Z', 'AA', 'AB', ...) for N prawns.
+ */
+export function generatePrawnLabels(count: number): string[] {
+  const labels: string[] = []
+  for (let i = 0; i < count; i++) {
+    let n = i
+    let label = ''
+    do {
+      label = String.fromCharCode(65 + (n % 26)) + label
+      n = Math.floor(n / 26) - 1
+    } while (n >= 0)
+    labels.push(label)
+  }
+  return labels
+}
+
+/**
+ * Deterministically or randomly shuffles an array using Fisher-Yates.
+ */
+export function shuffleArray<T>(items: readonly T[], rng: () => number = Math.random): T[] {
+  const copy = [...items]
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1))
+    const temp = copy[i]
+    copy[i] = copy[j]
+    copy[j] = temp
+  }
+  return copy
+}
+
+/**
+ * Evaluates all preconditions before a Competition can move from Setup to Judging (Issue #8).
+ */
+export function evaluateStartJudgingChecklist(params: {
+  prawns: { id: string; peeler_id: string; peeler_name: string }[]
+  criteriaCount: number
+  rulesText: string
+  judges: { id: string; name: string; nominator_peeler_id: string | null }[]
+}): { ready: boolean; unmetReasons: string[] } {
+  const unmetReasons: string[] = []
+
+  if (params.prawns.length === 0) {
+    unmetReasons.push('Add at least one Prawn to the Competition.')
+  }
+
+  if (params.criteriaCount === 0) {
+    unmetReasons.push('Add at least one Criterion to score Prawns against.')
+  }
+
+  if (!params.rulesText || params.rulesText.trim().length === 0) {
+    unmetReasons.push('Write the Competition Rules for Judges to read and confirm.')
+  }
+
+  // Every Peeler entered in the Competition must have nominated exactly one Judge
+  const nominatedByPeeler = new Map<string, number>()
+  for (const j of params.judges) {
+    if (j.nominator_peeler_id) {
+      nominatedByPeeler.set(
+        j.nominator_peeler_id,
+        (nominatedByPeeler.get(j.nominator_peeler_id) ?? 0) + 1
+      )
+    }
+  }
+
+  for (const prawn of params.prawns) {
+    const count = nominatedByPeeler.get(prawn.peeler_id) ?? 0
+    if (count === 0) {
+      unmetReasons.push(`${prawn.peeler_name} hasn't nominated a Judge yet.`)
+    } else if (count > 1) {
+      unmetReasons.push(`${prawn.peeler_name} has more than one Nominated Judge.`)
+    }
+  }
+
+  return {
+    ready: unmetReasons.length === 0,
+    unmetReasons,
+  }
+}
+
+/**
+ * Computes how many Prawns a Judge has completely scored (all Criteria have a 1-10 Score)
+ * and their overall Judge Status (Issue #14).
+ */
+export function computeJudgeProgress(params: {
+  openedAt: string | null
+  submittedAt: string | null
+  prawnIds: string[]
+  criterionIds: string[]
+  judgeScores: ScoreRecord[]
+}): JudgeProgressStatus {
+  const totalPrawnsCount = params.prawnIds.length
+  const totalCriteriaCount = params.criterionIds.length
+
+  if (totalPrawnsCount === 0 || totalCriteriaCount === 0) {
+    if (params.submittedAt) {
+      return {
+        kind: 'submitted',
+        label: 'Submitted',
+        scoredPrawnsCount: totalPrawnsCount,
+        totalPrawnsCount,
+      }
+    }
+    if (params.openedAt) {
+      return {
+        kind: 'in_progress',
+        label: `In progress (0 of ${totalPrawnsCount} prawns scored)`,
+        scoredPrawnsCount: 0,
+        totalPrawnsCount,
+      }
+    }
+    return {
+      kind: 'not_opened',
+      label: 'Not opened',
+      scoredPrawnsCount: 0,
+      totalPrawnsCount,
+    }
+  }
+
+  const criterionSet = new Set(params.criterionIds)
+  const scoresByPrawn = new Map<string, Set<string>>()
+
+  for (const s of params.judgeScores) {
+    if (criterionSet.has(s.criterion_id) && s.value >= 1 && s.value <= 10) {
+      let set = scoresByPrawn.get(s.prawn_id)
+      if (!set) {
+        set = new Set()
+        scoresByPrawn.set(s.prawn_id, set)
+      }
+      set.add(s.criterion_id)
+    }
+  }
+
+  let scoredPrawnsCount = 0
+  for (const pid of params.prawnIds) {
+    const scoredCriteria = scoresByPrawn.get(pid)
+    if (scoredCriteria && scoredCriteria.size === totalCriteriaCount) {
+      scoredPrawnsCount++
+    }
+  }
+
+  if (params.submittedAt) {
+    return {
+      kind: 'submitted',
+      label: 'Submitted',
+      scoredPrawnsCount,
+      totalPrawnsCount,
+    }
+  }
+
+  if (params.openedAt || params.judgeScores.length > 0) {
+    return {
+      kind: 'in_progress',
+      label: `In progress (${scoredPrawnsCount} of ${totalPrawnsCount} prawns scored)`,
+      scoredPrawnsCount,
+      totalPrawnsCount,
+    }
+  }
+
+  return {
+    kind: 'not_opened',
+    label: 'Not opened',
+    scoredPrawnsCount: 0,
+    totalPrawnsCount,
+  }
+}
+
+export interface JudgeScorecardPrawnSummary {
+  prawnId: string
+  label: string
+  judgeTotal: number
+  isComplete: boolean
+  missingCriteriaCount: number
+  impliedPlace: number
+}
+
+export interface JudgeScorecardReview {
+  prawnSummaries: JudgeScorecardPrawnSummary[]
+  allPrawnsComplete: boolean
+  highestTotal: number | null
+  highestPrawnIds: string[]
+  requiresTopPickChoice: boolean
+  resolvedTopPickPrawnId: string | null
+  canSubmit: boolean
+  blockingReasons: string[]
+}
+
+/**
+ * Computes a single Judge's Scorecard review summary, implied order, and Top Pick tie state (Issue #12).
+ */
+export function evaluateJudgeScorecardReview(params: {
+  prawns: { id: string; label: string }[]
+  criteria: { id: string; weight: number }[]
+  scores: ScoreRecord[]
+  chosenTopPickPrawnId: string | null
+}): JudgeScorecardReview {
+  const scoreMap = new Map<string, number>()
+  for (const s of params.scores) {
+    scoreMap.set(`${s.prawn_id}:${s.criterion_id}`, s.value)
+  }
+
+  const rawSummaries = params.prawns.map((prawn) => {
+    let total = 0
+    let missing = 0
+    for (const c of params.criteria) {
+      const val = scoreMap.get(`${prawn.id}:${c.id}`)
+      if (typeof val === 'number' && val >= 1 && val <= 10) {
+        total += val * Number(c.weight)
+      } else {
+        missing++
+      }
+    }
+    const roundedTotal = Math.round(total * 100) / 100
+    return {
+      prawnId: prawn.id,
+      label: prawn.label,
+      judgeTotal: roundedTotal,
+      isComplete: missing === 0 && params.criteria.length > 0,
+      missingCriteriaCount: missing,
+      impliedPlace: 1,
+    }
+  })
+
+  // Sort by judgeTotal descending, then label ascending
+  const sorted = [...rawSummaries].sort((a, b) => {
+    if (b.judgeTotal !== a.judgeTotal) {
+      return b.judgeTotal - a.judgeTotal
+    }
+    return a.label.localeCompare(b.label)
+  })
+
+  // Assign implied places with standard competition ranking (1, 1, 3)
+  for (let i = 0; i < sorted.length; i++) {
+    if (i === 0) {
+      sorted[i].impliedPlace = 1
+    } else if (sorted[i].judgeTotal === sorted[i - 1].judgeTotal) {
+      sorted[i].impliedPlace = sorted[i - 1].impliedPlace
+    } else {
+      sorted[i].impliedPlace = i + 1
+    }
+  }
+
+  const allPrawnsComplete =
+    params.prawns.length > 0 &&
+    params.criteria.length > 0 &&
+    sorted.every((s) => s.isComplete)
+
+  let highestTotal: number | null = null
+  let highestPrawnIds: string[] = []
+
+  if (sorted.length > 0 && allPrawnsComplete) {
+    highestTotal = sorted[0].judgeTotal
+    highestPrawnIds = sorted
+      .filter((s) => s.judgeTotal === highestTotal)
+      .map((s) => s.prawnId)
+  }
+
+  const requiresTopPickChoice = allPrawnsComplete && highestPrawnIds.length > 1
+
+  let resolvedTopPickPrawnId: string | null = null
+  if (allPrawnsComplete) {
+    if (highestPrawnIds.length === 1) {
+      resolvedTopPickPrawnId = highestPrawnIds[0]
+    } else if (
+      params.chosenTopPickPrawnId &&
+      highestPrawnIds.includes(params.chosenTopPickPrawnId)
+    ) {
+      resolvedTopPickPrawnId = params.chosenTopPickPrawnId
+    }
+  }
+
+  const blockingReasons: string[] = []
+  if (!allPrawnsComplete) {
+    const incompleteCount = sorted.filter((s) => !s.isComplete).length
+    blockingReasons.push(
+      `Score every Criterion for all Prawns (${incompleteCount} Prawn${
+        incompleteCount === 1 ? '' : 's'
+      } still incomplete).`
+    )
+  } else if (requiresTopPickChoice && !resolvedTopPickPrawnId) {
+    blockingReasons.push(
+      'Two or more Prawns are tied for your highest Judge Total. Choose one as your Top Pick below.'
+    )
+  }
+
+  return {
+    prawnSummaries: sorted,
+    allPrawnsComplete,
+    highestTotal,
+    highestPrawnIds,
+    requiresTopPickChoice,
+    resolvedTopPickPrawnId,
+    canSubmit: allPrawnsComplete && Boolean(resolvedTopPickPrawnId),
+    blockingReasons,
+  }
+}
+
+export interface RankedPrawnRow {
+  place: number
+  sharedPlace: boolean
+  prawnId: string
+  label: string
+  peelerId: string
+  peelerName: string
+  disqualified: boolean
+  finalScore: number | null
+  topPickCount: number
+  judgeTotals: Record<string, number | null> // judgeId -> judgeTotal
+}
+
+export interface CompetitionResultsSummary {
+  countedJudges: {
+    id: string
+    name: string
+    enteredByHost: boolean
+    isBonus: boolean
+  }[]
+  excludedJudges: {
+    id: string
+    name: string
+  }[]
+  rankedPrawns: RankedPrawnRow[]
+  disqualifiedPrawns: RankedPrawnRow[]
+}
+
+/**
+ * Computes Competition Final Scores, Top Pick counts, tie-breaks, and shared places (Issue #13, #17).
+ *
+ * Rules:
+ * - Judge Total(judge, prawn) = sum over criteria (Score * Weight)
+ * - Final Score(prawn) = average of Judge Total over submitted, non-excluded Scorecards
+ * - Bonus Judges and Nominated Judges count equally
+ * - Disqualified prawns are left out of the Ranking, but their scores are kept
+ * - Tie-break: higher Top Pick count from counted Scorecards ranks higher; if still tied, share the place.
+ */
+export function calculateCompetitionResults(params: {
+  prawns: {
+    id: string
+    label: string | null
+    peeler_id: string
+    peeler_name: string
+    disqualified: boolean
+  }[]
+  criteria: { id: string; weight: number }[]
+  judges: {
+    id: string
+    name: string
+    nominator_peeler_id: string | null
+    submitted_at: string | null
+    excluded: boolean
+    entered_by_host: boolean
+    top_pick_prawn_id: string | null
+  }[]
+  scores: {
+    judge_id: string
+    prawn_id: string
+    criterion_id: string
+    value: number
+  }[]
+}): CompetitionResultsSummary {
+  const countedJudges = params.judges
+    .filter((j) => Boolean(j.submitted_at) && !j.excluded)
+    .map((j) => ({
+      id: j.id,
+      name: j.name,
+      enteredByHost: j.entered_by_host,
+      isBonus: j.nominator_peeler_id === null,
+      topPickPrawnId: j.top_pick_prawn_id,
+    }))
+
+  const excludedJudges = params.judges
+    .filter((j) => Boolean(j.submitted_at) && j.excluded)
+    .map((j) => ({
+      id: j.id,
+      name: j.name,
+    }))
+
+  const scoreLookup = new Map<string, number>()
+  for (const s of params.scores) {
+    scoreLookup.set(`${s.judge_id}:${s.prawn_id}:${s.criterion_id}`, s.value)
+  }
+
+  // Count Top Picks per prawn from counted Scorecards
+  // If a judge's top_pick_prawn_id is null, derive it if they have a unique highest total
+  const topPickCountByPrawn = new Map<string, number>()
+  for (const j of countedJudges) {
+    let pickId = j.topPickPrawnId
+    if (!pickId) {
+      let maxVal = -Infinity
+      let maxIds: string[] = []
+      for (const p of params.prawns) {
+        let jt = 0
+        for (const c of params.criteria) {
+          const val = scoreLookup.get(`${j.id}:${p.id}:${c.id}`) ?? 0
+          jt += val * Number(c.weight)
+        }
+        const rounded = Math.round(jt * 100) / 100
+        if (rounded > maxVal) {
+          maxVal = rounded
+          maxIds = [p.id]
+        } else if (rounded === maxVal) {
+          maxIds.push(p.id)
+        }
+      }
+      if (maxIds.length === 1) {
+        pickId = maxIds[0]
+      }
+    }
+    if (pickId) {
+      topPickCountByPrawn.set(pickId, (topPickCountByPrawn.get(pickId) ?? 0) + 1)
+    }
+  }
+
+  const allRows: RankedPrawnRow[] = params.prawns.map((p) => {
+    const judgeTotals: Record<string, number | null> = {}
+    let sumTotals = 0
+    let countedForPrawn = 0
+
+    for (const j of countedJudges) {
+      let jt = 0
+      let hasAny = false
+      for (const c of params.criteria) {
+        const val = scoreLookup.get(`${j.id}:${p.id}:${c.id}`)
+        if (typeof val === 'number') {
+          jt += val * Number(c.weight)
+          hasAny = true
+        }
+      }
+      if (hasAny) {
+        const roundedJt = Math.round(jt * 100) / 100
+        judgeTotals[j.id] = roundedJt
+        sumTotals += roundedJt
+        countedForPrawn++
+      } else {
+        judgeTotals[j.id] = null
+      }
+    }
+
+    const finalScore =
+      countedForPrawn > 0
+        ? Math.round((sumTotals / countedForPrawn) * 100) / 100
+        : null
+
+    return {
+      place: 0,
+      sharedPlace: false,
+      prawnId: p.id,
+      label: p.label ?? '?',
+      peelerId: p.peeler_id,
+      peelerName: p.peeler_name,
+      disqualified: p.disqualified,
+      finalScore,
+      topPickCount: topPickCountByPrawn.get(p.id) ?? 0,
+      judgeTotals,
+    }
+  })
+
+  const activeRows = allRows.filter((r) => !r.disqualified)
+  const disqualifiedRows = allRows
+    .filter((r) => r.disqualified)
+    .sort((a, b) => a.label.localeCompare(b.label))
+
+  activeRows.sort((a, b) => {
+    const scoreA = a.finalScore ?? -1
+    const scoreB = b.finalScore ?? -1
+    if (scoreB !== scoreA) {
+      return scoreB - scoreA
+    }
+    if (b.topPickCount !== a.topPickCount) {
+      return b.topPickCount - a.topPickCount
+    }
+    return a.label.localeCompare(b.label)
+  })
+
+  for (let i = 0; i < activeRows.length; i++) {
+    if (i === 0) {
+      activeRows[i].place = 1
+    } else {
+      const prev = activeRows[i - 1]
+      const cur = activeRows[i]
+      if (
+        cur.finalScore === prev.finalScore &&
+        cur.topPickCount === prev.topPickCount
+      ) {
+        cur.place = prev.place
+        cur.sharedPlace = true
+        prev.sharedPlace = true
+      } else {
+        cur.place = i + 1
+      }
+    }
+  }
+
+  return {
+    countedJudges: countedJudges.map(({ id, name, enteredByHost, isBonus }) => ({
+      id,
+      name,
+      enteredByHost,
+      isBonus,
+    })),
+    excludedJudges,
+    rankedPrawns: activeRows,
+    disqualifiedPrawns: disqualifiedRows,
+  }
+}
+
+/**
+ * Formats a WhatsApp Invite Link URL and default message for a Judge (Issue #7).
+ */
+export function buildWhatsAppInviteUrl(params: {
+  phone?: string | null
+  message: string
+}): string {
+  const digits = (params.phone ?? '').replace(/[^\d]/g, '')
+  const encodedText = encodeURIComponent(params.message)
+  if (digits.length > 0) {
+    return `https://wa.me/${digits}?text=${encodedText}`
+  }
+  return `https://wa.me/?text=${encodedText}`
+}
+
+export function buildDefaultWhatsAppMessage(params: {
+  judgeName: string
+  competitionName: string
+  competitionYear: number
+  inviteUrl: string
+  deadline?: string | null
+}): string {
+  const deadlineLine = params.deadline
+    ? `\nPlease submit your Scorecard by ${new Date(params.deadline).toLocaleDateString('en-AU', {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+      })}.`
+    : ''
+
+  return `Hi ${params.judgeName}! 🦐 You've been invited to judge ${params.competitionName} (${params.competitionYear}).\n\nOpen your private Judge Invite Link to read the Rules and score the Prawns:${deadlineLine}\n${params.inviteUrl}`
+}
+
+/**
+ * Sanitizes and anonymizes an uploaded Media file path so original filenames cannot leak Peeler identity (Issue #5).
+ */
+export function generateAnonymousStoragePath(params: {
+  competitionId: string
+  prawnId: string
+  mimeType: string
+  randomId: string
+}): string {
+  const mime = params.mimeType.toLowerCase()
+  let ext = 'bin'
+  if (mime.includes('jpeg') || mime.includes('jpg')) ext = 'jpg'
+  else if (mime.includes('png')) ext = 'png'
+  else if (mime.includes('webp')) ext = 'webp'
+  else if (mime.includes('mp4')) ext = 'mp4'
+  else if (mime.includes('quicktime') || mime.includes('mov')) ext = 'mov'
+  else if (mime.includes('webm')) ext = 'webm'
+
+  return `${params.competitionId}/${params.prawnId}/${params.randomId}.${ext}`
+}

@@ -1,0 +1,161 @@
+import { Suspense } from 'react'
+import { headers } from 'next/headers'
+import { notFound } from 'next/navigation'
+import { createClient } from '@/lib/supabase/server'
+import { resolveSiteOrigin } from '@/lib/site-url'
+import { CompetitionDetailClient } from './competition-detail-client'
+import type {
+  Competition,
+  Criterion,
+  Judge,
+  Peeler,
+  Prawn,
+  PrawnCommentRecord,
+  PrawnMedia,
+  ScoreRecord,
+} from '@/lib/competition/domain'
+
+async function CompetitionDetailData({
+  paramsPromise,
+}: {
+  paramsPromise: Promise<{ id: string }>
+}) {
+  const { id } = await paramsPromise
+  const supabase = await createClient()
+  const headerStore = await headers()
+
+  const siteOrigin = resolveSiteOrigin({
+    headerOrigin: headerStore.get('origin'),
+    headerHost: headerStore.get('x-forwarded-host') ?? headerStore.get('host'),
+    headerProto: headerStore.get('x-forwarded-proto'),
+  })
+
+  const [
+    { data: compData },
+    { data: peelersData },
+    { data: criteriaData },
+    { data: prawnsData },
+    { data: mediaData },
+    { data: judgesData },
+    { data: scoresData },
+    { data: commentsData },
+  ] = await Promise.all([
+    supabase
+      .from('competitions')
+      .select('id, name, year, deadline, rules, stage, created_at')
+      .eq('id', id)
+      .single(),
+    supabase.from('peelers').select('id, name').order('name', { ascending: true }),
+    supabase
+      .from('criteria')
+      .select('id, competition_id, name, description, weight, sort_order')
+      .eq('competition_id', id)
+      .order('sort_order', { ascending: true })
+      .order('created_at', { ascending: true }),
+    supabase
+      .from('prawns')
+      .select('id, competition_id, peeler_id, label, disqualified, created_at')
+      .eq('competition_id', id)
+      .order('created_at', { ascending: true }),
+    supabase
+      .from('prawn_media')
+      .select(
+        'id, competition_id, prawn_id, storage_path, kind, mime_type, byte_size, caption, sort_order, created_at'
+      )
+      .eq('competition_id', id)
+      .order('sort_order', { ascending: true })
+      .order('created_at', { ascending: true }),
+    supabase
+      .from('judges')
+      .select(
+        'id, competition_id, name, phone, nominator_peeler_id, invite_token, opened_at, rules_confirmed_at, submitted_at, entered_by_host, excluded, top_pick_prawn_id, created_at'
+      )
+      .eq('competition_id', id)
+      .order('created_at', { ascending: true }),
+    supabase
+      .from('scores')
+      .select('judge_id, prawn_id, criterion_id, value')
+      .eq('competition_id', id),
+    supabase
+      .from('prawn_comments')
+      .select('judge_id, prawn_id, comment')
+      .eq('competition_id', id),
+  ])
+
+  if (!compData) {
+    notFound()
+  }
+
+  const peelers = (peelersData ?? []) as Peeler[]
+  const peelerNameById = new Map(peelers.map((p) => [p.id, p.name]))
+
+  // Generate expiring signed URLs (1 hour) for all media in this Competition
+  const allMediaRows = (mediaData ?? []) as PrawnMedia[]
+  const signedUrlByPath = new Map<string, string>()
+  if (allMediaRows.length > 0) {
+    const paths = allMediaRows.map((m) => m.storage_path).filter(Boolean)
+    if (paths.length > 0) {
+      const { data: signedList } = await supabase.storage
+        .from('prawn-media')
+        .createSignedUrls(paths, 3600)
+      for (const item of signedList ?? []) {
+        if (item.path && item.signedUrl) {
+          signedUrlByPath.set(item.path, item.signedUrl)
+        }
+      }
+    }
+  }
+
+  const prawns: Prawn[] = (prawnsData ?? []).map((p) => ({
+    id: p.id,
+    competition_id: p.competition_id,
+    peeler_id: p.peeler_id,
+    peeler_name: peelerNameById.get(p.peeler_id) ?? 'Peeler',
+    label: p.label,
+    disqualified: Boolean(p.disqualified),
+    media: allMediaRows
+      .filter((m) => m.prawn_id === p.id)
+      .map((m) => ({
+        ...m,
+        signed_url: signedUrlByPath.get(m.storage_path),
+      })),
+  }))
+
+  const judges: Judge[] = (judgesData ?? []).map((j) => ({
+    ...j,
+    nominator_name: j.nominator_peeler_id
+      ? peelerNameById.get(j.nominator_peeler_id) ?? null
+      : null,
+  }))
+
+  return (
+    <CompetitionDetailClient
+      competition={compData as Competition}
+      peelers={peelers}
+      criteria={(criteriaData ?? []) as Criterion[]}
+      prawns={prawns}
+      judges={judges}
+      scores={(scoresData ?? []) as ScoreRecord[]}
+      comments={(commentsData ?? []) as PrawnCommentRecord[]}
+      siteOrigin={siteOrigin}
+    />
+  )
+}
+
+export default function CompetitionDetailPage({
+  params,
+}: {
+  params: Promise<{ id: string }>
+}) {
+  return (
+    <Suspense
+      fallback={
+        <div className="rounded-2xl border border-amber-200/80 bg-white p-6 text-sm text-slate-500">
+          Loading competition details…
+        </div>
+      }
+    >
+      <CompetitionDetailData paramsPromise={params} />
+    </Suspense>
+  )
+}
