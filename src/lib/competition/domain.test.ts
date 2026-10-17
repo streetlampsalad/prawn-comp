@@ -8,6 +8,7 @@ import {
   evaluateStartJudgingChecklist,
   generateAnonymousStoragePath,
   generatePrawnLabels,
+  generateWelcomeBannerStoragePath,
   getAvailablePrawnLabels,
   resolveInitialCompetitionSetup,
   sortPrawnsByLabel,
@@ -464,5 +465,12 @@ describe('WhatsApp and anonymous storage helpers (Issues #5, #7)', () => {
       randomId: 'uuid-999',
     })
     expect(path).toBe('comp-1/prawn-2/uuid-999.jpg')
+
+    const bannerPath = generateWelcomeBannerStoragePath({
+      competitionId: 'comp-1',
+      mimeType: 'image/jpeg',
+      randomId: 'banner-uuid-123',
+    })
+    expect(bannerPath).toBe('comp-1/banner/banner-uuid-123.jpg')
   })
 })

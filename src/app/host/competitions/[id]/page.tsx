@@ -42,7 +42,9 @@ async function CompetitionDetailData({
   ] = await Promise.all([
     supabase
       .from('competitions')
-      .select('id, name, year, deadline, rules, stage, created_at')
+      .select(
+        'id, name, year, deadline, rules, stage, welcome_banner_path, created_at'
+      )
       .eq('id', id)
       .single(),
     supabase.from('peelers').select('id, name').order('name', { ascending: true }),
@@ -90,21 +92,30 @@ async function CompetitionDetailData({
   const peelers = (peelersData ?? []) as Peeler[]
   const peelerNameById = new Map(peelers.map((p) => [p.id, p.name]))
 
-  // Generate expiring signed URLs (1 hour) for all media in this Competition
+  // Generate expiring signed URLs (1 hour) for all media + welcome banner in this Competition
   const allMediaRows = (mediaData ?? []) as PrawnMedia[]
   const signedUrlByPath = new Map<string, string>()
-  if (allMediaRows.length > 0) {
-    const paths = allMediaRows.map((m) => m.storage_path).filter(Boolean)
-    if (paths.length > 0) {
-      const { data: signedList } = await supabase.storage
-        .from('prawn-media')
-        .createSignedUrls(paths, 3600)
-      for (const item of signedList ?? []) {
-        if (item.path && item.signedUrl) {
-          signedUrlByPath.set(item.path, item.signedUrl)
-        }
+  const pathsToSign = [
+    ...allMediaRows.map((m) => m.storage_path),
+    compData.welcome_banner_path ?? '',
+  ].filter(Boolean)
+
+  if (pathsToSign.length > 0) {
+    const { data: signedList } = await supabase.storage
+      .from('prawn-media')
+      .createSignedUrls(pathsToSign, 3600)
+    for (const item of signedList ?? []) {
+      if (item.path && item.signedUrl) {
+        signedUrlByPath.set(item.path, item.signedUrl)
       }
     }
+  }
+
+  const competitionWithBanner: Competition = {
+    ...(compData as Competition),
+    welcome_banner_url: compData.welcome_banner_path
+      ? signedUrlByPath.get(compData.welcome_banner_path) ?? null
+      : null,
   }
 
   const prawns: Prawn[] = (prawnsData ?? []).map((p) => ({
@@ -131,7 +142,7 @@ async function CompetitionDetailData({
 
   return (
     <CompetitionDetailClient
-      competition={compData as Competition}
+      competition={competitionWithBanner}
       peelers={peelers}
       criteria={(criteriaData ?? []) as Criterion[]}
       prawns={prawns}

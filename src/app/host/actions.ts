@@ -275,17 +275,26 @@ export async function deleteCompetitionAction(formData: FormData) {
     return { ok: false, error: 'Competition ID is required.' }
   }
 
-  // Delete all storage files for this Competition first
-  const { data: mediaRows } = await supabase
-    .from('prawn_media')
-    .select('storage_path')
-    .eq('competition_id', competitionId)
+  // Delete all storage files (Prawn Media + Welcome Banner) for this Competition first
+  const [{ data: mediaRows }, { data: compRow }] = await Promise.all([
+    supabase
+      .from('prawn_media')
+      .select('storage_path')
+      .eq('competition_id', competitionId),
+    supabase
+      .from('competitions')
+      .select('welcome_banner_path')
+      .eq('id', competitionId)
+      .single(),
+  ])
 
-  if (mediaRows && mediaRows.length > 0) {
-    const paths = mediaRows.map((m) => m.storage_path).filter(Boolean)
-    if (paths.length > 0) {
-      await supabase.storage.from('prawn-media').remove(paths)
-    }
+  const paths = [
+    ...(mediaRows ?? []).map((m) => m.storage_path),
+    compRow?.welcome_banner_path ?? '',
+  ].filter(Boolean)
+
+  if (paths.length > 0) {
+    await supabase.storage.from('prawn-media').remove(paths)
   }
 
   const { error } = await supabase
@@ -299,6 +308,83 @@ export async function deleteCompetitionAction(formData: FormData) {
 
   revalidatePath('/host')
   redirect('/host')
+}
+
+export async function recordWelcomeBannerAction(params: {
+  competitionId: string
+  storagePath: string
+}) {
+  const supabase = await requireHostClient()
+  const competitionId = params.competitionId.trim()
+  const storagePath = params.storagePath.trim()
+
+  if (!competitionId || !storagePath) {
+    return { ok: false, error: 'Competition ID and storage path are required.' }
+  }
+
+  const { data: comp } = await supabase
+    .from('competitions')
+    .select('welcome_banner_path')
+    .eq('id', competitionId)
+    .single()
+
+  if (!comp) {
+    return { ok: false, error: 'Competition not found.' }
+  }
+
+  const previousBannerPath = comp.welcome_banner_path
+
+  const { error } = await supabase
+    .from('competitions')
+    .update({ welcome_banner_path: storagePath })
+    .eq('id', competitionId)
+
+  if (error) {
+    return { ok: false, error: error.message }
+  }
+
+  if (previousBannerPath && previousBannerPath !== storagePath) {
+    await supabase.storage.from('prawn-media').remove([previousBannerPath])
+  }
+
+  revalidatePath(`/host/competitions/${competitionId}`)
+  return { ok: true }
+}
+
+export async function removeWelcomeBannerAction(formData: FormData) {
+  const supabase = await requireHostClient()
+  const competitionId = String(formData.get('competition_id') ?? '').trim()
+  if (!competitionId) {
+    return { ok: false, error: 'Competition ID is required.' }
+  }
+
+  const { data: comp } = await supabase
+    .from('competitions')
+    .select('welcome_banner_path')
+    .eq('id', competitionId)
+    .single()
+
+  if (!comp) {
+    return { ok: false, error: 'Competition not found.' }
+  }
+
+  const previousBannerPath = comp.welcome_banner_path
+
+  const { error } = await supabase
+    .from('competitions')
+    .update({ welcome_banner_path: null })
+    .eq('id', competitionId)
+
+  if (error) {
+    return { ok: false, error: error.message }
+  }
+
+  if (previousBannerPath) {
+    await supabase.storage.from('prawn-media').remove([previousBannerPath])
+  }
+
+  revalidatePath(`/host/competitions/${competitionId}`)
+  return { ok: true }
 }
 
 // ============================================================================

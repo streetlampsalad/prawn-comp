@@ -13,6 +13,8 @@ export interface Competition {
   deadline: string | null
   rules: string
   stage: CompetitionStage
+  welcome_banner_path?: string | null
+  welcome_banner_url?: string | null
   created_at?: string
 }
 
@@ -825,3 +827,21 @@ export function generateAnonymousStoragePath(params: {
 
   return `${params.competitionId}/${params.prawnId}/${params.randomId}.${ext}`
 }
+
+/**
+ * Generates an anonymised storage path for a Competition's optional Welcome Banner image (Issue #27).
+ */
+export function generateWelcomeBannerStoragePath(params: {
+  competitionId: string
+  mimeType: string
+  randomId: string
+}): string {
+  const mime = params.mimeType.toLowerCase()
+  let ext = 'jpg'
+  if (mime.includes('png')) ext = 'png'
+  else if (mime.includes('webp')) ext = 'webp'
+  else if (mime.includes('jpeg') || mime.includes('jpg')) ext = 'jpg'
+
+  return `${params.competitionId}/banner/${params.randomId}.${ext}`
+}
+

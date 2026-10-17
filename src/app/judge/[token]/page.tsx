@@ -105,7 +105,16 @@ async function JudgeSessionContent({
     media: PrawnMedia[]
   }[]
 
+  const bannerStoragePath =
+    typeof sessionPayload.competition?.welcome_banner_path === 'string' &&
+    sessionPayload.competition.welcome_banner_path.trim().length > 0
+      ? sessionPayload.competition.welcome_banner_path.trim()
+      : null
+
   const allPaths: string[] = []
+  if (bannerStoragePath) {
+    allPaths.push(bannerStoragePath)
+  }
   for (const p of rawPrawns) {
     for (const m of p.media ?? []) {
       if (m.storage_path) allPaths.push(m.storage_path)
@@ -138,7 +147,12 @@ async function JudgeSessionContent({
   return (
     <JudgeWorkflowClient
       token={token}
-      competition={sessionPayload.competition}
+      competition={{
+        ...sessionPayload.competition,
+        welcome_banner_url: bannerStoragePath
+          ? signedUrlByPath.get(bannerStoragePath) ?? null
+          : null,
+      }}
       judge={sessionPayload.judge}
       criteria={(sessionPayload.criteria ?? []) as Criterion[]}
       prawns={prawnsWithSignedUrls}

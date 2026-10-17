@@ -2,6 +2,7 @@
 
 import { useRef, useState, useTransition } from 'react'
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import { PendingButton } from '@/components/pending-button'
 import { createClient } from '@/lib/supabase/client'
 import {
@@ -16,7 +17,9 @@ import {
   deletePrawnMediaAction,
   moveCriterionAction,
   recordPrawnMediaAction,
+  recordWelcomeBannerAction,
   regenerateJudgeLinkAction,
+  removeWelcomeBannerAction,
   reopenCompetitionAction,
   reopenJudgeScorecardAction,
   replaceJudgeAction,
@@ -36,6 +39,7 @@ import {
   computeJudgeProgress,
   evaluateStartJudgingChecklist,
   generateAnonymousStoragePath,
+  generateWelcomeBannerStoragePath,
   getAvailablePrawnLabels,
   suggestNextFreeLabel,
   type Competition,
@@ -179,8 +183,10 @@ export function CompetitionDetailClient({
   const [editCritDesc, setEditCritDesc] = useState('')
   const [editCritWeight, setEditCritWeight] = useState('1')
 
-  // Media upload busy state per prawn
+  // Media upload busy state per prawn & welcome banner
+  const router = useRouter()
   const [uploadingPrawnId, setUploadingPrawnId] = useState<string | null>(null)
+  const [uploadingBanner, setUploadingBanner] = useState(false)
   const [copiedJudgeId, setCopiedJudgeId] = useState<string | null>(null)
 
   const checklist = evaluateStartJudgingChecklist({
@@ -378,10 +384,75 @@ export function CompetitionDetailClient({
       }
       form.reset()
       setBannerSuccess('Media uploaded with metadata stripped and filename anonymised.')
+      router.refresh()
     } catch (err) {
       setBannerError((err as Error).message)
     } finally {
       setUploadingPrawnId(null)
+    }
+  }
+
+  async function handleWelcomeBannerUpload(
+    e: React.FormEvent<HTMLFormElement>
+  ) {
+    e.preventDefault()
+    if (uploadingBanner) return
+    setBannerError(null)
+    setBannerSuccess(null)
+
+    const form = e.currentTarget
+    const fileInput = form.elements.namedItem(
+      'banner_file'
+    ) as HTMLInputElement | null
+    const file = fileInput?.files?.[0]
+    if (!file) {
+      setBannerError('Please select an image file for the Welcome Banner.')
+      return
+    }
+    if (!file.type.startsWith('image/')) {
+      setBannerError('Welcome Banner must be an image file (JPEG, PNG, WebP).')
+      return
+    }
+
+    setUploadingBanner(true)
+    try {
+      const processed = await sanitizeAndShrinkPhoto(file)
+      const storagePath = generateWelcomeBannerStoragePath({
+        competitionId: competition.id,
+        mimeType: processed.mimeType,
+        randomId: crypto.randomUUID(),
+      })
+
+      const supabase = createClient()
+      const { error: storageErr } = await supabase.storage
+        .from('prawn-media')
+        .upload(storagePath, processed.blob, {
+          contentType: processed.mimeType,
+          upsert: false,
+        })
+
+      if (storageErr) {
+        throw new Error(storageErr.message)
+      }
+
+      const res = await recordWelcomeBannerAction({
+        competitionId: competition.id,
+        storagePath,
+      })
+
+      if (!res.ok) {
+        throw new Error(res.error ?? 'Failed to save Welcome Banner.')
+      }
+
+      form.reset()
+      setBannerSuccess(
+        'Welcome Banner uploaded with metadata stripped and filename anonymised.'
+      )
+      router.refresh()
+    } catch (err) {
+      setBannerError((err as Error).message)
+    } finally {
+      setUploadingBanner(false)
     }
   }
 
@@ -528,6 +599,76 @@ export function CompetitionDetailClient({
             </PendingButton>
           </div>
         </form>
+
+        {/* Optional Welcome Banner (Issue #27 — editable in every stage) */}
+        <div className="mt-5 border-t border-slate-100 pt-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">
+                Welcome Banner (optional)
+              </h2>
+              <p className="text-xs text-slate-600">
+                Shown at the top of the Judge welcome screen. Automatically shrunk, stripped of metadata, and served via a private expiring link. Editable in any stage.
+              </p>
+            </div>
+            {competition.welcome_banner_path ? (
+              <PendingButton
+                type="button"
+                pending={isActionPending('remove-banner')}
+                disabled={isPending || uploadingBanner}
+                pendingLabel="Removing…"
+                onClick={() => {
+                  const fd = new FormData()
+                  fd.set('competition_id', competition.id)
+                  runAction(
+                    'remove-banner',
+                    () => removeWelcomeBannerAction(fd),
+                    'Welcome Banner removed.'
+                  )
+                }}
+                className="rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-60"
+              >
+                Remove Banner
+              </PendingButton>
+            ) : null}
+          </div>
+
+          {competition.welcome_banner_url ? (
+            <div className="mt-3 overflow-hidden rounded-xl border border-amber-200/80 bg-slate-950">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={competition.welcome_banner_url}
+                alt={`${competition.name} Welcome Banner`}
+                className="max-h-48 w-full object-cover"
+              />
+            </div>
+          ) : null}
+
+          <form
+            onSubmit={handleWelcomeBannerUpload}
+            className="mt-3 flex flex-col gap-2 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-3 sm:flex-row sm:items-center"
+          >
+            <input
+              type="file"
+              name="banner_file"
+              accept="image/*"
+              required
+              aria-label="Upload Welcome Banner image"
+              className="min-w-0 flex-1 text-xs text-slate-700 file:mr-2 file:rounded-lg file:border-0 file:bg-amber-100 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-amber-900"
+            />
+            <PendingButton
+              type="submit"
+              pending={uploadingBanner}
+              disabled={uploadingBanner || isPending}
+              pendingLabel="Uploading…"
+              className="shrink-0 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+            >
+              {competition.welcome_banner_path
+                ? 'Replace Banner'
+                : 'Upload Banner'}
+            </PendingButton>
+          </form>
+        </div>
 
         {/* Stage Transition Banner */}
         <div className="mt-5 border-t border-slate-100 pt-4">

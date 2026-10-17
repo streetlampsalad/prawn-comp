@@ -57,6 +57,7 @@ export function JudgeWorkflowClient({
     deadline: string | null
     rules: string
     stage: string
+    welcome_banner_url?: string | null
   }
   judge: {
     id: string
@@ -183,11 +184,23 @@ export function JudgeWorkflowClient({
     )
   }
 
-  // 2. Welcome & Rules Confirmation Screen (Issue #9)
+  // 2. Welcome & Rules Confirmation Screen (Issues #9, #27)
   if (!rulesConfirmed) {
     return (
       <div className="mx-auto max-w-md space-y-5">
-        <section className="rounded-2xl border border-amber-200/80 bg-white p-6 shadow-xs">
+        <section className="overflow-hidden rounded-2xl border border-amber-200/80 bg-white shadow-xs">
+          {competition.welcome_banner_url ? (
+            <div className="border-b border-amber-100 bg-slate-950">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={competition.welcome_banner_url}
+                alt={`${competition.name} Welcome Banner`}
+                data-testid="judge-welcome-banner"
+                className="max-h-56 w-full object-cover"
+              />
+            </div>
+          ) : null}
+          <div className="p-6">
           <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-900">
             🦐 {competition.name} ({competition.year})
           </span>
@@ -267,6 +280,7 @@ export function JudgeWorkflowClient({
               Start Judging Prawns →
             </PendingButton>
           </form>
+          </div>
         </section>
       </div>
     )
