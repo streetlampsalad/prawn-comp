@@ -2,6 +2,7 @@
 
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
+import { after } from 'next/server'
 import { randomBytes } from 'crypto'
 import { createClient } from '@/lib/supabase/server'
 import { isHostEmail } from '@/lib/auth/host'
@@ -981,7 +982,7 @@ export async function startJudgingAction(formData: FormData) {
   ] = await Promise.all([
     supabase
       .from('competitions')
-      .select('id, stage, rules')
+      .select('id, stage, rules, ai_judge_enabled, ai_last_model_id')
       .eq('id', competitionId)
       .single(),
     supabase
@@ -1029,14 +1030,49 @@ export async function startJudgingAction(formData: FormData) {
     }
   }
 
+  const chosenModelId = String(
+    formData.get('model_id') ?? comp.ai_last_model_id ?? ''
+  )
+    .replace(/^models\//i, '')
+    .trim()
+
   // Issues #26 & #29: Keep Host-chosen Prawn Labels unchanged and let every Judge score in alphabetical order (A, B, C...).
   const { error } = await supabase
     .from('competitions')
-    .update({ stage: 'judging' })
+    .update({
+      stage: 'judging',
+      ...(chosenModelId ? { ai_last_model_id: chosenModelId } : {}),
+    })
     .eq('id', competitionId)
 
   if (error) {
     return { ok: false, error: error.message }
+  }
+
+  // Issue #34: If AI Judge is enabled, automatically start an AI Verdict when Judging starts
+  if (comp.ai_judge_enabled) {
+    const { hasGeminiApiKey, startVerdict, runVerdictGenerationJob } =
+      await import('@/lib/gemini/adapter')
+    if (hasGeminiApiKey()) {
+      const modelToRun = chosenModelId || 'gemini-3.8-flash'
+      const verdictStart = await startVerdict({
+        supabase,
+        competitionId,
+        modelId: modelToRun,
+      })
+      if (verdictStart.ok && verdictStart.verdictId) {
+        const verdictId = verdictStart.verdictId
+        after(async () => {
+          const bgSupabase = await createClient()
+          await runVerdictGenerationJob({
+            supabase: bgSupabase,
+            verdictId,
+            competitionId,
+            modelId: modelToRun,
+          })
+        })
+      }
+    }
   }
 
   revalidatePath(`/host/competitions/${competitionId}`)
@@ -1381,5 +1417,84 @@ export async function saveAiJudgeModelSelectionAction(formData: FormData) {
   revalidatePath(`/host/competitions/${competitionId}`)
   return { ok: true }
 }
+
+// ============================================================================
+// Issue #34: AI Judge background verdict — start & refresh actions
+// ============================================================================
+
+export async function startAiVerdictAction(formData: FormData) {
+  const supabase = await requireHostClient()
+  const competitionId = String(formData.get('competition_id') ?? '').trim()
+  const modelId = String(formData.get('model_id') ?? '')
+    .replace(/^models\//i, '')
+    .trim()
+
+  if (!modelId) {
+    return { ok: false, error: 'Please select a Gemini model.' }
+  }
+
+  const { data: comp } = await supabase
+    .from('competitions')
+    .select('stage')
+    .eq('id', competitionId)
+    .single()
+
+  if (!comp) {
+    return { ok: false, error: 'Competition not found.' }
+  }
+  if (comp.stage !== 'judging') {
+    return {
+      ok: false,
+      error: 'AI Verdicts can only be started while Judging is open.',
+    }
+  }
+
+  const { startVerdict, runVerdictGenerationJob } = await import(
+    '@/lib/gemini/adapter'
+  )
+  const res = await startVerdict({
+    supabase,
+    competitionId,
+    modelId,
+  })
+
+  if (!res.ok || !res.verdictId) {
+    return { ok: false, error: res.error ?? 'Failed to start AI Verdict.' }
+  }
+
+  const verdictId = res.verdictId
+  after(async () => {
+    const bgSupabase = await createClient()
+    await runVerdictGenerationJob({
+      supabase: bgSupabase,
+      verdictId,
+      competitionId,
+      modelId,
+    })
+  })
+
+  revalidatePath(`/host/competitions/${competitionId}`)
+  return { ok: true, verdictId }
+}
+
+export async function refreshAiVerdictAction(formData: FormData) {
+  const supabase = await requireHostClient()
+  const competitionId = String(formData.get('competition_id') ?? '').trim()
+  const verdictId = String(formData.get('verdict_id') ?? '').trim()
+
+  if (!verdictId) {
+    return { ok: false, error: 'Missing verdict ID.' }
+  }
+
+  const { refreshVerdict } = await import('@/lib/gemini/adapter')
+  const res = await refreshVerdict({ supabase, verdictId })
+
+  if (res.status !== 'running' && competitionId) {
+    revalidatePath(`/host/competitions/${competitionId}`)
+  }
+
+  return res
+}
+
 
 

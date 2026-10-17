@@ -600,3 +600,175 @@ describe('AI Judge model filter and default selection (Issue #33)', () => {
   })
 })
 
+describe('AI Verdict parsing and validation (Issue #34)', () => {
+  const prawns = [
+    { id: 'p-a', label: 'A' },
+    { id: 'p-b', label: 'B' },
+  ]
+  const criteria = [
+    { id: 'c1', name: 'Clean as a Whistle', weight: 1 },
+    { id: 'c2', name: 'In One Piece', weight: 2 },
+  ]
+
+  it('accepts a complete, valid AI Verdict and computes AI Judge Totals', async () => {
+    const { parseAndValidateAiVerdict } = await import('./domain')
+    const validPayload = JSON.stringify({
+      prawns: [
+        {
+          label: 'A',
+          scores: [
+            { criterion_id: 'c1', value: 8 },
+            { criterion_id: 'c2', value: 9 },
+          ],
+          comment: 'Super clean peel with great tail presentation!',
+        },
+        {
+          label: 'B',
+          scores: [
+            { criterion_id: 'c1', value: 7 },
+            { criterion_id: 'c2', value: 8 },
+          ],
+          comment: 'Very tidy effort, just a tiny nick near the middle.',
+        },
+      ],
+      top_pick_label: 'A',
+      overall_commentary:
+        'Judge Robo-Prawn is blown away by the peeling skills today! Prawn A edged ahead with a near-flawless body. Great job everyone!',
+    })
+
+    const res = parseAndValidateAiVerdict({
+      rawJson: validPayload,
+      prawns,
+      criteria,
+    })
+
+    expect(res.ok).toBe(true)
+    if (res.ok) {
+      expect(res.topPickPrawnId).toBe('p-a')
+      expect(res.judgeTotalsByPrawnId).toEqual({
+        'p-a': 26, // 8*1 + 9*2
+        'p-b': 23, // 7*1 + 8*2
+      })
+      expect(res.scores).toHaveLength(4)
+      expect(res.comments).toHaveLength(2)
+    }
+  })
+
+  it('rejects missing prawns, missing criteria, out-of-range/decimal scores, unknown labels, and invalid Top Pick', async () => {
+    const { parseAndValidateAiVerdict } = await import('./domain')
+
+    // 1. Missing prawn B
+    const missingPrawn = parseAndValidateAiVerdict({
+      rawJson: {
+        prawns: [
+          {
+            label: 'A',
+            scores: [
+              { criterion_id: 'c1', value: 8 },
+              { criterion_id: 'c2', value: 9 },
+            ],
+            comment: 'Great!',
+          },
+        ],
+        top_pick_label: 'A',
+        overall_commentary: 'Overall great!',
+      },
+      prawns,
+      criteria,
+    })
+    expect(missingPrawn.ok).toBe(false)
+    if (!missingPrawn.ok) {
+      expect(missingPrawn.error).toContain('Missing Prawn B')
+    }
+
+    // 2. Out-of-range or decimal score
+    const invalidScore = parseAndValidateAiVerdict({
+      rawJson: {
+        prawns: [
+          {
+            label: 'A',
+            scores: [
+              { criterion_id: 'c1', value: 11 },
+              { criterion_id: 'c2', value: 9 },
+            ],
+            comment: 'Great!',
+          },
+          {
+            label: 'B',
+            scores: [
+              { criterion_id: 'c1', value: 7 },
+              { criterion_id: 'c2', value: 8 },
+            ],
+            comment: 'Nice!',
+          },
+        ],
+        top_pick_label: 'A',
+        overall_commentary: 'Overall great!',
+      },
+      prawns,
+      criteria,
+    })
+    expect(invalidScore.ok).toBe(false)
+    if (!invalidScore.ok) {
+      expect(invalidScore.error).toContain('whole number from 1 to 10')
+    }
+
+    // 3. Unknown Prawn Label
+    const unknownLabel = parseAndValidateAiVerdict({
+      rawJson: {
+        prawns: [
+          {
+            label: 'Z',
+            scores: [
+              { criterion_id: 'c1', value: 8 },
+              { criterion_id: 'c2', value: 9 },
+            ],
+            comment: 'Great!',
+          },
+        ],
+        top_pick_label: 'Z',
+        overall_commentary: 'Overall great!',
+      },
+      prawns,
+      criteria,
+    })
+    expect(unknownLabel.ok).toBe(false)
+    if (!unknownLabel.ok) {
+      expect(unknownLabel.error).toContain('Unknown Prawn Label')
+    }
+
+    // 4. Invalid Top Pick (picking B when A has a higher AI Judge Total)
+    const wrongTopPick = parseAndValidateAiVerdict({
+      rawJson: {
+        prawns: [
+          {
+            label: 'A',
+            scores: [
+              { criterion_id: 'c1', value: 9 },
+              { criterion_id: 'c2', value: 9 },
+            ],
+            comment: 'Amazing!',
+          },
+          {
+            label: 'B',
+            scores: [
+              { criterion_id: 'c1', value: 6 },
+              { criterion_id: 'c2', value: 6 },
+            ],
+            comment: 'Good effort!',
+          },
+        ],
+        top_pick_label: 'B',
+        overall_commentary: 'Great competition!',
+      },
+      prawns,
+      criteria,
+    })
+    expect(wrongTopPick.ok).toBe(false)
+    if (!wrongTopPick.ok) {
+      expect(wrongTopPick.error).toContain('Invalid Top Pick Prawn B')
+    }
+  })
+})
+
+

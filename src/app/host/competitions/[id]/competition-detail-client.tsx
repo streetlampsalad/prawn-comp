@@ -26,6 +26,7 @@ import {
   listAiJudgeModelsAction,
   recordPrawnMediaAction,
   recordWelcomeBannerAction,
+  refreshAiVerdictAction,
   regenerateJudgeLinkAction,
   removeWelcomeBannerAction,
   reopenCompetitionAction,
@@ -33,6 +34,7 @@ import {
   replaceJudgeAction,
   revertToSetupAction,
   saveAiJudgeModelSelectionAction,
+  startAiVerdictAction,
   startJudgingAction,
   toggleAiJudgeEnabledAction,
   toggleDisqualifyPrawnAction,
@@ -46,6 +48,7 @@ import {
   buildDefaultWhatsAppMessage,
   buildWhatsAppInviteUrl,
   calculateCompetitionResults,
+  calculateJudgeTotal,
   computeJudgeProgress,
   evaluateStartJudgingChecklist,
   generateAnonymousStoragePath,
@@ -53,6 +56,9 @@ import {
   getAvailablePrawnLabels,
   selectDefaultJudgeModel,
   suggestNextFreeLabel,
+  type AiVerdict,
+  type AiVerdictComment,
+  type AiVerdictScore,
   type Competition,
   type Criterion,
   type Judge,
@@ -143,6 +149,9 @@ export function CompetitionDetailClient({
   judges,
   scores,
   comments,
+  aiVerdicts = [],
+  aiVerdictScores = [],
+  aiVerdictComments = [],
   siteOrigin,
   geminiApiKeyConfigured = false,
 }: {
@@ -153,6 +162,9 @@ export function CompetitionDetailClient({
   judges: Judge[]
   scores: ScoreRecord[]
   comments: PrawnCommentRecord[]
+  aiVerdicts?: AiVerdict[]
+  aiVerdictScores?: AiVerdictScore[]
+  aiVerdictComments?: AiVerdictComment[]
   siteOrigin: string
   geminiApiKeyConfigured?: boolean
 }) {
@@ -189,8 +201,11 @@ export function CompetitionDetailClient({
   const reopenDialogRef = useRef<HTMLDialogElement | null>(null)
   const deleteDialogRef = useRef<HTMLDialogElement | null>(null)
 
-  // AI Judge live model picker modal state (Issue #33)
+  // AI Judge live model picker modal state (Issues #33, #34)
   const aiModelDialogRef = useRef<HTMLDialogElement | null>(null)
+  const [aiPickerMode, setAiPickerMode] = useState<
+    'save_only' | 'start_judging' | 'start_verdict'
+  >('save_only')
   const [aiModels, setAiModels] = useState<JudgeCapableModel[]>([])
   const [aiModelsLoading, setAiModelsLoading] = useState(false)
   const [aiModelsError, setAiModelsError] = useState<string | null>(null)
@@ -224,7 +239,10 @@ export function CompetitionDetailClient({
     }
   }
 
-  function openAiModelPicker() {
+  function openAiModelPicker(
+    mode: 'save_only' | 'start_judging' | 'start_verdict' = 'save_only'
+  ) {
+    setAiPickerMode(mode)
     aiModelDialogRef.current?.showModal()
     void loadLiveAiModels()
   }
@@ -658,6 +676,36 @@ export function CompetitionDetailClient({
         },
         triggerRefresh
       )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'ai_verdicts',
+          filter: `competition_id=eq.${competition.id}`,
+        },
+        triggerRefresh
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'ai_verdict_scores',
+          filter: `competition_id=eq.${competition.id}`,
+        },
+        triggerRefresh
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'ai_verdict_comments',
+          filter: `competition_id=eq.${competition.id}`,
+        },
+        triggerRefresh
+      )
       .subscribe((status) => {
         if (status === 'SUBSCRIBED') {
           setLiveState('live')
@@ -699,6 +747,54 @@ export function CompetitionDetailClient({
       void supabase.removeChannel(channel)
     }
   }, [competition.id, router])
+
+  // Issue #34: Poll running AI Verdict background job until it finishes
+  const runningAiVerdict =
+    aiVerdicts.find((v) => v.status === 'running') ?? null
+  const latestAiVerdict = aiVerdicts[0] ?? null
+  const activeAiVerdict =
+    aiVerdicts.find(
+      (v) =>
+        v.id === competition.active_ai_verdict_id && v.status === 'succeeded'
+    ) ??
+    aiVerdicts.find((v) => v.status === 'succeeded') ??
+    null
+  const activeAiScores = activeAiVerdict
+    ? aiVerdictScores.filter((s) => s.verdict_id === activeAiVerdict.id)
+    : []
+  const activeAiComments = activeAiVerdict
+    ? aiVerdictComments.filter((c) => c.verdict_id === activeAiVerdict.id)
+    : []
+
+  useEffect(() => {
+    if (!runningAiVerdict) return
+    let cancelled = false
+
+    const checkVerdict = async () => {
+      if (cancelled) return
+      const fd = new FormData()
+      fd.set('competition_id', competition.id)
+      fd.set('verdict_id', runningAiVerdict.id)
+      try {
+        const res = await refreshAiVerdictAction(fd)
+        if (!cancelled && 'status' in res && res.status !== 'running') {
+          router.refresh()
+        }
+      } catch {
+        // Ignore transient network errors during background poll
+      }
+    }
+
+    const timer = setInterval(() => {
+      void checkVerdict()
+    }, 4000)
+    void checkVerdict()
+
+    return () => {
+      cancelled = true
+      clearInterval(timer)
+    }
+  }, [competition.id, router, runningAiVerdict])
 
   return (
     <div className="space-y-6">
@@ -934,11 +1030,11 @@ export function CompetitionDetailClient({
           </form>
         </div>
 
-        {/* 🤖 AI Judge Switch (Issue #32 — editable during Setup or Judging) */}
+        {/* 🤖 AI Judge Switch & Panel (Issues #32, #33, #34 — editable during Setup or Judging) */}
         <div className="mt-5 border-t border-slate-100 pt-4">
           <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-sm font-bold text-slate-900">
                   🤖 AI Judge (&ldquo;Judge Robo-Prawn&rdquo;)
                 </h2>
@@ -951,6 +1047,27 @@ export function CompetitionDetailClient({
                 >
                   {competition.ai_judge_enabled ? 'Enabled' : 'Off'}
                 </span>
+                {runningAiVerdict ? (
+                  <span
+                    role="status"
+                    aria-live="polite"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-900"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="h-2 w-2 animate-pulse rounded-full bg-amber-500 motion-reduce:animate-none"
+                    />
+                    Judging…
+                  </span>
+                ) : activeAiVerdict ? (
+                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-900">
+                    Done ✓
+                  </span>
+                ) : latestAiVerdict?.status === 'failed' ? (
+                  <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-semibold text-rose-800">
+                    Failed
+                  </span>
+                ) : null}
               </div>
               <p className="mt-0.5 text-xs text-slate-600">
                 Let Judge Robo-Prawn score every Prawn blind from Prawn Labels, photos, videos, Criteria, and Rules.
@@ -975,8 +1092,13 @@ export function CompetitionDetailClient({
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                disabled={!geminiApiKeyConfigured || isClosed || isPending}
-                onClick={openAiModelPicker}
+                disabled={
+                  !geminiApiKeyConfigured ||
+                  isClosed ||
+                  isPending ||
+                  Boolean(runningAiVerdict)
+                }
+                onClick={() => openAiModelPicker('save_only')}
                 className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Choose Gemini Model…
@@ -986,12 +1108,25 @@ export function CompetitionDetailClient({
                 type="button"
                 role="switch"
                 aria-checked={Boolean(competition.ai_judge_enabled)}
-                pending={isActionPending('toggle-ai-judge')}
-                disabled={!geminiApiKeyConfigured || isClosed || isPending}
+                pending={
+                  isActionPending('toggle-ai-judge') ||
+                  isActionPending('start-ai-verdict')
+                }
+                disabled={
+                  !geminiApiKeyConfigured ||
+                  isClosed ||
+                  isPending ||
+                  Boolean(runningAiVerdict)
+                }
                 pendingLabel={
                   competition.ai_judge_enabled ? 'Turning off…' : 'Turning on…'
                 }
                 onClick={() => {
+                  // Issue #34: If turning AI Judge ON during Judging, open the live model picker to start the AI Verdict immediately.
+                  if (!competition.ai_judge_enabled && isJudging) {
+                    openAiModelPicker('start_verdict')
+                    return
+                  }
                   const fd = new FormData()
                   fd.set('competition_id', competition.id)
                   fd.set(
@@ -1025,6 +1160,204 @@ export function CompetitionDetailClient({
               <code>GEMINI_API_KEY</code> to <code>.env.local</code> or your Vercel project environment variables to enable Judge Robo-Prawn.
             </p>
           ) : null}
+
+          {/* Dedicated 🤖 AI Judge ("Judge Robo-Prawn") Panel (Issue #34) */}
+          {(competition.ai_judge_enabled || aiVerdicts.length > 0) &&
+          !isSetup ? (
+            <div className="mt-3 space-y-3 rounded-xl border border-amber-200/80 bg-amber-50/40 p-4">
+              {runningAiVerdict ? (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="flex flex-col gap-1.5 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950"
+                >
+                  <div className="flex items-center gap-2 font-bold">
+                    <span
+                      aria-hidden="true"
+                      className="h-2.5 w-2.5 animate-pulse rounded-full bg-amber-600 motion-reduce:animate-none"
+                    />
+                    <span>
+                      🤖 Judge Robo-Prawn is Judging… (
+                      <code>{runningAiVerdict.model_id}</code>)
+                    </span>
+                  </div>
+                  <p className="text-slate-600">
+                    Inspecting blind Prawn Labels, photos, videos, Criteria, and Rules in the background. You can safely close this tab and come back anytime.
+                  </p>
+                </div>
+              ) : null}
+
+              {latestAiVerdict?.status === 'failed' && !runningAiVerdict ? (
+                <div
+                  role="alert"
+                  className="space-y-2.5 rounded-xl border border-rose-200 bg-rose-50 p-3.5 text-xs text-rose-900"
+                >
+                  <div>
+                    <p className="font-bold">
+                      ❌ AI Verdict failed ({latestAiVerdict.model_id})
+                    </p>
+                    <p className="mt-0.5 text-rose-800">
+                      {latestAiVerdict.error_message ||
+                        'Gemini could not complete this verdict.'}
+                    </p>
+                    {activeAiVerdict ? (
+                      <p className="mt-1 font-medium text-emerald-900">
+                        ✓ Your earlier Active AI Verdict (
+                        <code>{activeAiVerdict.model_id}</code>) is still intact below.
+                      </p>
+                    ) : null}
+                  </div>
+                  {isJudging ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <PendingButton
+                        type="button"
+                        pending={isActionPending('retry-ai-verdict')}
+                        disabled={isPending}
+                        pendingLabel="Retrying…"
+                        onClick={() => {
+                          const fd = new FormData()
+                          fd.set('competition_id', competition.id)
+                          fd.set('model_id', latestAiVerdict.model_id)
+                          runAction(
+                            'retry-ai-verdict',
+                            () => startAiVerdictAction(fd),
+                            `🤖 Retrying AI Verdict with ${latestAiVerdict.model_id}…`
+                          )
+                        }}
+                        className="rounded-lg bg-rose-700 px-3 py-1.5 font-semibold text-white hover:bg-rose-800 disabled:opacity-60"
+                      >
+                        Retry ({latestAiVerdict.model_id})
+                      </PendingButton>
+                      <button
+                        type="button"
+                        disabled={isPending}
+                        onClick={() => openAiModelPicker('start_verdict')}
+                        className="rounded-lg border border-rose-300 bg-white px-3 py-1.5 font-semibold text-rose-900 hover:bg-rose-100 disabled:opacity-60"
+                      >
+                        Pick another model…
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {activeAiVerdict ? (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-bold text-slate-900">
+                        Active AI Verdict
+                      </span>
+                      <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-900">
+                        Done ✓
+                      </span>
+                      <span className="rounded-md bg-white px-2 py-0.5 font-mono text-[11px] text-slate-700">
+                        {activeAiVerdict.model_id}
+                      </span>
+                      {activeAiVerdict.top_pick_prawn_id ? (
+                        <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-semibold text-amber-900">
+                          ★ AI Top Pick: Prawn{' '}
+                          {prawns.find(
+                            (p) => p.id === activeAiVerdict.top_pick_prawn_id
+                          )?.label ?? '?'}
+                        </span>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  {activeAiVerdict.overall_commentary ? (
+                    <p className="rounded-xl border border-amber-200/70 bg-white p-3 text-xs italic text-slate-700">
+                      &ldquo;{activeAiVerdict.overall_commentary}&rdquo;
+                    </p>
+                  ) : null}
+
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {prawns.map((prawn) => {
+                      const prawnAiScores = activeAiScores.filter(
+                        (s) => s.prawn_id === prawn.id
+                      )
+                      const prawnAiComment =
+                        activeAiComments.find((c) => c.prawn_id === prawn.id)
+                          ?.comment ?? ''
+                      const aiJudgeTotal = calculateJudgeTotal(
+                        prawnAiScores.map((s) => ({
+                          criterion_id: s.criterion_id,
+                          value: s.value,
+                        })),
+                        criteria.map((c) => ({
+                          id: c.id,
+                          weight: Number(c.weight),
+                        }))
+                      )
+                      const isAiTopPick =
+                        activeAiVerdict.top_pick_prawn_id === prawn.id
+
+                      return (
+                        <div
+                          key={prawn.id}
+                          className="rounded-xl border border-slate-200 bg-white p-3 text-xs"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-bold text-slate-900">
+                                Prawn {prawn.label}
+                              </span>
+                              {isAiTopPick ? (
+                                <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-900">
+                                  ★ Top Pick
+                                </span>
+                              ) : null}
+                            </div>
+                            <span className="rounded-md bg-amber-50 px-2 py-0.5 font-bold text-amber-900">
+                              AI Total:{' '}
+                              {aiJudgeTotal !== null
+                                ? aiJudgeTotal.toFixed(2)
+                                : '—'}
+                            </span>
+                          </div>
+                          <div className="mt-2 flex flex-wrap gap-1.5">
+                            {criteria.map((crit) => {
+                              const sc = prawnAiScores.find(
+                                (s) => s.criterion_id === crit.id
+                              )
+                              return (
+                                <span
+                                  key={crit.id}
+                                  className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-800"
+                                >
+                                  {crit.name}:{' '}
+                                  <strong>{sc ? sc.value : '—'}</strong>/10
+                                </span>
+                              )
+                            })}
+                          </div>
+                          {prawnAiComment ? (
+                            <p className="mt-2 italic text-slate-600">
+                              &ldquo;{prawnAiComment}&rdquo;
+                            </p>
+                          ) : null}
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              ) : !runningAiVerdict && latestAiVerdict?.status !== 'failed' ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+                  <span>No AI Verdict has been generated yet.</span>
+                  {isJudging && geminiApiKeyConfigured ? (
+                    <button
+                      type="button"
+                      disabled={isPending}
+                      onClick={() => openAiModelPicker('start_verdict')}
+                      className="rounded-lg bg-amber-600 px-3 py-1.5 font-semibold text-white hover:bg-amber-700 disabled:opacity-60"
+                    >
+                      Start AI Verdict…
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
         </div>
 
         {/* Stage Transition Banner */}
@@ -1046,6 +1379,13 @@ export function CompetitionDetailClient({
                   disabled={!checklist.ready || isPending}
                   pendingLabel="Starting…"
                   onClick={() => {
+                    if (
+                      competition.ai_judge_enabled &&
+                      geminiApiKeyConfigured
+                    ) {
+                      openAiModelPicker('start_judging')
+                      return
+                    }
                     const fd = new FormData()
                     fd.set('competition_id', competition.id)
                     runAction(
@@ -2783,12 +3123,28 @@ export function CompetitionDetailClient({
               const fd = new FormData()
               fd.set('competition_id', competition.id)
               fd.set('model_id', selectedAiModelId)
-              runAction(
-                'save-ai-model',
-                () => saveAiJudgeModelSelectionAction(fd),
-                `🤖 Selected Gemini model: ${selectedAiModelId}`,
-                () => aiModelDialogRef.current?.close()
-              )
+              if (aiPickerMode === 'start_judging') {
+                runAction(
+                  'start-judging',
+                  () => startJudgingAction(fd),
+                  `Judging started! 🤖 Judge Robo-Prawn (${selectedAiModelId}) is now judging in the background.`,
+                  () => aiModelDialogRef.current?.close()
+                )
+              } else if (aiPickerMode === 'start_verdict') {
+                runAction(
+                  'start-ai-verdict',
+                  () => startAiVerdictAction(fd),
+                  `🤖 Judge Robo-Prawn (${selectedAiModelId}) is now judging in the background!`,
+                  () => aiModelDialogRef.current?.close()
+                )
+              } else {
+                runAction(
+                  'save-ai-model',
+                  () => saveAiJudgeModelSelectionAction(fd),
+                  `🤖 Selected Gemini model: ${selectedAiModelId}`,
+                  () => aiModelDialogRef.current?.close()
+                )
+              }
             }}
             className="mt-4 space-y-4"
           >
@@ -2834,7 +3190,11 @@ export function CompetitionDetailClient({
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
-                disabled={isActionPending('save-ai-model')}
+                disabled={
+                  isActionPending('save-ai-model') ||
+                  isActionPending('start-judging') ||
+                  isActionPending('start-ai-verdict')
+                }
                 onClick={() => aiModelDialogRef.current?.close()}
                 className="rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-700 disabled:opacity-60"
               >
@@ -2842,12 +3202,25 @@ export function CompetitionDetailClient({
               </button>
               <PendingButton
                 type="submit"
-                pending={isActionPending('save-ai-model')}
+                pending={
+                  isActionPending('save-ai-model') ||
+                  isActionPending('start-judging') ||
+                  isActionPending('start-ai-verdict')
+                }
                 disabled={!selectedAiModelId || isPending}
-                pendingLabel="Saving…"
+                pendingLabel={
+                  aiPickerMode === 'start_judging' ||
+                  aiPickerMode === 'start_verdict'
+                    ? 'Starting…'
+                    : 'Saving…'
+                }
                 className="rounded-xl bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-60"
               >
-                Save Model Selection
+                {aiPickerMode === 'start_judging'
+                  ? 'Start Judging & AI Verdict'
+                  : aiPickerMode === 'start_verdict'
+                    ? 'Start AI Verdict'
+                    : 'Save Model Selection'}
               </PendingButton>
             </div>
           </form>

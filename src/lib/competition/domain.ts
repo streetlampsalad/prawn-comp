@@ -1055,4 +1055,292 @@ export function selectDefaultJudgeModel(
   return models[0].id
 }
 
+// ============================================================================
+// Issue #34: AI Judge background verdict — pure parsing and validation
+// ============================================================================
+
+export interface RawAiVerdictPrawnScore {
+  criterion_id?: string
+  criterion_name?: string
+  value?: unknown
+}
+
+export interface RawAiVerdictPrawnEntry {
+  label?: string
+  scores?: RawAiVerdictPrawnScore[]
+  comment?: string
+}
+
+export interface RawAiVerdictPayload {
+  prawns?: RawAiVerdictPrawnEntry[]
+  top_pick_label?: string
+  overall_commentary?: string
+}
+
+export type ParsedAiVerdictResult =
+  | {
+      ok: true
+      topPickPrawnId: string
+      overallCommentary: string
+      scores: { prawn_id: string; criterion_id: string; value: number }[]
+      comments: { prawn_id: string; comment: string }[]
+      judgeTotalsByPrawnId: Record<string, number>
+    }
+  | {
+      ok: false
+      error: string
+    }
+
+function normalizeLabelToken(raw: string | undefined | null): string {
+  const cleaned = (raw ?? '').trim().toUpperCase()
+  const withoutPrefix = cleaned.replace(/^PRAWN\s+/i, '').trim()
+  return withoutPrefix
+}
+
+/**
+ * Computes the weighted Judge Total for a single Prawn given its 1–10 Criterion Scores and Criteria Weights.
+ * Returns null if no valid scores are present.
+ */
+export function calculateJudgeTotal(
+  scores: { criterion_id: string; value: number }[],
+  criteria: { id: string; weight: number }[]
+): number | null {
+  if (criteria.length === 0 || scores.length === 0) return null
+  const scoreMap = new Map<string, number>()
+  for (const s of scores) {
+    scoreMap.set(s.criterion_id, s.value)
+  }
+  let total = 0
+  let hasAny = false
+  for (const c of criteria) {
+    const val = scoreMap.get(c.id)
+    if (typeof val === 'number' && val >= 1 && val <= 10) {
+      total += val * Number(c.weight)
+      hasAny = true
+    }
+  }
+  return hasAny ? Math.round(total * 100) / 100 : null
+}
+
+/**
+ * Pure parser and validator for Gemini's structured JSON output (Issue #34).
+ * Rejects the verdict if:
+ * - JSON is malformed or missing required top-level fields
+ * - Any unknown Prawn Label is returned
+ * - Any expected Prawn or Criterion is missing
+ * - Any score is outside 1–10 or not a whole number
+ * - Top Pick is unknown or is not among the Prawns tied on the highest AI Judge Total
+ */
+export function parseAndValidateAiVerdict(params: {
+  rawJson: string | RawAiVerdictPayload
+  prawns: { id: string; label: string | null }[]
+  criteria: { id: string; name?: string; weight: number }[]
+}): ParsedAiVerdictResult {
+  let payload: RawAiVerdictPayload
+  if (typeof params.rawJson === 'string') {
+    const trimmed = params.rawJson.trim()
+    if (!trimmed) {
+      return { ok: false, error: 'AI Verdict response was empty.' }
+    }
+    try {
+      payload = JSON.parse(trimmed) as RawAiVerdictPayload
+    } catch {
+      return {
+        ok: false,
+        error: 'AI Verdict response was not valid JSON.',
+      }
+    }
+  } else if (params.rawJson && typeof params.rawJson === 'object') {
+    payload = params.rawJson
+  } else {
+    return { ok: false, error: 'AI Verdict response was empty.' }
+  }
+
+  if (!Array.isArray(payload.prawns)) {
+    return {
+      ok: false,
+      error: 'AI Verdict response is missing the prawns array.',
+    }
+  }
+
+  const overallCommentary = (payload.overall_commentary ?? '').trim()
+  if (!overallCommentary) {
+    return {
+      ok: false,
+      error: 'AI Verdict response is missing overall_commentary.',
+    }
+  }
+
+  const topPickLabel = normalizeLabelToken(payload.top_pick_label)
+  if (!topPickLabel) {
+    return {
+      ok: false,
+      error: 'AI Verdict response is missing top_pick_label.',
+    }
+  }
+
+  const prawnByLabel = new Map<string, { id: string; label: string }>()
+  for (const p of params.prawns) {
+    const lbl = normalizeLabelToken(p.label)
+    if (!lbl) {
+      return {
+        ok: false,
+        error: 'Every Prawn must have a Label before validating an AI Verdict.',
+      }
+    }
+    prawnByLabel.set(lbl, { id: p.id, label: lbl })
+  }
+
+  const criterionById = new Map(params.criteria.map((c) => [c.id, c]))
+  const criterionByLowerName = new Map(
+    params.criteria
+      .filter((c) => Boolean(c.name))
+      .map((c) => [c.name!.trim().toLowerCase(), c])
+  )
+
+  const seenPrawnLabels = new Set<string>()
+  const validatedScores: {
+    prawn_id: string
+    criterion_id: string
+    value: number
+  }[] = []
+  const validatedComments: { prawn_id: string; comment: string }[] = []
+
+  for (const entry of payload.prawns) {
+    const lbl = normalizeLabelToken(entry?.label)
+    const knownPrawn = prawnByLabel.get(lbl)
+    if (!knownPrawn) {
+      return {
+        ok: false,
+        error: `Unknown Prawn Label "${entry?.label ?? ''}" in AI Verdict.`,
+      }
+    }
+    if (seenPrawnLabels.has(lbl)) {
+      return {
+        ok: false,
+        error: `Duplicate Prawn Label "${lbl}" in AI Verdict.`,
+      }
+    }
+    seenPrawnLabels.add(lbl)
+
+    const comment = (entry?.comment ?? '').trim()
+    if (!comment) {
+      return {
+        ok: false,
+        error: `Missing comment for Prawn ${lbl} in AI Verdict.`,
+      }
+    }
+    validatedComments.push({ prawn_id: knownPrawn.id, comment })
+
+    if (!Array.isArray(entry?.scores)) {
+      return {
+        ok: false,
+        error: `Missing scores array for Prawn ${lbl} in AI Verdict.`,
+      }
+    }
+
+    const scoresByCriterionId = new Map<string, number>()
+    for (const sc of entry.scores) {
+      const rawCritId = (sc?.criterion_id ?? '').trim()
+      const rawCritName = (sc?.criterion_name ?? '').trim().toLowerCase()
+      const crit =
+        criterionById.get(rawCritId) ??
+        criterionByLowerName.get(rawCritId.toLowerCase()) ??
+        (rawCritName ? criterionByLowerName.get(rawCritName) : undefined)
+
+      if (!crit) {
+        return {
+          ok: false,
+          error: `Unknown Criterion "${rawCritId || rawCritName}" for Prawn ${lbl} in AI Verdict.`,
+        }
+      }
+
+      const val = sc?.value
+      if (
+        typeof val !== 'number' ||
+        !Number.isInteger(val) ||
+        val < 1 ||
+        val > 10
+      ) {
+        return {
+          ok: false,
+          error: `Invalid score (${String(val)}) for Prawn ${lbl} on Criterion "${crit.name ?? crit.id}": must be a whole number from 1 to 10.`,
+        }
+      }
+
+      scoresByCriterionId.set(crit.id, val)
+    }
+
+    for (const expectedCrit of params.criteria) {
+      const val = scoresByCriterionId.get(expectedCrit.id)
+      if (val === undefined) {
+        return {
+          ok: false,
+          error: `Missing score for Prawn ${lbl} on Criterion "${expectedCrit.name ?? expectedCrit.id}".`,
+        }
+      }
+      validatedScores.push({
+        prawn_id: knownPrawn.id,
+        criterion_id: expectedCrit.id,
+        value: val,
+      })
+    }
+  }
+
+  // Ensure every expected Prawn is present
+  for (const [lbl] of prawnByLabel.entries()) {
+    if (!seenPrawnLabels.has(lbl)) {
+      return {
+        ok: false,
+        error: `Missing Prawn ${lbl} in AI Verdict.`,
+      }
+    }
+  }
+
+  const topPickPrawn = prawnByLabel.get(topPickLabel)
+  if (!topPickPrawn) {
+    return {
+      ok: false,
+      error: `Unknown Top Pick Prawn Label "${payload.top_pick_label ?? ''}" in AI Verdict.`,
+    }
+  }
+
+  // Compute AI Judge Totals per Prawn and verify Top Pick is among the tied-highest Prawns
+  const judgeTotalsByPrawnId: Record<string, number> = {}
+  let highestTotal = -Infinity
+
+  for (const p of params.prawns) {
+    const prawnScores = validatedScores.filter((s) => s.prawn_id === p.id)
+    const total = calculateJudgeTotal(prawnScores, params.criteria)
+    const numericTotal = total ?? 0
+    judgeTotalsByPrawnId[p.id] = numericTotal
+    if (numericTotal > highestTotal) {
+      highestTotal = numericTotal
+    }
+  }
+
+  const tiedTopPrawnIds = new Set(
+    params.prawns
+      .filter((p) => Math.abs((judgeTotalsByPrawnId[p.id] ?? 0) - highestTotal) < 1e-9)
+      .map((p) => p.id)
+  )
+
+  if (!tiedTopPrawnIds.has(topPickPrawn.id)) {
+    return {
+      ok: false,
+      error: `Invalid Top Pick Prawn ${topPickPrawn.label}: its AI Judge Total (${judgeTotalsByPrawnId[topPickPrawn.id]}) is lower than the highest AI Judge Total (${highestTotal}).`,
+    }
+  }
+
+  return {
+    ok: true,
+    topPickPrawnId: topPickPrawn.id,
+    overallCommentary,
+    scores: validatedScores,
+    comments: validatedComments,
+    judgeTotalsByPrawnId,
+  }
+}
+
+
 

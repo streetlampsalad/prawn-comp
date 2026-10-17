@@ -6,6 +6,9 @@ import { resolveSiteOrigin } from '@/lib/site-url'
 import { hasGeminiApiKey } from '@/lib/gemini/adapter'
 import { CompetitionDetailClient } from './competition-detail-client'
 import type {
+  AiVerdict,
+  AiVerdictComment,
+  AiVerdictScore,
   Competition,
   Criterion,
   Judge,
@@ -40,6 +43,9 @@ async function CompetitionDetailData({
     { data: judgesData },
     { data: scoresData },
     { data: commentsData },
+    { data: aiVerdictsData },
+    { data: aiVerdictScoresData },
+    { data: aiVerdictCommentsData },
   ] = await Promise.all([
     supabase
       .from('competitions')
@@ -83,6 +89,21 @@ async function CompetitionDetailData({
     supabase
       .from('prawn_comments')
       .select('judge_id, prawn_id, comment')
+      .eq('competition_id', id),
+    supabase
+      .from('ai_verdicts')
+      .select(
+        'id, competition_id, model_id, status, gemini_interaction_id, started_at, finished_at, tokens_used, error_message, overall_commentary, top_pick_prawn_id, created_at'
+      )
+      .eq('competition_id', id)
+      .order('started_at', { ascending: false }),
+    supabase
+      .from('ai_verdict_scores')
+      .select('id, verdict_id, competition_id, prawn_id, criterion_id, value')
+      .eq('competition_id', id),
+    supabase
+      .from('ai_verdict_comments')
+      .select('id, verdict_id, competition_id, prawn_id, comment')
       .eq('competition_id', id),
   ])
 
@@ -150,6 +171,9 @@ async function CompetitionDetailData({
       judges={judges}
       scores={(scoresData ?? []) as ScoreRecord[]}
       comments={(commentsData ?? []) as PrawnCommentRecord[]}
+      aiVerdicts={(aiVerdictsData ?? []) as AiVerdict[]}
+      aiVerdictScores={(aiVerdictScoresData ?? []) as AiVerdictScore[]}
+      aiVerdictComments={(aiVerdictCommentsData ?? []) as AiVerdictComment[]}
       siteOrigin={siteOrigin}
       geminiApiKeyConfigured={hasGeminiApiKey()}
     />
