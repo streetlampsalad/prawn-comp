@@ -38,6 +38,14 @@ _Avoid_: Robot judge, bot, AI scorer
 One complete judging run by the AI Judge, with its scores, comments, top pick and overall commentary; a competition can have many, and the host chooses which one is active.
 _Avoid_: AI run, AI result, AI scorecard
 
+**Reference Prawn**:
+A prawn from a past year's competition, with its year and placing, that the AI Judge studies as an example of good or poor peeling; it never takes part in the current competition.
+_Avoid_: Training data, example, sample
+
+**Judging Guide**:
+Written notes on what separates winning prawns from losing ones, given only to the AI Judge; unlike the rules, human judges never see it.
+_Avoid_: Rubric, reference material, prompt
+
 **Nominator**:
 The peeler who chose a nominated judge; it has no effect on scoring.
 _Avoid_: Sponsor, referrer

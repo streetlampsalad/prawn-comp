@@ -16,6 +16,21 @@ import {
   type ClassifiedGeminiError,
   type GeminiErrorCategory,
 } from './errors'
+import {
+  HISTORICAL_YEAR_SCHEMES,
+  JUDGING_GUIDE,
+  RAW_REFERENCE_PRAWNS,
+  ROBO_PRAWN_CALIBRATION_INSTRUCTION,
+  ROBO_PRAWN_SYSTEM_INSTRUCTION,
+  buildVerdictPrompt,
+  buildVerdictResponseSchema,
+  deriveReferencePrawns,
+  type DerivedReferencePrawn,
+  type HistoricalYearScheme,
+  type RawReferencePrawn,
+  type ReferencePrawnWithImage,
+  type VerdictPromptPrawn,
+} from './calibration'
 
 export {
   classifyGeminiError,
@@ -23,6 +38,18 @@ export {
   formatGeminiErrorPlainly,
   type ClassifiedGeminiError,
   type GeminiErrorCategory,
+  HISTORICAL_YEAR_SCHEMES,
+  JUDGING_GUIDE,
+  RAW_REFERENCE_PRAWNS,
+  ROBO_PRAWN_CALIBRATION_INSTRUCTION,
+  ROBO_PRAWN_SYSTEM_INSTRUCTION,
+  buildVerdictPrompt,
+  buildVerdictResponseSchema,
+  deriveReferencePrawns,
+  type DerivedReferencePrawn,
+  type HistoricalYearScheme,
+  type RawReferencePrawn,
+  type ReferencePrawnWithImage,
 }
 /**
  * Returns true when a non-empty GEMINI_API_KEY is configured on the server.
@@ -125,78 +152,50 @@ export async function listJudgeCapableModels(): Promise<{
   }
 }
 
-const ROBO_PRAWN_SYSTEM_INSTRUCTION = `You are "Judge Robo-Prawn 🤖", the official blind AI Judge for a family Prawn Peeling Competition!
-Your persona is cheeky, warm, enthusiastic, and ALWAYS kind (children and grandparents will read your comments out loud).
-You judge strictly BLIND: you only see each Prawn's letter Label (e.g. Prawn A, Prawn B), its photos/videos, the Competition Rules, and the Criteria.
-Rules you MUST follow:
-1. Give a whole-number score from 1 to 10 (integer) for EVERY Criterion for EVERY Prawn.
-2. Write a fun, kind 1-to-2 sentence comment for each Prawn describing what you see in its photos/videos.
-3. Calculate each Prawn's weighted Judge Total (sum of score * criterion weight). Your top_pick_label MUST be the Prawn Label with the highest weighted Judge Total (or one of the tied-highest Prawns if there is a tie for first place).
-4. Write a short, cheeky, family-friendly overall_commentary of about 3 sentences suitable for the Host to read out loud to the family.`
+export const REFERENCE_PRAWNS_BUCKET = 'reference-prawns'
 
-function buildVerdictResponseSchema(
-  prawnLabels: string[],
-  criteriaIds: string[]
-): Record<string, unknown> {
-  return {
-    type: 'object',
-    additionalProperties: false,
-    required: ['prawns', 'top_pick_label', 'overall_commentary'],
-    properties: {
-      prawns: {
-        type: 'array',
-        description: 'Scores and comment for every Prawn in the Competition.',
-        items: {
-          type: 'object',
-          additionalProperties: false,
-          required: ['label', 'scores', 'comment'],
-          properties: {
-            label: {
-              type: 'string',
-              enum: prawnLabels,
-              description: 'Single-letter Prawn Label (e.g. A, B, C).',
-            },
-            scores: {
-              type: 'array',
-              description: '1-10 integer score for every Criterion.',
-              items: {
-                type: 'object',
-                additionalProperties: false,
-                required: ['criterion_id', 'value'],
-                properties: {
-                  criterion_id: {
-                    type: 'string',
-                    enum: criteriaIds,
-                  },
-                  value: {
-                    type: 'integer',
-                    minimum: 1,
-                    maximum: 10,
-                  },
-                },
-              },
-            },
-            comment: {
-              type: 'string',
-              description:
-                'Short, cheeky, kind 1-to-2 sentence comment for this Prawn.',
-            },
+/**
+ * Fetches Reference Prawn stills from the public `reference-prawns` Supabase Storage bucket
+ * as inline base64 image parts (Issue #53). Any missing or failed image fetch is skipped
+ * so storage blips never fail an AI Verdict run.
+ */
+export async function fetchReferencePrawnsWithInlineImages(params: {
+  supabase: SupabaseClient
+  excludeYear?: number
+}): Promise<ReferencePrawnWithImage[]> {
+  const derived = deriveReferencePrawns({ excludeYear: params.excludeYear })
+
+  return Promise.all(
+    derived.map(async (ref): Promise<ReferencePrawnWithImage> => {
+      try {
+        const { data } = params.supabase.storage
+          .from(REFERENCE_PRAWNS_BUCKET)
+          .getPublicUrl(ref.imageFilename)
+        const publicUrl = data?.publicUrl
+        if (!publicUrl) {
+          return { ...ref, imagePart: null }
+        }
+        const resp = await fetch(publicUrl)
+        if (!resp.ok) {
+          return { ...ref, imagePart: null }
+        }
+        const arrayBuf = await resp.arrayBuffer()
+        if (arrayBuf.byteLength === 0) {
+          return { ...ref, imagePart: null }
+        }
+        return {
+          ...ref,
+          imagePart: {
+            type: 'image' as const,
+            data: Buffer.from(arrayBuf).toString('base64'),
+            mime_type: 'image/jpeg',
           },
-        },
-      },
-      top_pick_label: {
-        type: 'string',
-        enum: prawnLabels,
-        description:
-          'The Prawn Label with the highest weighted AI Judge Total (or your favourite among the tied-highest Prawns).',
-      },
-      overall_commentary: {
-        type: 'string',
-        description:
-          'A short, cheeky, family-friendly overall verdict of about 3 sentences to read out to the family.',
-      },
-    },
-  }
+        }
+      } catch {
+        return { ...ref, imagePart: null }
+      }
+    })
+  )
 }
 
 async function finalizeVerdictFromOutput(params: {
@@ -392,35 +391,13 @@ export async function runVerdictGenerationJob(params: {
       .filter(Boolean)
     const criteriaIds = criteria.map((c) => c.id)
 
-    // Build multimodal input content for the Interactions API
-    type InputPart =
-      | { type: 'text'; text: string }
-      | { type: 'image'; uri: string; mime_type: string }
-      | { type: 'video'; uri: string; mime_type: string }
-
-    const inputParts: InputPart[] = []
-
-    const criteriaDescriptionLines = criteria
-      .map(
-        (c, idx) =>
-          `${idx + 1}. criterion_id="${c.id}" | Name: "${c.name}" | Weight: ×${c.weight} | Description: ${c.description || 'Score 1 to 10'}`
-      )
-      .join('\n')
-
-    inputParts.push({
-      type: 'text',
-      text: `COMPETITION RULES:\n${compData.rules}\n\nJUDGING CRITERIA (score every Prawn 1–10 whole numbers on each Criterion using its exact criterion_id):\n${criteriaDescriptionLines}\n\nPRAWNS TO JUDGE BLIND (${prawnLabels.join(', ')}):`,
-    })
-
     // Upload each Prawn's media via the Gemini Files API with anonymised display names
+    const preparedPrawns: VerdictPromptPrawn[] = []
+
     for (const prawn of sortedPrawns) {
       const label = (prawn.label ?? '?').trim().toUpperCase()
       const prawnMediaItems = allMedia.filter((m) => m.prawn_id === prawn.id)
-
-      inputParts.push({
-        type: 'text',
-        text: `\n--- PRAWN ${label} ---`,
-      })
+      const preparedMedia: VerdictPromptPrawn['media'][number][] = []
 
       for (const [mIdx, media] of prawnMediaItems.entries()) {
         const { data: blobData, error: dlErr } = await supabase.storage
@@ -467,32 +444,46 @@ export async function runVerdictGenerationJob(params: {
           throw new Error(`Gemini file upload for Prawn ${label} did not return a URI.`)
         }
 
-        if (media.caption?.trim()) {
-          inputParts.push({
-            type: 'text',
-            text: `Prawn ${label} media #${mIdx + 1} caption: "${media.caption.trim()}"`,
-          })
-        }
+        const part =
+          media.kind === 'video' || media.mime_type.startsWith('video/')
+            ? ({
+                type: 'video' as const,
+                uri: fileUri,
+                mime_type: media.mime_type,
+              })
+            : ({
+                type: 'image' as const,
+                uri: fileUri,
+                mime_type: media.mime_type,
+              })
 
-        if (media.kind === 'video' || media.mime_type.startsWith('video/')) {
-          inputParts.push({
-            type: 'video',
-            uri: fileUri,
-            mime_type: media.mime_type,
-          })
-        } else {
-          inputParts.push({
-            type: 'image',
-            uri: fileUri,
-            mime_type: media.mime_type,
-          })
-        }
+        preparedMedia.push({
+          caption: media.caption,
+          part,
+        })
       }
+
+      preparedPrawns.push({
+        label,
+        media: preparedMedia,
+      })
     }
 
-    inputParts.push({
-      type: 'text',
-      text: `\nNow produce your complete blind AI Verdict JSON for Prawns ${prawnLabels.join(', ')}. Remember: whole-number scores 1–10 for every criterion_id (${criteriaIds.join(', ')}), a 1–2 sentence kind & cheeky comment per Prawn, top_pick_label matching a Prawn with the highest weighted Judge Total, and a ~3 sentence overall_commentary.`,
+    const referencePrawns = await fetchReferencePrawnsWithInlineImages({
+      supabase,
+    })
+
+    const { systemInstruction, inputParts } = buildVerdictPrompt({
+      rules: compData.rules,
+      criteria: criteria.map((c) => ({
+        id: c.id,
+        name: c.name,
+        description: c.description,
+        weight: Number(c.weight),
+      })),
+      prawns: preparedPrawns,
+      judgingGuide: JUDGING_GUIDE,
+      referencePrawns,
     })
 
     const schema = buildVerdictResponseSchema(prawnLabels, criteriaIds)
@@ -500,7 +491,7 @@ export async function runVerdictGenerationJob(params: {
     const retryBudgetCutoffMs = 3.5 * 60 * 1000
     const baseInteractionRequest = {
       model: modelId,
-      system_instruction: ROBO_PRAWN_SYSTEM_INSTRUCTION,
+      system_instruction: systemInstruction,
       input: inputParts,
       response_format: {
         type: 'text' as const,

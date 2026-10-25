@@ -34,3 +34,27 @@ You can check out [the Next.js GitHub repository](https://github.com/vercel/next
 The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
 
 Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+
+## Reference Prawns Seed Script
+
+To extract video frames, downscale reference stills, and upload them to the public `reference-prawns` Supabase Storage bucket:
+
+```bash
+# 1. Extract preview stills and candidate video frames locally without uploading:
+node scripts/seed-reference-prawns.mjs --preview-only
+
+# 2. Override a video prawn's timestamp (in seconds) if needed and upload to Supabase:
+node scripts/seed-reference-prawns.mjs --frame 2024-A=1.5
+```
+
+Requires `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in `.env.local` (or environment) when uploading.
+
+## AI Judge Backtest Script
+
+To replay the 2020–2025 competitions locally against `gemini-3.8-flash` (comparing the uncalibrated `old` prompt vs the calibrated `new` prompt with leave-one-year-out Reference Prawns) without writing anything to Supabase:
+
+```bash
+node scripts/backtest-ai-judge.mjs --mode both --model gemini-3.8-flash
+```
+
+The report is printed to the console and saved to `.scratch/backtest-report.md`.
