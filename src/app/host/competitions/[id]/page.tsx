@@ -1,4 +1,6 @@
 import { Suspense } from 'react'
+
+export const maxDuration = 300
 import { headers } from 'next/headers'
 import { notFound } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'

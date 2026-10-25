@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   classifyGeminiError,
+  evaluateGeminiRetryPolicy,
   formatGeminiErrorPlainly,
 } from './errors'
 
@@ -99,5 +100,69 @@ describe('Gemini error classifier and friendly formatter (Issue #44)', () => {
     expect(formatGeminiErrorPlainly(unknownErr)).toBe(
       'Unexpected response length 4032 bytes'
     )
+  })
+})
+
+describe('Gemini automatic retry policy with backoff and jitter (Issue #45)', () => {
+  it('retries busy errors on attempts 1 (~5s) and 2 (~15s), and stops on attempt 3', () => {
+    const attempt1Min = evaluateGeminiRetryPolicy({
+      category: 'busy',
+      attemptNumber: 1,
+      randomValue: 0,
+    })
+    const attempt1Max = evaluateGeminiRetryPolicy({
+      category: 'busy',
+      attemptNumber: 1,
+      randomValue: 1,
+    })
+    expect(attempt1Min.shouldRetry).toBe(true)
+    expect(attempt1Min.delayMs).toBeGreaterThanOrEqual(4000)
+    expect(attempt1Max.delayMs).toBeLessThanOrEqual(6000)
+
+    const attempt2Mid = evaluateGeminiRetryPolicy({
+      category: 'busy',
+      attemptNumber: 2,
+      randomValue: 0.5,
+    })
+    expect(attempt2Mid.shouldRetry).toBe(true)
+    expect(attempt2Mid.delayMs).toBeGreaterThanOrEqual(13000)
+    expect(attempt2Mid.delayMs).toBeLessThanOrEqual(17000)
+
+    const attempt3 = evaluateGeminiRetryPolicy({
+      category: 'busy',
+      attemptNumber: 3,
+      randomValue: 0.5,
+    })
+    expect(attempt3).toEqual({ shouldRetry: false, delayMs: 0 })
+  })
+
+  it('retries rate_limited errors once (~20s) and stops on attempt 2', () => {
+    const attempt1 = evaluateGeminiRetryPolicy({
+      category: 'rate_limited',
+      attemptNumber: 1,
+      randomValue: 0.5,
+    })
+    expect(attempt1.shouldRetry).toBe(true)
+    expect(attempt1.delayMs).toBeGreaterThanOrEqual(18000)
+    expect(attempt1.delayMs).toBeLessThanOrEqual(22000)
+
+    const attempt2 = evaluateGeminiRetryPolicy({
+      category: 'rate_limited',
+      attemptNumber: 2,
+      randomValue: 0.5,
+    })
+    expect(attempt2).toEqual({ shouldRetry: false, delayMs: 0 })
+  })
+
+  it('never retries model_rejected, auth, or unknown errors', () => {
+    for (const category of ['model_rejected', 'auth', 'unknown'] as const) {
+      expect(
+        evaluateGeminiRetryPolicy({
+          category,
+          attemptNumber: 1,
+          randomValue: 0.5,
+        })
+      ).toEqual({ shouldRetry: false, delayMs: 0 })
+    }
   })
 })

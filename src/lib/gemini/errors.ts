@@ -251,3 +251,51 @@ export function formatGeminiErrorPlainly(err: unknown): string {
       return classified.rawMessage
   }
 }
+
+/**
+ * Pure retry policy for AI Verdict runs (Issue #45).
+ * - On `busy`: up to 3 attempts total (retries on attempt 1 (~5s) and attempt 2 (~15s), stops on attempt 3).
+ * - On `rate_limited`: 1 retry after ~20s (retries on attempt 1, stops on attempt 2).
+ * - Never retries `model_rejected`, `auth`, or `unknown`.
+ */
+export function evaluateGeminiRetryPolicy(params: {
+  category: GeminiErrorCategory
+  attemptNumber: number
+  randomValue?: number
+}): {
+  shouldRetry: boolean
+  delayMs: number
+} {
+  const rand = Math.max(0, Math.min(1, params.randomValue ?? Math.random()))
+
+  if (params.category === 'busy') {
+    if (params.attemptNumber === 1) {
+      // ~5s (4000ms to 6000ms)
+      return {
+        shouldRetry: true,
+        delayMs: Math.round(4000 + rand * 2000),
+      }
+    }
+    if (params.attemptNumber === 2) {
+      // ~15s (13000ms to 17000ms)
+      return {
+        shouldRetry: true,
+        delayMs: Math.round(13000 + rand * 4000),
+      }
+    }
+    return { shouldRetry: false, delayMs: 0 }
+  }
+
+  if (params.category === 'rate_limited') {
+    if (params.attemptNumber === 1) {
+      // ~20s (18000ms to 22000ms)
+      return {
+        shouldRetry: true,
+        delayMs: Math.round(18000 + rand * 4000),
+      }
+    }
+    return { shouldRetry: false, delayMs: 0 }
+  }
+
+  return { shouldRetry: false, delayMs: 0 }
+}

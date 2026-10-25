@@ -11,6 +11,7 @@ import {
 
 import {
   classifyGeminiError,
+  evaluateGeminiRetryPolicy,
   formatGeminiErrorPlainly,
   type ClassifiedGeminiError,
   type GeminiErrorCategory,
@@ -18,6 +19,7 @@ import {
 
 export {
   classifyGeminiError,
+  evaluateGeminiRetryPolicy,
   formatGeminiErrorPlainly,
   type ClassifiedGeminiError,
   type GeminiErrorCategory,
@@ -494,88 +496,153 @@ export async function runVerdictGenerationJob(params: {
     })
 
     const schema = buildVerdictResponseSchema(prawnLabels, criteriaIds)
+    const runStartedAt = Date.now()
+    const retryBudgetCutoffMs = 3.5 * 60 * 1000
 
-    // Prefer Gemini background execution via Interactions API; fall back to foreground interaction if background is rejected for plain model calls
-    let interaction: Awaited<ReturnType<typeof ai.interactions.create>>
-    try {
-      interaction = await ai.interactions.create({
-        model: modelId,
-        system_instruction: ROBO_PRAWN_SYSTEM_INSTRUCTION,
-        input: inputParts,
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema,
-        },
-        background: true,
-      })
-    } catch (bgErr) {
-      const msg = bgErr instanceof Error ? bgErr.message.toLowerCase() : ''
+    // Retry loop (Issue #45): reuses uploaded inputParts without re-uploading media
+    for (let attempt = 1; ; attempt++) {
+      await supabase
+        .from('ai_verdicts')
+        .update({ attempt_count: attempt })
+        .eq('id', verdictId)
+
+      let interaction: Awaited<ReturnType<typeof ai.interactions.create>>
+      try {
+        try {
+          interaction = await ai.interactions.create({
+            model: modelId,
+            system_instruction: ROBO_PRAWN_SYSTEM_INSTRUCTION,
+            input: inputParts,
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema,
+            },
+            background: true,
+          })
+        } catch (bgErr) {
+          const msg = bgErr instanceof Error ? bgErr.message.toLowerCase() : ''
+          if (
+            msg.includes('background') ||
+            msg.includes('unsupported') ||
+            msg.includes('invalid_argument')
+          ) {
+            interaction = await ai.interactions.create({
+              model: modelId,
+              system_instruction: ROBO_PRAWN_SYSTEM_INSTRUCTION,
+              input: inputParts,
+              response_format: {
+                type: 'text',
+                mime_type: 'application/json',
+                schema,
+              },
+            })
+          } else {
+            throw bgErr
+          }
+        }
+      } catch (createErr) {
+        const classified = classifyGeminiError(createErr)
+        const decision = evaluateGeminiRetryPolicy({
+          category: classified.category,
+          attemptNumber: attempt,
+        })
+        if (
+          decision.shouldRetry &&
+          Date.now() - runStartedAt + decision.delayMs < retryBudgetCutoffMs
+        ) {
+          await new Promise((r) => setTimeout(r, decision.delayMs))
+          continue
+        }
+        throw createErr
+      }
+
+      if (interaction.id) {
+        await supabase
+          .from('ai_verdicts')
+          .update({ gemini_interaction_id: interaction.id, attempt_count: attempt })
+          .eq('id', verdictId)
+      }
+
+      // Poll background interaction so capacity spikes / 500s / 429s during execution can be retried automatically
       if (
-        msg.includes('background') ||
-        msg.includes('unsupported') ||
-        msg.includes('invalid_argument')
+        interaction.id &&
+        (interaction.status === 'in_progress' || interaction.status === 'queued')
       ) {
-        interaction = await ai.interactions.create({
-          model: modelId,
-          system_instruction: ROBO_PRAWN_SYSTEM_INSTRUCTION,
-          input: inputParts,
-          response_format: {
-            type: 'text',
-            mime_type: 'application/json',
-            schema,
-          },
-        })
-      } else {
-        throw bgErr
+        for (let poll = 0; poll < 40; poll++) {
+          if (Date.now() - runStartedAt >= retryBudgetCutoffMs) break
+          await new Promise((r) => setTimeout(r, 2000))
+          interaction = await ai.interactions.get(interaction.id)
+          if (
+            interaction.status !== 'in_progress' &&
+            interaction.status !== 'queued'
+          ) {
+            break
+          }
+        }
       }
-    }
 
-    if (interaction.id) {
-      await supabase
-        .from('ai_verdicts')
-        .update({ gemini_interaction_id: interaction.id })
-        .eq('id', verdictId)
-    }
-
-    if (interaction.status === 'completed') {
-      const outputText = interaction.output_text ?? ''
-      const tokensUsed = interaction.usage?.total_tokens ?? null
-      await finalizeVerdictFromOutput({
-        supabase,
-        verdictId,
-        competitionId,
-        outputText,
-        tokensUsed,
-      })
-      // Best-effort cleanup of uploaded Gemini files
-      for (const name of uploadedFileNames) {
-        await ai.files.delete({ name }).catch(() => undefined)
-      }
-    } else if (
-      interaction.status === 'failed' ||
-      interaction.status === 'cancelled' ||
-      interaction.status === 'incomplete'
-    ) {
-      const errDetail =
-        interaction.errors?.[0]?.message ??
-        `Gemini interaction ended with status "${interaction.status}".`
-      await supabase
-        .from('ai_verdicts')
-        .update({
-          status: 'failed',
-          finished_at: new Date().toISOString(),
-          error_message: formatGeminiErrorPlainly(interaction),
-          raw_error_code: classifyGeminiError(interaction).rawCode,
-          raw_error_status: classifyGeminiError(interaction).rawStatus,
-          raw_error_message: errDetail,
+      if (interaction.status === 'completed') {
+        const outputText = interaction.output_text ?? ''
+        const tokensUsed = interaction.usage?.total_tokens ?? null
+        await finalizeVerdictFromOutput({
+          supabase,
+          verdictId,
+          competitionId,
+          outputText,
+          tokensUsed,
         })
-        .eq('id', verdictId)
-      for (const name of uploadedFileNames) {
-        await ai.files.delete({ name }).catch(() => undefined)
+        for (const name of uploadedFileNames) {
+          await ai.files.delete({ name }).catch(() => undefined)
+        }
+        return
       }
+
+      if (
+        interaction.status === 'failed' ||
+        interaction.status === 'cancelled' ||
+        interaction.status === 'incomplete'
+      ) {
+        const classified = classifyGeminiError(interaction)
+        const decision = evaluateGeminiRetryPolicy({
+          category: classified.category,
+          attemptNumber: attempt,
+        })
+        if (
+          decision.shouldRetry &&
+          Date.now() - runStartedAt + decision.delayMs < retryBudgetCutoffMs
+        ) {
+          await supabase
+            .from('ai_verdicts')
+            .update({ gemini_interaction_id: null })
+            .eq('id', verdictId)
+          await new Promise((r) => setTimeout(r, decision.delayMs))
+          continue
+        }
+
+        const errDetail =
+          interaction.errors?.[0]?.message ??
+          `Gemini interaction ended with status "${interaction.status}".`
+        await supabase
+          .from('ai_verdicts')
+          .update({
+            status: 'failed',
+            finished_at: new Date().toISOString(),
+            error_message: formatGeminiErrorPlainly(interaction),
+            raw_error_code: classified.rawCode,
+            raw_error_status: classified.rawStatus,
+            raw_error_message: errDetail,
+          })
+          .eq('id', verdictId)
+        for (const name of uploadedFileNames) {
+          await ai.files.delete({ name }).catch(() => undefined)
+        }
+        return
+      }
+
+      // Otherwise still in_progress after polling window: refreshVerdict() will continue polling
+      return
     }
-    // Otherwise status is 'in_progress' or 'queued': refreshVerdict() will poll it until completion!
   } catch (err) {
     await supabase
       .from('ai_verdicts')
@@ -669,7 +736,7 @@ export async function refreshVerdict(params: {
   const { data: verdict, error: fetchErr } = await supabase
     .from('ai_verdicts')
     .select(
-      'id, competition_id, model_id, status, gemini_interaction_id, started_at, error_message'
+      'id, competition_id, model_id, status, gemini_interaction_id, started_at, error_message, attempt_count'
     )
     .eq('id', verdictId)
     .single()
@@ -732,6 +799,15 @@ export async function refreshVerdict(params: {
       const errDetail =
         interaction.errors?.[0]?.message ??
         `Gemini interaction ended with status "${interaction.status}".`
+      const classified = classifyGeminiError(interaction)
+      const ageMs = Date.now() - new Date(verdict.started_at).getTime()
+      const retryDecision = evaluateGeminiRetryPolicy({
+        category: classified.category,
+        attemptNumber: Number(verdict.attempt_count ?? 1),
+      })
+      if (retryDecision.shouldRetry && ageMs < 3.5 * 60 * 1000) {
+        return { ok: true, status: 'running' }
+      }
       const plainErr = formatGeminiErrorPlainly(interaction)
       await supabase
         .from('ai_verdicts')
