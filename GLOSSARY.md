@@ -14,6 +14,10 @@ _Avoid_: Admin, organiser, owner
 A family member who may take part across many competitions; in any competition they enter, they peel exactly one prawn and nominate exactly one judge.
 _Avoid_: Participant, contestant, competitor, entrant
 
+**Past Win**:
+A year a peeler is recorded by the host as having won the competition, kept for reference only; every year has at most one winner, and past wins are never shown to judges.
+_Avoid_: Title, trophy, championship, victory
+
 **Judge**:
 A person invited to score every prawn in a single competition without knowing who peeled it.
 _Avoid_: Reviewer, voter, scorer
