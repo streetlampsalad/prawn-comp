@@ -147,7 +147,7 @@ export const STARTER_SET: {
   criteria: readonly StarterCriterion[]
 } = {
   rules:
-    "🦐 Welcome, Judge! Score each prawn 1–10 on every category. You don't know whose prawn is whose, so no favouritism! Look at the photos and videos closely, leave a cheeky comment if you like, and pick your favourite at the end. Have fun!",
+    "🦐 Welcome, Judge! Score each prawn 1–10 for each of the key criteria. You don't know who peeled which prawn, so there's no favouritism here! Look at the photos and videos closely, leave a cheeky comment. Have fun!",
   criteria: [
     {
       name: 'Clean as a Whistle',

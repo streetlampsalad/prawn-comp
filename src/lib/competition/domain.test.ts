@@ -28,7 +28,9 @@ import {
 describe('STARTER_SET (Issue #25)', () => {
   it('provides 4 starter criteria at weight 1 and non-empty fun starter rules', () => {
     expect(STARTER_SET.rules.trim().length).toBeGreaterThan(0)
-    expect(STARTER_SET.rules).toContain('Welcome, Judge!')
+    expect(STARTER_SET.rules).toBe(
+      "🦐 Welcome, Judge! Score each prawn 1–10 for each of the key criteria. You don't know who peeled which prawn, so there's no favouritism here! Look at the photos and videos closely, leave a cheeky comment. Have fun!"
+    )
     expect(STARTER_SET.criteria).toHaveLength(4)
     expect(STARTER_SET.criteria.map((c) => c.name)).toEqual([
       'Clean as a Whistle',
