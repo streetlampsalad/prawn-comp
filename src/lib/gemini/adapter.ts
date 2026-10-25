@@ -509,23 +509,7 @@ export async function runVerdictGenerationJob(params: {
 
       let interaction: Awaited<ReturnType<typeof ai.interactions.create>>
       try {
-        try {
-          interaction = await ai.interactions.create({
-            ...baseInteractionRequest,
-            background: true,
-          })
-        } catch (bgErr) {
-          const msg = bgErr instanceof Error ? bgErr.message.toLowerCase() : ''
-          if (
-            msg.includes('background') ||
-            msg.includes('unsupported') ||
-            msg.includes('invalid_argument')
-          ) {
-            interaction = await ai.interactions.create(baseInteractionRequest)
-          } else {
-            throw bgErr
-          }
-        }
+        interaction = await ai.interactions.create(baseInteractionRequest)
 
         if (interaction.id) {
           await supabase
