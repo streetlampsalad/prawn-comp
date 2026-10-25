@@ -43,6 +43,10 @@ export interface AiVerdict {
   finished_at: string | null
   tokens_used: number | null
   error_message: string | null
+  raw_error_code?: number | null
+  raw_error_status?: string | null
+  raw_error_message?: string | null
+  attempt_count?: number
   overall_commentary: string | null
   top_pick_prawn_id: string | null
   created_at?: string

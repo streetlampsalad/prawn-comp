@@ -9,6 +9,19 @@ import {
   type RawGeminiModel,
 } from '@/lib/competition/domain'
 
+import {
+  classifyGeminiError,
+  formatGeminiErrorPlainly,
+  type ClassifiedGeminiError,
+  type GeminiErrorCategory,
+} from './errors'
+
+export {
+  classifyGeminiError,
+  formatGeminiErrorPlainly,
+  type ClassifiedGeminiError,
+  type GeminiErrorCategory,
+}
 /**
  * Returns true when a non-empty GEMINI_API_KEY is configured on the server.
  * Never exposes the key itself to callers.
@@ -30,40 +43,6 @@ export function getGeminiClient(): GoogleGenAI {
     )
   }
   return new GoogleGenAI({ vertexai: false, apiKey })
-}
-
-/**
- * Formats a Gemini SDK / API error into plain, family-friendly words for the Host.
- */
-export function formatGeminiErrorPlainly(err: unknown): string {
-  const raw =
-    err instanceof Error
-      ? err.message
-      : typeof err === 'string'
-        ? err
-        : 'Unknown error from Gemini.'
-
-  const lower = raw.toLowerCase()
-  if (
-    lower.includes('permission_denied') ||
-    lower.includes('403') ||
-    lower.includes('not allowed') ||
-    lower.includes('billing')
-  ) {
-    return `This Gemini model isn't allowed on your current API key or billing tier (${raw}). Try picking a Flash model or check your AI Studio usage & limits.`
-  }
-  if (
-    lower.includes('resource_exhausted') ||
-    lower.includes('quota') ||
-    lower.includes('429') ||
-    lower.includes('rate limit')
-  ) {
-    return `Gemini rate limit or quota reached (${raw}). Wait a moment and retry, or pick a lighter Flash model.`
-  }
-  if (lower.includes('not_found') || lower.includes('404')) {
-    return `The selected Gemini model could not be found (${raw}). Please pick another model from the live list.`
-  }
-  return raw
 }
 
 /**
@@ -333,6 +312,9 @@ async function finalizeVerdictFromOutput(params: {
       overall_commentary: parsed.overallCommentary,
       top_pick_prawn_id: parsed.topPickPrawnId,
       error_message: null,
+      raw_error_code: null,
+      raw_error_status: null,
+      raw_error_message: null,
     })
     .eq('id', verdictId)
 
@@ -583,7 +565,10 @@ export async function runVerdictGenerationJob(params: {
         .update({
           status: 'failed',
           finished_at: new Date().toISOString(),
-          error_message: formatGeminiErrorPlainly(errDetail),
+          error_message: formatGeminiErrorPlainly(interaction),
+          raw_error_code: classifyGeminiError(interaction).rawCode,
+          raw_error_status: classifyGeminiError(interaction).rawStatus,
+          raw_error_message: errDetail,
         })
         .eq('id', verdictId)
       for (const name of uploadedFileNames) {
@@ -598,6 +583,9 @@ export async function runVerdictGenerationJob(params: {
         status: 'failed',
         finished_at: new Date().toISOString(),
         error_message: formatGeminiErrorPlainly(err),
+        raw_error_code: classifyGeminiError(err).rawCode,
+        raw_error_status: classifyGeminiError(err).rawStatus,
+        raw_error_message: classifyGeminiError(err).rawMessage,
       })
       .eq('id', verdictId)
 
@@ -744,13 +732,16 @@ export async function refreshVerdict(params: {
       const errDetail =
         interaction.errors?.[0]?.message ??
         `Gemini interaction ended with status "${interaction.status}".`
-      const plainErr = formatGeminiErrorPlainly(errDetail)
+      const plainErr = formatGeminiErrorPlainly(interaction)
       await supabase
         .from('ai_verdicts')
         .update({
           status: 'failed',
           finished_at: new Date().toISOString(),
           error_message: plainErr,
+          raw_error_code: classifyGeminiError(interaction).rawCode,
+          raw_error_status: classifyGeminiError(interaction).rawStatus,
+          raw_error_message: errDetail,
         })
         .eq('id', verdict.id)
       return { ok: false, status: 'failed', error: plainErr }
@@ -765,6 +756,9 @@ export async function refreshVerdict(params: {
         status: 'failed',
         finished_at: new Date().toISOString(),
         error_message: plainErr,
+        raw_error_code: classifyGeminiError(err).rawCode,
+        raw_error_status: classifyGeminiError(err).rawStatus,
+        raw_error_message: classifyGeminiError(err).rawMessage,
       })
       .eq('id', verdict.id)
     return { ok: false, status: 'failed', error: plainErr }
