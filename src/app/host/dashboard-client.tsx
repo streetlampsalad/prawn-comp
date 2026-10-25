@@ -9,7 +9,11 @@ import {
   deletePeelerAction,
   renamePeelerAction,
 } from './actions'
-import type { Competition, Peeler } from '@/lib/competition/domain'
+import {
+  formatCompetitionDisplayName,
+  type Competition,
+  type Peeler,
+} from '@/lib/competition/domain'
 
 export function PeelersManager({ peelers }: { peelers: Peeler[] }) {
   const [newName, setNewName] = useState('')
@@ -201,7 +205,9 @@ export function CreateCompetitionCard({
 }) {
   const router = useRouter()
   const currentYear = new Date().getFullYear()
-  const [name, setName] = useState(`Family Prawn Peeling ${currentYear}`)
+  const [name, setName] = useState(
+    `${currentYear} Bares Family Prawn Peeling Competition`
+  )
   const [year, setYear] = useState(String(currentYear))
   const [deadline, setDeadline] = useState('')
   const [copyFromId, setCopyFromId] = useState('')
@@ -314,7 +320,7 @@ export function CreateCompetitionCard({
                 <option value="">Use Starter Set (4 fun criteria &amp; rules)</option>
                 {existingCompetitions.map((c) => (
                   <option key={c.id} value={c.id}>
-                    {c.name} ({c.year})
+                    {formatCompetitionDisplayName(c)}
                   </option>
                 ))}
               </select>

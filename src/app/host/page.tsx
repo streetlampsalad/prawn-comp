@@ -2,7 +2,11 @@ import { Suspense } from 'react'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/server'
 import { CreateCompetitionCard, PeelersManager } from './dashboard-client'
-import type { Competition, Peeler } from '@/lib/competition/domain'
+import {
+  formatCompetitionDisplayName,
+  type Competition,
+  type Peeler,
+} from '@/lib/competition/domain'
 
 function formatBytes(bytes: number): string {
   if (bytes <= 0) return '0 MB'
@@ -108,10 +112,7 @@ async function DashboardData() {
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <span className="truncate text-sm font-bold text-slate-900">
-                        {comp.name}
-                      </span>
-                      <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
-                        {comp.year}
+                        {formatCompetitionDisplayName(comp)}
                       </span>
                     </div>
                     {comp.deadline ? (

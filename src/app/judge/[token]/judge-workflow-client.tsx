@@ -12,6 +12,7 @@ import {
 import {
   computeJudgeProgress,
   evaluateJudgeScorecardReview,
+  formatCompetitionDisplayName,
   sortPrawnsByLabel,
   type Criterion,
   type PrawnMedia,
@@ -153,7 +154,7 @@ export function JudgeWorkflowClient({
           <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
             High five, <strong>{judge.name}</strong>! 🙌 Your scores for{' '}
             <strong>
-              {competition.name} ({competition.year})
+              {formatCompetitionDisplayName(competition)}
             </strong>{' '}
             are locked in. Sit back, grab a prawn, and wait for the big reveal! 🦐
           </p>
@@ -202,7 +203,7 @@ export function JudgeWorkflowClient({
           ) : null}
           <div className="p-6">
           <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-900">
-            🦐 {competition.name} ({competition.year})
+            🦐 {formatCompetitionDisplayName(competition)}
           </span>
           <h1 className="mt-3 text-2xl font-bold tracking-tight text-slate-900">
             G&apos;day, Judge {judge.name}! 👋

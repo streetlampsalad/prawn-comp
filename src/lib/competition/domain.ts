@@ -869,6 +869,26 @@ export function buildWhatsAppInviteUrl(params: {
   return `https://wa.me/?text=${encodedText}`
 }
 
+/**
+ * Formats a Competition's display name from its name and year without doubling the year (Issue #39).
+ * If the name already contains the year as a standalone 4-digit number, returns the name unchanged;
+ * otherwise returns "{year} {name}".
+ */
+export function formatCompetitionDisplayName(params: {
+  name: string
+  year: number
+}): string {
+  const trimmed = params.name.trim()
+  const yearStr = String(params.year)
+  const containsStandaloneYear = new RegExp(`(?<!\\d)${yearStr}(?!\\d)`).test(
+    trimmed
+  )
+  if (containsStandaloneYear) {
+    return trimmed
+  }
+  return `${yearStr} ${trimmed}`
+}
+
 export function buildDefaultWhatsAppMessage(params: {
   judgeName: string
   competitionName: string
@@ -876,15 +896,19 @@ export function buildDefaultWhatsAppMessage(params: {
   inviteUrl: string
   deadline?: string | null
 }): string {
-  const deadlineLine = params.deadline
-    ? `\n⏰ Try to get your scores in by ${new Date(params.deadline).toLocaleDateString('en-AU', {
+  const displayName = formatCompetitionDisplayName({
+    name: params.competitionName,
+    year: params.competitionYear,
+  })
+  const deadlineBlock = params.deadline
+    ? `\n\n⏰ Try to get your scores in by ${new Date(params.deadline).toLocaleDateString('en-AU', {
         day: 'numeric',
         month: 'short',
         year: 'numeric',
       })}!`
     : ''
 
-  return `G'day ${params.judgeName}! 🦐🎉\n\nYou're an official Judge for ${params.competitionName} (${params.competitionYear})! 🏆\n\nTap your secret Judge link below to check out the prawns, score each one out of 10, and crown your Top Pick:${deadlineLine}\n${params.inviteUrl}`
+  return `G'day ${params.judgeName}! 🦐🎉\n\nYou're an official Judge for the ${displayName} 🏆\n\nJudging looks a little different this year, I've built a website to cast your votes. Select a rating out of 1-10 for each of the key criteria and don't forget to add some comments!${deadlineBlock}\n\nTap the link below to start your judging.\n${params.inviteUrl}`
 }
 
 /**

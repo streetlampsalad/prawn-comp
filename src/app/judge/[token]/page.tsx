@@ -5,6 +5,7 @@ import {
   type JudgeSessionPrawn,
 } from './judge-workflow-client'
 import {
+  formatCompetitionDisplayName,
   sortPrawnsByLabel,
   type Criterion,
   type PrawnMedia,
@@ -70,7 +71,10 @@ async function JudgeSessionContent({
         <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
           Hey <strong>{sessionPayload.judge?.name}</strong>! 👋{' '}
           <strong>
-            {sessionPayload.competition?.name} ({sessionPayload.competition?.year})
+            {formatCompetitionDisplayName({
+              name: sessionPayload.competition?.name ?? '',
+              year: sessionPayload.competition?.year ?? 0,
+            })}
           </strong>{' '}
           isn&apos;t open for judging just yet. The peelers are still hard at work — tap this link again once the Host says &ldquo;Go!&rdquo; 🎉
         </p>
@@ -90,7 +94,10 @@ async function JudgeSessionContent({
         <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
           Thanks for judging, <strong>{sessionPayload.judge?.name}</strong>! 🙌 Voting for{' '}
           <strong>
-            {sessionPayload.competition?.name} ({sessionPayload.competition?.year})
+            {formatCompetitionDisplayName({
+              name: sessionPayload.competition?.name ?? '',
+              year: sessionPayload.competition?.year ?? 0,
+            })}
           </strong>{' '}
           is now closed. Time to find out who peeled the champion prawn! 🦐👑
         </p>

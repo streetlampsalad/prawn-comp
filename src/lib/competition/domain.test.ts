@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   buildDefaultWhatsAppMessage,
   buildWhatsAppInviteUrl,
+  formatCompetitionDisplayName,
   calculateCompetitionResults,
   canActivateAiVerdict,
   computeJudgeProgress,
@@ -443,18 +444,64 @@ describe('calculateCompetitionResults (Issues #13, #17)', () => {
 })
 
 describe('WhatsApp and anonymous storage helpers (Issues #5, #7, #27, #30)', () => {
-  it('builds playful, emoji-friendly WhatsApp messages and wa.me URLs with or without a phone number', () => {
-    const msg = buildDefaultWhatsAppMessage({
+  it('formats Competition display name without doubling the year (Issue #39)', () => {
+    expect(
+      formatCompetitionDisplayName({
+        name: '2026 Bares Family Prawn Peeling Competition',
+        year: 2026,
+      })
+    ).toBe('2026 Bares Family Prawn Peeling Competition')
+
+    expect(
+      formatCompetitionDisplayName({
+        name: 'Family Prawn Peeling 2026',
+        year: 2026,
+      })
+    ).toBe('Family Prawn Peeling 2026')
+
+    expect(
+      formatCompetitionDisplayName({
+        name: 'Bares Family Prawn Peeling Competition',
+        year: 2026,
+      })
+    ).toBe('2026 Bares Family Prawn Peeling Competition')
+
+    // A year-like substring inside a longer number does not count as the year
+    expect(
+      formatCompetitionDisplayName({
+        name: 'Room 120265 Prawn Off',
+        year: 2026,
+      })
+    ).toBe('2026 Room 120265 Prawn Off')
+  })
+
+  it('builds the new WhatsApp invite message with or without a Deadline and never doubles the year (Issues #7, #39)', () => {
+    const withoutDeadline = buildDefaultWhatsAppMessage({
+      judgeName: 'Kate',
+      competitionName: '2026 Bares Family Prawn Peeling Competition',
+      competitionYear: 2026,
+      inviteUrl: 'https://prawn-comp.vercel.app/judge/tok-kate',
+    })
+    expect(withoutDeadline).toBe(
+      "G'day Kate! 🦐🎉\n\nYou're an official Judge for the 2026 Bares Family Prawn Peeling Competition 🏆\n\nJudging looks a little different this year, I've built a website to cast your votes. Select a rating out of 1-10 for each of the key criteria and don't forget to add some comments!\n\nTap the link below to start your judging.\nhttps://prawn-comp.vercel.app/judge/tok-kate"
+    )
+    expect(withoutDeadline.match(/2026/g)).toHaveLength(1)
+
+    const withDeadline = buildDefaultWhatsAppMessage({
       judgeName: 'Grandpa',
       competitionName: 'Christmas Prawns',
       competitionYear: 2026,
       inviteUrl: 'https://prawn-comp.vercel.app/judge/tok123',
       deadline: '2026-12-25T05:00:00Z',
     })
-    expect(msg).toContain("G'day Grandpa! 🦐🎉")
-    expect(msg).toContain('Christmas Prawns (2026)')
-    expect(msg).toContain('crown your Top Pick')
-    expect(msg).toContain('https://prawn-comp.vercel.app/judge/tok123')
+    const formattedDate = new Date('2026-12-25T05:00:00Z').toLocaleDateString('en-AU', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    })
+    expect(withDeadline).toBe(
+      `G'day Grandpa! 🦐🎉\n\nYou're an official Judge for the 2026 Christmas Prawns 🏆\n\nJudging looks a little different this year, I've built a website to cast your votes. Select a rating out of 1-10 for each of the key criteria and don't forget to add some comments!\n\n⏰ Try to get your scores in by ${formattedDate}!\n\nTap the link below to start your judging.\nhttps://prawn-comp.vercel.app/judge/tok123`
+    )
 
     expect(buildWhatsAppInviteUrl({ phone: '+61 412 345 678', message: 'Hello' })).toBe(
       'https://wa.me/61412345678?text=Hello'
