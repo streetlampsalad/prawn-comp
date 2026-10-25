@@ -3,6 +3,9 @@ import {
   buildDefaultWhatsAppMessage,
   buildWhatsAppInviteUrl,
   formatCompetitionDisplayName,
+  formatPastWinConflictError,
+  sortPastWinsAscending,
+  validatePastWinYear,
   calculateCompetitionResults,
   canActivateAiVerdict,
   computeJudgeProgress,
@@ -1024,5 +1027,61 @@ describe('Count AI Judge in results (Issue #36)', () => {
       place: 2,
       sharedPlace: false,
     })
+  })
+})
+
+describe('Peeler Past Wins validation and formatting (Issue #42)', () => {
+  it('accepts valid 4-digit years up to the current year and rejects non-numeric, non-4-digit, or future years', () => {
+    expect(validatePastWinYear('2023', 2026)).toEqual({
+      valid: true,
+      year: 2023,
+    })
+    expect(validatePastWinYear(2026, 2026)).toEqual({
+      valid: true,
+      year: 2026,
+    })
+
+    const nonNumeric = validatePastWinYear('abcd', 2026)
+    expect(nonNumeric.valid).toBe(false)
+    expect(nonNumeric.error).toContain('4-digit year')
+
+    const threeDigit = validatePastWinYear('999', 2026)
+    expect(threeDigit.valid).toBe(false)
+    expect(threeDigit.error).toContain('4-digit year')
+
+    const fiveDigit = validatePastWinYear('20260', 2026)
+    expect(fiveDigit.valid).toBe(false)
+    expect(fiveDigit.error).toContain('4-digit year')
+
+    const future = validatePastWinYear('2027', 2026)
+    expect(future.valid).toBe(false)
+    expect(future.error).toContain('future')
+  })
+
+  it('formats conflict messages naming the current holder or duplicate for the same Peeler, and sorts Past Wins oldest to newest', () => {
+    expect(
+      formatPastWinConflictError({
+        year: 2019,
+        holderPeelerId: 'peeler-tom',
+        targetPeelerId: 'peeler-kate',
+        holderName: 'Tom',
+      })
+    ).toBe("2019 is already recorded as Tom's win — remove it from Tom first.")
+
+    expect(
+      formatPastWinConflictError({
+        year: 2019,
+        holderPeelerId: 'peeler-kate',
+        targetPeelerId: 'peeler-kate',
+        holderName: 'Kate',
+      })
+    ).toBe('Kate already has 2019 recorded as a Past Win.')
+
+    const sorted = sortPastWinsAscending([
+      { id: 'w2', peeler_id: 'p1', year: 2023 },
+      { id: 'w1', peeler_id: 'p1', year: 2019 },
+      { id: 'w3', peeler_id: 'p1', year: 2021 },
+    ])
+    expect(sorted.map((w) => w.year)).toEqual([2019, 2021, 2023])
   })
 })

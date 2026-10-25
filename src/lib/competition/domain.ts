@@ -1,9 +1,17 @@
 export type CompetitionStage = 'setup' | 'judging' | 'closed'
 
+export interface PeelerPastWin {
+  id: string
+  peeler_id: string
+  year: number
+  created_at?: string
+}
+
 export interface Peeler {
   id: string
   name: string
   created_at?: string
+  past_wins?: PeelerPastWin[]
 }
 
 export type AiVerdictStatus = 'running' | 'succeeded' | 'failed'
@@ -1464,4 +1472,57 @@ export function canActivateAiVerdict(params: {
     }
   }
   return { allowed: true }
+}
+
+// ============================================================================
+// Issue #42: Peeler Past Wins — pure validation, conflict message, and sorting
+// ============================================================================
+
+export function validatePastWinYear(
+  rawYear: string | number,
+  currentYear: number = new Date().getFullYear()
+): {
+  valid: boolean
+  year?: number
+  error?: string
+} {
+  const str = String(rawYear ?? '').trim()
+  if (!/^\d{4}$/.test(str)) {
+    return {
+      valid: false,
+      error: 'Please enter a valid 4-digit year (e.g. 2023).',
+    }
+  }
+  const year = Number(str)
+  if (!Number.isInteger(year) || year < 1000 || year > 9999) {
+    return {
+      valid: false,
+      error: 'Please enter a valid 4-digit year (e.g. 2023).',
+    }
+  }
+  if (year > currentYear) {
+    return {
+      valid: false,
+      error: `Past Win year cannot be in the future (max ${currentYear}).`,
+    }
+  }
+  return { valid: true, year }
+}
+
+export function formatPastWinConflictError(params: {
+  year: number
+  holderPeelerId: string
+  targetPeelerId: string
+  holderName: string
+}): string {
+  if (params.holderPeelerId === params.targetPeelerId) {
+    return `${params.holderName} already has ${params.year} recorded as a Past Win.`
+  }
+  return `${params.year} is already recorded as ${params.holderName}'s win — remove it from ${params.holderName} first.`
+}
+
+export function sortPastWinsAscending<T extends { year: number }>(
+  wins: readonly T[]
+): T[] {
+  return [...wins].sort((a, b) => a.year - b.year)
 }

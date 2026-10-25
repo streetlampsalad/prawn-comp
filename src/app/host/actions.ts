@@ -9,8 +9,10 @@ import { isHostEmail } from '@/lib/auth/host'
 import {
   canActivateAiVerdict,
   evaluateStartJudgingChecklist,
+  formatPastWinConflictError,
   resolveInitialCompetitionSetup,
   suggestNextFreeLabel,
+  validatePastWinYear,
   validatePrawnLabel,
   type AiVerdictStatus,
   type CompetitionStage,
@@ -104,6 +106,106 @@ export async function deletePeelerAction(formData: FormData) {
   }
 
   const { error } = await supabase.from('peelers').delete().eq('id', id)
+  if (error) {
+    return { ok: false, error: error.message }
+  }
+
+  revalidatePath('/host')
+  return { ok: true }
+}
+
+// ============================================================================
+// ============================================================================
+// Issue #42: Peeler Past Wins actions
+// ============================================================================
+
+export async function addPeelerPastWinAction(formData: FormData) {
+  const supabase = await requireHostClient()
+  const peelerId = String(formData.get('peeler_id') ?? '').trim()
+  const yearRaw = String(formData.get('year') ?? '').trim()
+
+  if (!peelerId) {
+    return { ok: false, error: 'Peeler ID is required.' }
+  }
+
+  const validation = validatePastWinYear(yearRaw)
+  if (!validation.valid || validation.year === undefined) {
+    return { ok: false, error: validation.error ?? 'Invalid year.' }
+  }
+  const year = validation.year
+
+  const { data: existingWin } = await supabase
+    .from('peeler_past_wins')
+    .select('id, peeler_id, year')
+    .eq('year', year)
+    .maybeSingle()
+
+  if (existingWin) {
+    const { data: holderPeeler } = await supabase
+      .from('peelers')
+      .select('name')
+      .eq('id', existingWin.peeler_id)
+      .maybeSingle()
+    const holderName = holderPeeler?.name ?? 'another Peeler'
+    return {
+      ok: false,
+      error: formatPastWinConflictError({
+        year,
+        holderPeelerId: existingWin.peeler_id,
+        targetPeelerId: peelerId,
+        holderName,
+      }),
+    }
+  }
+
+  const { error } = await supabase
+    .from('peeler_past_wins')
+    .insert({ peeler_id: peelerId, year })
+
+  if (error) {
+    if (error.code === '23505') {
+      const { data: conflictRow } = await supabase
+        .from('peeler_past_wins')
+        .select('peeler_id')
+        .eq('year', year)
+        .maybeSingle()
+      const holderId = conflictRow?.peeler_id ?? ''
+      const { data: holderPeeler } = holderId
+        ? await supabase
+            .from('peelers')
+            .select('name')
+            .eq('id', holderId)
+            .maybeSingle()
+        : { data: null }
+      return {
+        ok: false,
+        error: formatPastWinConflictError({
+          year,
+          holderPeelerId: holderId,
+          targetPeelerId: peelerId,
+          holderName: holderPeeler?.name ?? 'another Peeler',
+        }),
+      }
+    }
+    return { ok: false, error: error.message }
+  }
+
+  revalidatePath('/host')
+  return { ok: true }
+}
+
+export async function removePeelerPastWinAction(formData: FormData) {
+  const supabase = await requireHostClient()
+  const id = String(formData.get('id') ?? '').trim()
+  if (!id) {
+    return { ok: false, error: 'Past Win ID is required.' }
+  }
+
+  const { error } = await supabase
+    .from('peeler_past_wins')
+    .delete()
+    .eq('id', id)
+
   if (error) {
     return { ok: false, error: error.message }
   }

@@ -4,13 +4,16 @@ import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { PendingButton } from '@/components/pending-button'
 import {
+  addPeelerPastWinAction,
   createCompetitionAction,
   createPeelerAction,
   deletePeelerAction,
+  removePeelerPastWinAction,
   renamePeelerAction,
 } from './actions'
 import {
   formatCompetitionDisplayName,
+  sortPastWinsAscending,
   type Competition,
   type Peeler,
 } from '@/lib/competition/domain'
@@ -19,6 +22,9 @@ export function PeelersManager({ peelers }: { peelers: Peeler[] }) {
   const [newName, setNewName] = useState('')
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editingName, setEditingName] = useState('')
+  const [winYearsByPeeler, setWinYearsByPeeler] = useState<
+    Record<string, string>
+  >({})
   const [error, setError] = useState<string | null>(null)
   const [pendingKey, setPendingKey] = useState<string | null>(null)
   const [isPending, startTransition] = useTransition()
@@ -71,6 +77,39 @@ export function PeelersManager({ peelers }: { peelers: Peeler[] }) {
     })
   }
 
+  function handleAddPastWin(e: React.FormEvent<HTMLFormElement>, peelerId: string) {
+    e.preventDefault()
+    if (isPending) return
+    const yearValue = (winYearsByPeeler[peelerId] ?? '').trim()
+    setError(null)
+    setPendingKey(`add-win:${peelerId}`)
+    const fd = new FormData()
+    fd.set('peeler_id', peelerId)
+    fd.set('year', yearValue)
+    startTransition(async () => {
+      const res = await addPeelerPastWinAction(fd)
+      if (!res.ok) {
+        setError(res.error ?? 'Failed to add Past Win.')
+      } else {
+        setWinYearsByPeeler((prev) => ({ ...prev, [peelerId]: '' }))
+      }
+    })
+  }
+
+  function handleRemovePastWin(winId: string) {
+    if (isPending) return
+    setError(null)
+    setPendingKey(`remove-win:${winId}`)
+    const fd = new FormData()
+    fd.set('id', winId)
+    startTransition(async () => {
+      const res = await removePeelerPastWinAction(fd)
+      if (!res.ok) {
+        setError(res.error ?? 'Failed to remove Past Win.')
+      }
+    })
+  }
+
   return (
     <section className="rounded-2xl border border-amber-200/80 bg-white p-5 shadow-xs">
       <div className="flex items-center justify-between gap-2">
@@ -79,7 +118,7 @@ export function PeelersManager({ peelers }: { peelers: Peeler[] }) {
             Family Peelers ({peelers.length})
           </h2>
           <p className="mt-0.5 text-xs text-slate-600">
-            Lasting family list kept across every year&apos;s Competition.
+            Lasting family list kept across every year&apos;s Competition, including recorded Past Wins.
           </p>
         </div>
       </div>
@@ -124,74 +163,164 @@ export function PeelersManager({ peelers }: { peelers: Peeler[] }) {
         </p>
       ) : (
         <ul className="mt-4 divide-y divide-slate-100 rounded-xl border border-slate-200/80">
-          {peelers.map((peeler) => (
-            <li
-              key={peeler.id}
-              className="flex items-center justify-between gap-2 px-3.5 py-2.5"
-            >
-              {editingId === peeler.id ? (
-                <div className="flex flex-1 items-center gap-2">
-                  <input
-                    type="text"
-                    value={editingName}
-                    onChange={(e) => setEditingName(e.target.value)}
-                    aria-label="Edit Peeler name"
-                    className="min-w-0 flex-1 rounded-lg border border-slate-300 px-2.5 py-1 text-sm text-slate-900 focus:border-amber-600 focus:outline-none"
-                  />
-                  <PendingButton
-                    type="button"
-                    pending={isPending && pendingKey === `rename:${peeler.id}`}
-                    disabled={isPending}
-                    pendingLabel="Saving…"
-                    onClick={() => handleSaveRename(peeler.id)}
-                    className="rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
-                  >
-                    Save
-                  </PendingButton>
-                  <button
-                    type="button"
-                    disabled={isPending}
-                    onClick={() => setEditingId(null)}
-                    className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 disabled:opacity-60"
-                  >
-                    Cancel
-                  </button>
+          {peelers.map((peeler) => {
+            const pastWins = sortPastWinsAscending(peeler.past_wins ?? [])
+            return (
+              <li
+                key={peeler.id}
+                className="space-y-2 px-3.5 py-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  {editingId === peeler.id ? (
+                    <div className="flex flex-1 items-center gap-2">
+                      <input
+                        type="text"
+                        value={editingName}
+                        onChange={(e) => setEditingName(e.target.value)}
+                        aria-label="Edit Peeler name"
+                        className="min-w-0 flex-1 rounded-lg border border-slate-300 px-2.5 py-1 text-sm text-slate-900 focus:border-amber-600 focus:outline-none"
+                      />
+                      <PendingButton
+                        type="button"
+                        pending={isPending && pendingKey === `rename:${peeler.id}`}
+                        disabled={isPending}
+                        pendingLabel="Saving…"
+                        onClick={() => handleSaveRename(peeler.id)}
+                        className="rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
+                      >
+                        Save
+                      </PendingButton>
+                      <button
+                        type="button"
+                        disabled={isPending}
+                        onClick={() => setEditingId(null)}
+                        className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 disabled:opacity-60"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex min-w-0 flex-wrap items-center gap-2">
+                        <span className="truncate text-sm font-medium text-slate-900">
+                          {peeler.name}
+                        </span>
+                        {pastWins.length > 0 ? (
+                          <span
+                            data-testid={`peeler-past-wins-${peeler.id}`}
+                            className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-900"
+                          >
+                            🏆 {pastWins.map((w) => w.year).join(', ')}
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={isPending}
+                          onClick={() => {
+                            setEditingId(peeler.id)
+                            setEditingName(peeler.name)
+                            setError(null)
+                          }}
+                          className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-60"
+                        >
+                          Rename
+                        </button>
+                        <PendingButton
+                          type="button"
+                          pending={
+                            isPending && pendingKey === `delete:${peeler.id}`
+                          }
+                          disabled={isPending}
+                          pendingLabel="Removing…"
+                          onClick={() => handleDelete(peeler.id)}
+                          className="rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-60"
+                        >
+                          Remove
+                        </PendingButton>
+                      </div>
+                    </>
+                  )}
                 </div>
-              ) : (
-                <>
-                  <span className="truncate text-sm font-medium text-slate-900">
-                    {peeler.name}
-                  </span>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <button
-                      type="button"
-                      disabled={isPending}
-                      onClick={() => {
-                        setEditingId(peeler.id)
-                        setEditingName(peeler.name)
-                        setError(null)
-                      }}
-                      className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-60"
+
+                {/* Past Wins controls (Issue #42) */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-medium text-slate-500">
+                      Past Wins:
+                    </span>
+                    {pastWins.length === 0 ? (
+                      <span className="text-[11px] text-slate-400">
+                        None recorded
+                      </span>
+                    ) : (
+                      pastWins.map((win) => (
+                        <span
+                          key={win.id}
+                          className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50/70 px-2 py-0.5 text-xs font-medium text-amber-900"
+                        >
+                          <span>{win.year}</span>
+                          <PendingButton
+                            type="button"
+                            pending={
+                              isPending &&
+                              pendingKey === `remove-win:${win.id}`
+                            }
+                            disabled={isPending}
+                            pendingLabel="…"
+                            aria-label={`Remove ${win.year} Past Win from ${peeler.name}`}
+                            onClick={() => handleRemovePastWin(win.id)}
+                            className="ml-0.5 rounded px-1 text-xs font-bold text-amber-800 hover:bg-amber-200/70 hover:text-rose-700 disabled:opacity-60"
+                          >
+                            ×
+                          </PendingButton>
+                        </span>
+                      ))
+                    )}
+                  </div>
+
+                  <form
+                    onSubmit={(e) => handleAddPastWin(e, peeler.id)}
+                    className="flex items-center gap-1.5"
+                  >
+                    <label
+                      htmlFor={`past-win-year-${peeler.id}`}
+                      className="sr-only"
                     >
-                      Rename
-                    </button>
+                      Add Past Win year for {peeler.name}
+                    </label>
+                    <input
+                      id={`past-win-year-${peeler.id}`}
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={4}
+                      value={winYearsByPeeler[peeler.id] ?? ''}
+                      onChange={(e) =>
+                        setWinYearsByPeeler((prev) => ({
+                          ...prev,
+                          [peeler.id]: e.target.value,
+                        }))
+                      }
+                      placeholder="Year (e.g. 2023)"
+                      className="w-32 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-900 placeholder:text-slate-400 focus:border-amber-600 focus:outline-none focus:ring-2 focus:ring-amber-600/20"
+                    />
                     <PendingButton
-                      type="button"
+                      type="submit"
                       pending={
-                        isPending && pendingKey === `delete:${peeler.id}`
+                        isPending && pendingKey === `add-win:${peeler.id}`
                       }
                       disabled={isPending}
-                      pendingLabel="Removing…"
-                      onClick={() => handleDelete(peeler.id)}
-                      className="rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-60"
+                      pendingLabel="Adding…"
+                      className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-60"
                     >
-                      Remove
+                      + Win
                     </PendingButton>
-                  </div>
-                </>
-              )}
-            </li>
-          ))}
+                  </form>
+                </div>
+              </li>
+            )
+          })}
         </ul>
       )}
     </section>

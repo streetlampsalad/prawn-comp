@@ -4,8 +4,10 @@ import { createClient } from '@/lib/supabase/server'
 import { CreateCompetitionCard, PeelersManager } from './dashboard-client'
 import {
   formatCompetitionDisplayName,
+  sortPastWinsAscending,
   type Competition,
   type Peeler,
+  type PeelerPastWin,
 } from '@/lib/competition/domain'
 
 function formatBytes(bytes: number): string {
@@ -43,6 +45,7 @@ async function DashboardData() {
   const [
     { data: competitionsData },
     { data: peelersData },
+    { data: pastWinsData },
     { data: storageBytesData },
   ] = await Promise.all([
     supabase
@@ -54,11 +57,21 @@ async function DashboardData() {
       .from('peelers')
       .select('id, name, created_at')
       .order('name', { ascending: true }),
+    supabase
+      .from('peeler_past_wins')
+      .select('id, peeler_id, year, created_at')
+      .order('year', { ascending: true }),
     supabase.rpc('host_storage_bytes_used'),
   ])
 
   const competitions = (competitionsData ?? []) as Competition[]
-  const peelers = (peelersData ?? []) as Peeler[]
+  const allPastWins = (pastWinsData ?? []) as PeelerPastWin[]
+  const peelers = ((peelersData ?? []) as Peeler[]).map((peeler) => ({
+    ...peeler,
+    past_wins: sortPastWinsAscending(
+      allPastWins.filter((w) => w.peeler_id === peeler.id)
+    ),
+  }))
   const bytesUsed = Number(storageBytesData ?? 0)
   const oneGb = 1024 * 1024 * 1024
   const storagePercent = Math.min(100, Math.round((bytesUsed / oneGb) * 1000) / 10)
