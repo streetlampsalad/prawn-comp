@@ -118,6 +118,36 @@ export function JudgeWorkflowClient({
     }
   }, [])
 
+  // Scroll to top of prawn section whenever active prawn or view mode changes (Issue #41)
+  const prawnTopRef = useRef<HTMLDivElement | null>(null)
+  const prevPrawnViewRef = useRef({ activePrawnIndex, viewMode })
+
+  useEffect(() => {
+    const prev = prevPrawnViewRef.current
+    if (
+      prev.activePrawnIndex === activePrawnIndex &&
+      prev.viewMode === viewMode
+    ) {
+      return
+    }
+    prevPrawnViewRef.current = { activePrawnIndex, viewMode }
+
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+    const behavior: ScrollBehavior = prefersReducedMotion ? 'instant' : 'smooth'
+    if (
+      prawnTopRef.current &&
+      typeof prawnTopRef.current.scrollIntoView === 'function'
+    ) {
+      prawnTopRef.current.scrollIntoView({ behavior, block: 'start' })
+    } else if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior })
+    }
+  }, [activePrawnIndex, viewMode])
+
   // Full-screen lightbox & zoom state (Issue #10)
   const lightboxDialogRef = useRef<HTMLDialogElement | null>(null)
   const [lightboxMedia, setLightboxMedia] = useState<
@@ -464,7 +494,10 @@ export function JudgeWorkflowClient({
       ) : null}
 
       {/* Prawn Stepper Pills */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+      <div
+        ref={prawnTopRef}
+        className="flex scroll-mt-4 items-center gap-1.5 overflow-x-auto pb-1"
+      >
         {prawns.map((p, idx) => {
           const summary = review.prawnSummaries.find((s) => s.prawnId === p.id)
           const isCurrent = viewMode === 'prawn' && activePrawnIndex === idx
