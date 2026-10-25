@@ -196,7 +196,7 @@ export function JudgeWorkflowClient({
                 src={competition.welcome_banner_url}
                 alt={`${competition.name} Welcome Banner`}
                 data-testid="judge-welcome-banner"
-                className="max-h-56 w-full object-cover"
+                className="mx-auto block h-auto max-h-[70dvh] w-full object-contain"
               />
             </div>
           ) : null}

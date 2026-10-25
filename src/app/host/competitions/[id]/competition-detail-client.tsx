@@ -1021,7 +1021,7 @@ export function CompetitionDetailClient({
               <img
                 src={competition.welcome_banner_url}
                 alt={`${competition.name} Welcome Banner`}
-                className="max-h-48 w-full object-cover"
+                className="mx-auto block h-auto max-h-96 w-full object-contain"
               />
             </div>
           ) : null}
