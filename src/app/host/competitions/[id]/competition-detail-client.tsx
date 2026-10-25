@@ -218,6 +218,7 @@ export function CompetitionDetailClient({
     competition.ai_last_model_id ?? ''
   )
 
+  const aiModelFailureWarnings = resolveModelFailureWarnings(aiVerdicts)
   async function loadLiveAiModels() {
     setAiModelsLoading(true)
     setAiModelsError(null)
@@ -3558,9 +3559,7 @@ export function CompetitionDetailClient({
             <div className="max-h-80 space-y-2 overflow-y-auto pr-1">
               {aiModels.map((model) => {
                 const isSelected = selectedAiModelId === model.id
-                const failureWarning = resolveModelFailureWarnings(aiVerdicts)[
-                  model.id
-                ]
+                const failureWarning = aiModelFailureWarnings[model.id]
                 return (
                   <label
                     key={model.id}

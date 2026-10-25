@@ -498,8 +498,18 @@ export async function runVerdictGenerationJob(params: {
     const schema = buildVerdictResponseSchema(prawnLabels, criteriaIds)
     const runStartedAt = Date.now()
     const retryBudgetCutoffMs = 3.5 * 60 * 1000
+    const baseInteractionRequest = {
+      model: modelId,
+      system_instruction: ROBO_PRAWN_SYSTEM_INSTRUCTION,
+      input: inputParts,
+      response_format: {
+        type: 'text' as const,
+        mime_type: 'application/json',
+        schema,
+      },
+    }
 
-    // Retry loop (Issue #45): reuses uploaded inputParts without re-uploading media
+    // Retry loop (Issues #45, #47): reuses uploaded inputParts without re-uploading media
     for (let attempt = 1; ; attempt++) {
       await supabase
         .from('ai_verdicts')
@@ -510,14 +520,7 @@ export async function runVerdictGenerationJob(params: {
       try {
         try {
           interaction = await ai.interactions.create({
-            model: modelId,
-            system_instruction: ROBO_PRAWN_SYSTEM_INSTRUCTION,
-            input: inputParts,
-            response_format: {
-              type: 'text',
-              mime_type: 'application/json',
-              schema,
-            },
+            ...baseInteractionRequest,
             background: true,
           })
         } catch (bgErr) {
@@ -527,22 +530,30 @@ export async function runVerdictGenerationJob(params: {
             msg.includes('unsupported') ||
             msg.includes('invalid_argument')
           ) {
-            interaction = await ai.interactions.create({
-              model: modelId,
-              system_instruction: ROBO_PRAWN_SYSTEM_INSTRUCTION,
-              input: inputParts,
-              response_format: {
-                type: 'text',
-                mime_type: 'application/json',
-                schema,
-              },
-            })
+            interaction = await ai.interactions.create(baseInteractionRequest)
           } else {
             throw bgErr
           }
         }
-      } catch (createErr) {
-        const classified = classifyGeminiError(createErr)
+
+        if (interaction.id) {
+          await supabase
+            .from('ai_verdicts')
+            .update({ gemini_interaction_id: interaction.id, attempt_count: attempt })
+            .eq('id', verdictId)
+        }
+
+        // Poll background interaction until terminal status or retryBudgetCutoffMs (Issue #47)
+        while (
+          interaction.id &&
+          (interaction.status === 'in_progress' || interaction.status === 'queued') &&
+          Date.now() - runStartedAt < retryBudgetCutoffMs
+        ) {
+          await new Promise((r) => setTimeout(r, 2000))
+          interaction = await ai.interactions.get(interaction.id)
+        }
+      } catch (attemptErr) {
+        const classified = classifyGeminiError(attemptErr)
         const decision = evaluateGeminiRetryPolicy({
           category: classified.category,
           attemptNumber: attempt,
@@ -551,35 +562,14 @@ export async function runVerdictGenerationJob(params: {
           decision.shouldRetry &&
           Date.now() - runStartedAt + decision.delayMs < retryBudgetCutoffMs
         ) {
+          await supabase
+            .from('ai_verdicts')
+            .update({ gemini_interaction_id: null })
+            .eq('id', verdictId)
           await new Promise((r) => setTimeout(r, decision.delayMs))
           continue
         }
-        throw createErr
-      }
-
-      if (interaction.id) {
-        await supabase
-          .from('ai_verdicts')
-          .update({ gemini_interaction_id: interaction.id, attempt_count: attempt })
-          .eq('id', verdictId)
-      }
-
-      // Poll background interaction so capacity spikes / 500s / 429s during execution can be retried automatically
-      if (
-        interaction.id &&
-        (interaction.status === 'in_progress' || interaction.status === 'queued')
-      ) {
-        for (let poll = 0; poll < 40; poll++) {
-          if (Date.now() - runStartedAt >= retryBudgetCutoffMs) break
-          await new Promise((r) => setTimeout(r, 2000))
-          interaction = await ai.interactions.get(interaction.id)
-          if (
-            interaction.status !== 'in_progress' &&
-            interaction.status !== 'queued'
-          ) {
-            break
-          }
-        }
+        throw attemptErr
       }
 
       if (interaction.status === 'completed') {
@@ -640,19 +630,20 @@ export async function runVerdictGenerationJob(params: {
         return
       }
 
-      // Otherwise still in_progress after polling window: refreshVerdict() will continue polling
+      // Otherwise still in_progress after retryBudgetCutoffMs: refreshVerdict() will continue polling
       return
     }
   } catch (err) {
+    const classified = classifyGeminiError(err)
     await supabase
       .from('ai_verdicts')
       .update({
         status: 'failed',
         finished_at: new Date().toISOString(),
-        error_message: formatGeminiErrorPlainly(err),
-        raw_error_code: classifyGeminiError(err).rawCode,
-        raw_error_status: classifyGeminiError(err).rawStatus,
-        raw_error_message: classifyGeminiError(err).rawMessage,
+        error_message: formatGeminiErrorPlainly(classified),
+        raw_error_code: classified.rawCode,
+        raw_error_status: classified.rawStatus,
+        raw_error_message: classified.rawMessage,
       })
       .eq('id', verdictId)
 
@@ -661,7 +652,6 @@ export async function runVerdictGenerationJob(params: {
     }
   }
 }
-
 /**
  * Creates a new `running` AI Verdict row for a Competition and returns its ID so the caller
  * can run `runVerdictGenerationJob` in the background (Issue #34).
@@ -825,16 +815,25 @@ export async function refreshVerdict(params: {
 
     return { ok: true, status: 'running' }
   } catch (err) {
-    const plainErr = formatGeminiErrorPlainly(err)
+    const classified = classifyGeminiError(err)
+    const ageMs = Date.now() - new Date(verdict.started_at).getTime()
+    const retryDecision = evaluateGeminiRetryPolicy({
+      category: classified.category,
+      attemptNumber: Number(verdict.attempt_count ?? 1),
+    })
+    if (retryDecision.shouldRetry && ageMs < 3.5 * 60 * 1000) {
+      return { ok: true, status: 'running' }
+    }
+    const plainErr = formatGeminiErrorPlainly(classified)
     await supabase
       .from('ai_verdicts')
       .update({
         status: 'failed',
         finished_at: new Date().toISOString(),
         error_message: plainErr,
-        raw_error_code: classifyGeminiError(err).rawCode,
-        raw_error_status: classifyGeminiError(err).rawStatus,
-        raw_error_message: classifyGeminiError(err).rawMessage,
+        raw_error_code: classified.rawCode,
+        raw_error_status: classified.rawStatus,
+        raw_error_message: classified.rawMessage,
       })
       .eq('id', verdict.id)
     return { ok: false, status: 'failed', error: plainErr }
