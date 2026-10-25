@@ -58,6 +58,7 @@ import {
   generateAnonymousStoragePath,
   generateWelcomeBannerStoragePath,
   getAvailablePrawnLabels,
+  resolveModelFailureWarnings,
   selectDefaultJudgeModel,
   suggestNextFreeLabel,
   type AiVerdict,
@@ -3557,6 +3558,9 @@ export function CompetitionDetailClient({
             <div className="max-h-80 space-y-2 overflow-y-auto pr-1">
               {aiModels.map((model) => {
                 const isSelected = selectedAiModelId === model.id
+                const failureWarning = resolveModelFailureWarnings(aiVerdicts)[
+                  model.id
+                ]
                 return (
                   <label
                     key={model.id}
@@ -3587,6 +3591,14 @@ export function CompetitionDetailClient({
                         {model.id}
                       </p>
                       <p className="mt-1 text-slate-600">{model.description}</p>
+                      {failureWarning ? (
+                        <p
+                          data-testid={`ai-model-warning-${model.id}`}
+                          className="mt-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-medium text-amber-900"
+                        >
+                          ⚠️ {failureWarning}
+                        </p>
+                      ) : null}
                     </div>
                   </label>
                 )

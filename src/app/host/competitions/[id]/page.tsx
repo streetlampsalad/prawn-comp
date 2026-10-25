@@ -95,7 +95,7 @@ async function CompetitionDetailData({
     supabase
       .from('ai_verdicts')
       .select(
-        'id, competition_id, model_id, status, gemini_interaction_id, started_at, finished_at, tokens_used, error_message, overall_commentary, top_pick_prawn_id, created_at'
+        'id, competition_id, model_id, status, gemini_interaction_id, started_at, finished_at, tokens_used, error_message, raw_error_code, raw_error_status, raw_error_message, attempt_count, overall_commentary, top_pick_prawn_id, created_at'
       )
       .eq('competition_id', id)
       .order('started_at', { ascending: false }),

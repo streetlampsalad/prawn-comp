@@ -18,6 +18,7 @@ import {
   generateWelcomeBannerStoragePath,
   getAvailablePrawnLabels,
   resolveInitialCompetitionSetup,
+  resolveModelFailureWarnings,
   selectDefaultJudgeModel,
   sortPrawnsByLabel,
   STARTER_SET,
@@ -1085,5 +1086,52 @@ describe('Peeler Past Wins validation and formatting (Issue #42)', () => {
       { id: 'w3', peeler_id: 'p1', year: 2021 },
     ])
     expect(sorted.map((w) => w.year)).toEqual([2019, 2021, 2023])
+  })
+})
+
+describe('AI Judge model picker failure warnings (Issue #46)', () => {
+  it('warns when a model’s latest verdict in this Competition failed, and shows no warning when its latest verdict succeeded or it has no runs', () => {
+    const warnings = resolveModelFailureWarnings([
+      // gemini-3.8-flash failed earlier, then succeeded later -> NO warning
+      {
+        model_id: 'gemini-3.8-flash',
+        status: 'failed',
+        started_at: '2026-10-17T22:51:00Z',
+        error_message:
+          '500 The model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.',
+      },
+      {
+        model_id: 'gemini-3.8-flash',
+        status: 'succeeded',
+        started_at: '2026-10-19T06:33:00Z',
+        error_message: null,
+      },
+      // gemini-4-argon failed most recently -> warning with friendly reason
+      {
+        model_id: 'models/gemini-4-argon',
+        status: 'failed',
+        started_at: '2026-10-22T06:55:00Z',
+        error_message:
+          'There was a problem processing your request. You will not be charged.',
+      },
+      // gemini-3.5-flash failed with 429 most recently -> warning with friendly reason
+      {
+        model_id: 'gemini-3.5-flash',
+        status: 'failed',
+        started_at: '2026-10-17T23:01:00Z',
+        raw_error_code: 429,
+        raw_error_status: 'RESOURCE_EXHAUSTED',
+        raw_error_message: 'Too many requests',
+        error_message: 'Too many requests. Wait a minute and try again.',
+      },
+    ])
+
+    expect(warnings['gemini-3.8-flash']).toBeUndefined()
+    expect(warnings['gemini-4-argon']).toBe(
+      "Failed last time: This model didn't accept the request. Try a Flash model."
+    )
+    expect(warnings['gemini-3.5-flash']).toBe(
+      'Failed last time: Too many requests. Wait a minute and try again.'
+    )
   })
 })

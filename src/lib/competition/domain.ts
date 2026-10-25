@@ -1,3 +1,5 @@
+import { formatGeminiErrorPlainly } from '@/lib/gemini/errors'
+
 export type CompetitionStage = 'setup' | 'judging' | 'closed'
 
 export interface PeelerPastWin {
@@ -1529,4 +1531,51 @@ export function sortPastWinsAscending<T extends { year: number }>(
   wins: readonly T[]
 ): T[] {
   return [...wins].sort((a, b) => a.year - b.year)
+}
+
+// ============================================================================
+// Issue #46: AI Judge model picker — per-model latest failure warning
+// ============================================================================
+
+export function resolveModelFailureWarnings(
+  verdicts: readonly Pick<
+    AiVerdict,
+    | 'model_id'
+    | 'status'
+    | 'started_at'
+    | 'error_message'
+    | 'raw_error_code'
+    | 'raw_error_status'
+    | 'raw_error_message'
+  >[]
+): Record<string, string> {
+  const sorted = [...verdicts]
+    .filter((v) => v.status === 'succeeded' || v.status === 'failed')
+    .sort(
+      (a, b) =>
+        new Date(b.started_at).getTime() - new Date(a.started_at).getTime()
+    )
+
+  const seenModels = new Set<string>()
+  const warnings: Record<string, string> = {}
+
+  for (const verdict of sorted) {
+    const modelId = verdict.model_id.replace(/^models\//i, '').trim()
+    if (!modelId || seenModels.has(modelId)) continue
+    seenModels.add(modelId)
+
+    if (verdict.status === 'failed') {
+      const friendly = formatGeminiErrorPlainly({
+        status: verdict.raw_error_code ?? undefined,
+        code: verdict.raw_error_status ?? undefined,
+        message:
+          verdict.raw_error_message ??
+          verdict.error_message ??
+          'Previous run failed.',
+      })
+      warnings[modelId] = `Failed last time: ${friendly}`
+    }
+  }
+
+  return warnings
 }
