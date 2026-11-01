@@ -9,11 +9,15 @@ import {
   type RawGeminiModel,
 } from '@/lib/competition/domain'
 import {
+  REVEAL_PODIUM_CLIP_MODEL_ID,
+  buildPodiumClipPrompts,
   buildRevealScriptPrompt,
   buildRevealTtsRequest,
   computeDeterministicHash,
+  generateRevealClipStoragePath,
   generateRevealTtsStoragePath,
   parseRevealScriptResponse,
+  type RevealPlaceEntry,
   type RevealPlan,
 } from '@/lib/competition/reveal'
 
@@ -1227,5 +1231,353 @@ export async function runRevealTtsBatchJob(params: {
   await Promise.all(workers)
   return { ok: true }
 }
+
+// ============================================================================
+// Issue #61: Podium Clips (Gemini Omni 1.1 Flash) generation & extension
+// ============================================================================
+
+async function fetchVideoUriBytes(uri: string): Promise<Buffer | null> {
+  const apiKey = (process.env.GEMINI_API_KEY ?? '').trim()
+  const headers: Record<string, string> = {}
+  if (apiKey) {
+    headers['x-goog-api-key'] = apiKey
+  }
+  const resp = await fetch(uri, { headers })
+  if (!resp.ok) return null
+  const arr = await resp.arrayBuffer()
+  return arr.byteLength > 0 ? Buffer.from(arr) : null
+}
+
+async function extractVideoBufferFromInteraction(params: {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  interaction: any
+}): Promise<Buffer | null> {
+  const { interaction } = params
+  const outVid = interaction?.output_video
+  if (outVid?.data && typeof outVid.data === 'string') {
+    return Buffer.from(outVid.data, 'base64')
+  }
+  if (outVid?.uri && typeof outVid.uri === 'string') {
+    const buf = await fetchVideoUriBytes(outVid.uri)
+    if (buf) return buf
+  }
+  const steps = Array.isArray(interaction?.steps) ? interaction.steps : []
+  for (let i = steps.length - 1; i >= 0; i -= 1) {
+    const content = Array.isArray(steps[i]?.content) ? steps[i].content : []
+    for (const part of content) {
+      if (part?.type === 'video') {
+        if (typeof part.data === 'string' && part.data.length > 0) {
+          return Buffer.from(part.data, 'base64')
+        }
+        if (typeof part.uri === 'string' && part.uri.length > 0) {
+          const buf = await fetchVideoUriBytes(part.uri)
+          if (buf) return buf
+        }
+      }
+    }
+  }
+  return null
+}
+
+export async function generateSinglePodiumClipJob(params: {
+  supabase: SupabaseClient
+  revealId: string
+  competitionId: string
+  competitionYear: number
+  placeEntry: RevealPlaceEntry
+}): Promise<{ ok: boolean; storagePath?: string; error?: string }> {
+  const { supabase, revealId, competitionId, competitionYear, placeEntry } =
+    params
+
+  if (!hasGeminiApiKey()) {
+    return {
+      ok: false,
+      error: 'No Gemini API key is configured on the server.',
+    }
+  }
+
+  const promptPlan = buildPodiumClipPrompts(placeEntry, competitionYear)
+  const nowIso = new Date().toISOString()
+
+  await supabase
+    .from('reveal_clips')
+    .upsert(
+      {
+        reveal_id: revealId,
+        competition_id: competitionId,
+        place: placeEntry.place,
+        prawn_id: placeEntry.prawnId,
+        target_seconds: promptPlan.targetSeconds,
+        status: 'generating',
+        model_id: promptPlan.model,
+        error_message: null,
+        raw_error_code: null,
+        raw_error_status: null,
+        raw_error_message: null,
+        source_fingerprint: placeEntry.clipSourceFingerprint ?? '',
+        updated_at: nowIso,
+      },
+      { onConflict: 'reveal_id,place' }
+    )
+
+  const ai = getGeminiClient()
+  const runStartedAt = Date.now()
+  const retryBudgetCutoffMs = 9 * 60 * 1000
+
+  try {
+    // Load reference photo (or fallback first media item) from prawn-media
+    const photoItem =
+      placeEntry.media.find((m) => m.kind === 'photo') ??
+      placeEntry.media[0] ??
+      null
+
+    let refImagePart: {
+      type: 'image'
+      data: string
+      mime_type: string
+    } | null = null
+
+    if (photoItem && photoItem.kind === 'photo') {
+      const { data: blobData, error: dlErr } = await supabase.storage
+        .from('prawn-media')
+        .download(photoItem.storage_path)
+      if (!dlErr && blobData) {
+        const arrBuf = await blobData.arrayBuffer()
+        if (arrBuf.byteLength > 0) {
+          refImagePart = {
+            type: 'image',
+            data: Buffer.from(arrBuf).toString('base64'),
+            mime_type: photoItem.mime_type || 'image/jpeg',
+          }
+        }
+      }
+    }
+
+    let previousInteractionId: string | undefined
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    let finalInteraction: any = null
+
+    for (const turn of promptPlan.turns) {
+      let turnPromptText = turn.prompt
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const inputParts: any[] = []
+      if (turn.turnIndex === 0) {
+        if (refImagePart) {
+          inputParts.push(refImagePart)
+        } else {
+          // If no photo exists on the prawn, strip <IMAGE_REF_0> tag so text-to-video succeeds cleanly
+          turnPromptText = turnPromptText.replace(/\s*in <IMAGE_REF_0>/g, '')
+        }
+      }
+      inputParts.push({
+        type: 'text',
+        text: turnPromptText,
+      })
+
+      for (let attempt = 1; ; attempt++) {
+        await supabase
+          .from('reveal_clips')
+          .update({
+            attempt_count: attempt,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('reveal_id', revealId)
+          .eq('place', placeEntry.place)
+
+        try {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          const reqPayload: any = {
+            model: promptPlan.model,
+            input: inputParts,
+            response_format: {
+              type: 'video',
+              aspect_ratio: promptPlan.aspectRatio,
+              resolution: promptPlan.resolution,
+              duration: `${turn.durationSeconds}s`,
+            },
+          }
+          if (previousInteractionId) {
+            reqPayload.previous_interaction_id = previousInteractionId
+          }
+
+          let interaction = await ai.interactions.create(reqPayload)
+
+          if (interaction.id) {
+            await supabase
+              .from('reveal_clips')
+              .update({
+                gemini_interaction_id: interaction.id,
+                updated_at: new Date().toISOString(),
+              })
+              .eq('reveal_id', revealId)
+              .eq('place', placeEntry.place)
+          }
+
+          while (
+            interaction.id &&
+            (interaction.status === 'in_progress' ||
+              interaction.status === 'queued') &&
+            Date.now() - runStartedAt < retryBudgetCutoffMs
+          ) {
+            await new Promise((r) => setTimeout(r, 2500))
+            interaction = await ai.interactions.get(interaction.id)
+          }
+
+          if (interaction.status === 'completed') {
+            previousInteractionId = interaction.id
+            finalInteraction = interaction
+            break
+          }
+
+          const classified = classifyGeminiError(interaction)
+          const decision = evaluateGeminiRetryPolicy({
+            category: classified.category,
+            attemptNumber: attempt,
+          })
+          if (
+            decision.shouldRetry &&
+            Date.now() - runStartedAt + decision.delayMs < retryBudgetCutoffMs
+          ) {
+            await new Promise((r) => setTimeout(r, decision.delayMs))
+            continue
+          }
+          throw interaction
+        } catch (attemptErr) {
+          const classified = classifyGeminiError(attemptErr)
+          const decision = evaluateGeminiRetryPolicy({
+            category: classified.category,
+            attemptNumber: attempt,
+          })
+          if (
+            decision.shouldRetry &&
+            Date.now() - runStartedAt + decision.delayMs < retryBudgetCutoffMs
+          ) {
+            await new Promise((r) => setTimeout(r, decision.delayMs))
+            continue
+          }
+          throw attemptErr
+        }
+      }
+    }
+
+    const videoBuffer = await extractVideoBufferFromInteraction({
+      interaction: finalInteraction,
+    })
+
+    if (!videoBuffer || videoBuffer.byteLength === 0) {
+      throw new Error(
+        `Gemini Omni Flash completed without returning video bytes for ${placeEntry.ordinalPlace} place.`
+      )
+    }
+
+    const storagePath = generateRevealClipStoragePath({
+      competitionId,
+      place: placeEntry.place,
+      sourceFingerprint: placeEntry.clipSourceFingerprint ?? 'default',
+    })
+
+    const { error: uploadErr } = await supabase.storage
+      .from('reveal-media')
+      .upload(storagePath, videoBuffer, {
+        contentType: 'video/mp4',
+        upsert: true,
+      })
+
+    if (uploadErr) {
+      throw new Error(uploadErr.message)
+    }
+
+    await supabase
+      .from('reveal_clips')
+      .update({
+        status: 'ready',
+        model_id: REVEAL_PODIUM_CLIP_MODEL_ID,
+        storage_path: storagePath,
+        error_message: null,
+        raw_error_code: null,
+        raw_error_status: null,
+        raw_error_message: null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('reveal_id', revealId)
+      .eq('place', placeEntry.place)
+
+    return { ok: true, storagePath }
+  } catch (err) {
+    const classified = classifyGeminiError(err)
+    const plain = formatGeminiErrorPlainly(classified)
+    await supabase
+      .from('reveal_clips')
+      .update({
+        status: 'failed',
+        error_message: plain,
+        raw_error_code: classified.rawCode,
+        raw_error_status: classified.rawStatus,
+        raw_error_message: classified.rawMessage,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('reveal_id', revealId)
+      .eq('place', placeEntry.place)
+    return { ok: false, error: plain }
+  }
+}
+
+export async function runRevealClipsBatchJob(params: {
+  supabase: SupabaseClient
+  revealId: string
+  competitionId: string
+  plan: RevealPlan
+  onlyPlaces?: readonly number[]
+}): Promise<{ ok: boolean }> {
+  const { supabase, revealId, competitionId, plan, onlyPlaces } = params
+  if (!hasGeminiApiKey()) {
+    return { ok: true }
+  }
+
+  const podiumSeg = plan.segments.find((s) => s.kind === 'podium')
+  if (!podiumSeg || podiumSeg.kind !== 'podium') {
+    return { ok: true }
+  }
+
+  const { data: existingClips } = await supabase
+    .from('reveal_clips')
+    .select('place, status, storage_path, source_fingerprint')
+    .eq('reveal_id', revealId)
+
+  const clipMap = new Map(
+    (existingClips ?? []).map((c) => [Number(c.place), c])
+  )
+  const requestedSet = onlyPlaces ? new Set(onlyPlaces) : null
+
+  const placesToGenerate = podiumSeg.places.filter((p) => {
+    if (requestedSet && !requestedSet.has(p.place)) return false
+    if (requestedSet) return true
+    const existing = clipMap.get(p.place)
+    if (
+      existing &&
+      existing.status === 'ready' &&
+      existing.storage_path &&
+      existing.source_fingerprint === (p.clipSourceFingerprint ?? '')
+    ) {
+      return false
+    }
+    return true
+  })
+
+  await Promise.all(
+    placesToGenerate.map((placeEntry) =>
+      generateSinglePodiumClipJob({
+        supabase,
+        revealId,
+        competitionId,
+        competitionYear: plan.competitionYear,
+        placeEntry,
+      })
+    )
+  )
+
+  return { ok: true }
+}
+
 
 

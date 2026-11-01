@@ -14,6 +14,7 @@ import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
 import {
   addPeelerPastWinAction,
+  regenerateSingleRevealClipAction,
   regenerateSingleRevealLineAction,
   retrySingleRevealLineTtsAction,
   toggleHideCommentInRevealAction,
@@ -1406,6 +1407,108 @@ export function RevealPlayerClient({
               </div>
             </div>
           ) : null}
+
+          {/* Podium Clips Status & Single-Clip Regeneration (Issue #61) */}
+          {(() => {
+            const podiumSeg = plan.segments.find((s) => s.kind === 'podium')
+            if (
+              !podiumSeg ||
+              podiumSeg.kind !== 'podium' ||
+              podiumSeg.places.length === 0
+            ) {
+              return null
+            }
+            return (
+              <div className="mt-4 space-y-2 rounded-2xl border border-amber-400/30 bg-slate-900/80 p-4">
+                <h3 className="text-xs font-bold text-amber-300">
+                  🎬 Podium Clips (Gemini Omni Flash)
+                </h3>
+                <p className="text-[11px] text-slate-400">
+                  1080p AI celebration videos for the Podium unmask beats. Falls back automatically to the web unmask animation if a clip is still generating or fails.
+                </p>
+                <div className="space-y-2">
+                  {podiumSeg.places.map((p) => {
+                    const clip = clipByPlace.get(p.place)
+                    const status = clip?.status ?? 'pending'
+                    return (
+                      <div
+                        key={p.place}
+                        className="rounded-xl border border-white/10 bg-slate-950/80 p-2.5 text-[11px]"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <span className="font-bold text-amber-200">
+                              {p.ordinalPlace} Place ({p.targetClipSeconds ?? 10}s)
+                            </span>{' '}
+                            <span className="text-slate-300">
+                              · Prawn {p.prawnLabel} ({p.peelerName})
+                            </span>
+                          </div>
+                          {status === 'ready' ? (
+                            <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-200">
+                              🎬 Ready
+                            </span>
+                          ) : status === 'generating' ? (
+                            <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-200">
+                              ⏳ Generating…
+                            </span>
+                          ) : status === 'failed' ? (
+                            <span className="rounded-full bg-rose-500/20 px-2 py-0.5 text-[10px] font-bold text-rose-200">
+                              ⚠️ Failed (Web Fallback Active)
+                            </span>
+                          ) : (
+                            <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-bold text-slate-300">
+                              Pending
+                            </span>
+                          )}
+                        </div>
+                        {clip?.error_message ? (
+                          <p className="mt-1 text-[10px] text-rose-300">
+                            {clip.error_message}
+                          </p>
+                        ) : null}
+                        <div className="mt-2 flex justify-end">
+                          <button
+                            type="button"
+                            disabled={isPending || status === 'generating'}
+                            onClick={() => {
+                              setActionError(null)
+                              setActionMessage(null)
+                              startTransition(async () => {
+                                const res =
+                                  await regenerateSingleRevealClipAction({
+                                    competitionId: competition.id,
+                                    place: p.place,
+                                  })
+                                if (!res.ok) {
+                                  setActionError(
+                                    res.error ??
+                                      `Failed to start ${p.ordinalPlace} place clip generation.`
+                                  )
+                                } else {
+                                  setActionMessage(
+                                    `Started generating ${p.ordinalPlace} place Podium Clip in the background.`
+                                  )
+                                  router.refresh()
+                                }
+                              })
+                            }}
+                            className="rounded-lg border border-amber-400/50 bg-amber-500/15 px-2.5 py-1 text-[10px] font-bold text-amber-200 hover:bg-amber-500/25 disabled:opacity-40"
+                          >
+                            {status === 'generating'
+                              ? 'Generating Clip…'
+                              : status === 'ready'
+                                ? '🔄 Regenerate Clip'
+                                : '🎬 Generate / Retry Clip'}
+                          </button>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            )
+          })()}
 
           {/* Judge Comments Visibility Panel (for current prawn or all comments) */}
           {comments.filter((c) => c.comment.trim().length > 0).length > 0 ? (

@@ -1312,4 +1312,113 @@ export function resolveBeatSoundEffect(
   return null
 }
 
+// ============================================================================
+// Podium Clips (Gemini Omni 1.1 Flash) Prompt Builder & Storage Path (Issue #61)
+// ============================================================================
+
+export const REVEAL_PODIUM_CLIP_MODEL_ID = 'gemini-omni-1.1-flash'
+
+export interface PodiumClipTurn {
+  turnIndex: number
+  prompt: string
+  durationSeconds: number
+}
+
+export interface PodiumClipPromptPlan {
+  place: number
+  ordinalPlace: string
+  prawnId: string
+  prawnLabel: string
+  peelerName: string
+  targetSeconds: number
+  model: string
+  aspectRatio: '16:9'
+  resolution: '1080p'
+  turns: PodiumClipTurn[]
+}
+
+export function buildPodiumClipPrompts(
+  placeEntry: RevealPlaceEntry,
+  competitionYear: number
+): PodiumClipPromptPlan {
+  const targetSeconds = Math.min(
+    40,
+    Math.max(10, placeEntry.targetClipSeconds ?? (placeEntry.place === 1 ? 30 : placeEntry.place === 2 ? 20 : 10))
+  )
+  const turnCount = Math.max(1, Math.min(4, Math.round(targetSeconds / 10)))
+  const flairSuffix = placeEntry.pastWinFlair.badgeText
+    ? ` Include on-screen subtitle badge text "${placeEntry.pastWinFlair.badgeText}".`
+    : ''
+
+  const turns: PodiumClipTurn[] = []
+
+  if (placeEntry.place === 3) {
+    turns.push({
+      turnIndex: 0,
+      durationSeconds: 10,
+      prompt: `Broadcast television sports-arena celebration starring the peeled prawn in <IMAGE_REF_0> as the hero character on a gleaming bronze 3rd-place podium. Plucky, lighthearted confetti bursts around the bronze pedestal while bold, readable on-screen text displays "3rd Place — ${placeEntry.peelerName} (Prawn ${placeEntry.prawnLabel})".${flairSuffix} Upbeat celebratory brass fanfare music and cheerful crowd applause. Do not show any human faces or people; the prawn in <IMAGE_REF_0> is the sole hero character. No spoken dialogue.`,
+    })
+  } else if (placeEntry.place === 2) {
+    turns.push({
+      turnIndex: 0,
+      durationSeconds: 10,
+      prompt: `Dramatic championship broadcast showcase starring the peeled prawn in <IMAGE_REF_0> rising onto a polished silver 2nd-place podium under sweeping stadium spotlights. Dynamic slow-motion camera orbit with silver sparks and building orchestral drumroll and brass music. Do not show any human faces or people; the prawn in <IMAGE_REF_0> is the sole hero character. No spoken dialogue.`,
+    })
+    for (let t = 1; t < turnCount; t += 1) {
+      turns.push({
+        turnIndex: t,
+        durationSeconds: 10,
+        prompt: `Extend this video. The silver-medal celebration reaches a dramatic crescendo as bold, readable on-screen text displays "2nd Place — ${placeEntry.peelerName} (Prawn ${placeEntry.prawnLabel})"${flairSuffix} with shimmering silver fireworks and roaring stadium applause. Keep the prawn hero consistent, do not show any human faces, and include no spoken dialogue.`,
+      })
+    }
+  } else {
+    // 1st place (default 30s = 3 turns of 10s, up to 40s)
+    turns.push({
+      turnIndex: 0,
+      durationSeconds: 10,
+      prompt: `Epic grand-final stadium broadcast entrance starring the peeled prawn in <IMAGE_REF_0> as the supreme champion rising onto a glittering golden 1st-place throne under golden laser beams and theatrical smoke. Triumphant championship brass and orchestral anthem builds with stadium crowd excitement. Do not show any human faces or people; the prawn in <IMAGE_REF_0> is the sole hero character. No spoken dialogue.`,
+    })
+    if (turnCount >= 2) {
+      turns.push({
+        turnIndex: 1,
+        durationSeconds: 10,
+        prompt: `Extend this video. A miniature jeweled golden crown descends onto the champion prawn on the golden throne as massive gold confetti cannons and pyrotechnics erupt across the arena. The triumphant championship anthem swells into its main chorus. Do not show any human faces and include no spoken dialogue.`,
+      })
+    }
+    for (let t = 2; t < turnCount; t += 1) {
+      turns.push({
+        turnIndex: t,
+        durationSeconds: 10,
+        prompt: `Extend this video. Grand finale coronation shot with bold, readable on-screen championship title text: "${competitionYear} CHAMPION — ${placeEntry.peelerName} (Prawn ${placeEntry.prawnLabel})"${flairSuffix}, surrounded by golden fireworks, falling confetti, and roaring crowd cheers. Keep the crowned prawn hero front and center, do not show any human faces, and include no spoken dialogue.`,
+      })
+    }
+  }
+
+  return {
+    place: placeEntry.place,
+    ordinalPlace: placeEntry.ordinalPlace,
+    prawnId: placeEntry.prawnId,
+    prawnLabel: placeEntry.prawnLabel,
+    peelerName: placeEntry.peelerName,
+    targetSeconds: turns.length * 10,
+    model: REVEAL_PODIUM_CLIP_MODEL_ID,
+    aspectRatio: '16:9',
+    resolution: '1080p',
+    turns,
+  }
+}
+
+export function generateRevealClipStoragePath(params: {
+  competitionId: string
+  place: number
+  sourceFingerprint: string
+}): string {
+  const safeFp = (params.sourceFingerprint || 'default').replace(
+    /[^a-zA-Z0-9_-]/g,
+    ''
+  )
+  return `${params.competitionId}/clips/place-${params.place}-${safeFp}.mp4`
+}
+
+
 

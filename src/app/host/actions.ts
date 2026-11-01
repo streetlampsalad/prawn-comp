@@ -2060,6 +2060,7 @@ export async function createOrUpdateRevealAction(formData: FormData) {
   const nowIso = new Date().toISOString()
   const {
     hasGeminiApiKey,
+    runRevealClipsBatchJob,
     runRevealScriptGenerationJob,
     runRevealTtsBatchJob,
   } = await import('@/lib/gemini/adapter')
@@ -2118,22 +2119,64 @@ export async function createOrUpdateRevealAction(formData: FormData) {
     }
   }
 
+  // Seed Podium Clip rows for podium places that don't already have a row
+  const podiumSeg = plan.segments.find((s) => s.kind === 'podium')
+  if (podiumSeg && podiumSeg.kind === 'podium' && podiumSeg.places.length > 0) {
+    const { data: existingClips } = await supabase
+      .from('reveal_clips')
+      .select('place')
+      .eq('reveal_id', revealRow.id)
+    const existingPlaces = new Set(
+      (existingClips ?? []).map((c) => Number(c.place))
+    )
+    const clipsToSeed = podiumSeg.places
+      .filter((p) => !existingPlaces.has(p.place))
+      .map((p) => ({
+        reveal_id: revealRow.id,
+        competition_id: competitionId,
+        place: p.place,
+        prawn_id: p.prawnId,
+        target_seconds:
+          p.targetClipSeconds ??
+          (p.place === 1 ? 30 : p.place === 2 ? 20 : 10),
+        status: shouldGenerateAiScript ? 'generating' : 'pending',
+        model_id: 'gemini-omni-1.1-flash',
+        source_fingerprint: p.clipSourceFingerprint ?? '',
+        updated_at: nowIso,
+      }))
+    if (clipsToSeed.length > 0) {
+      await supabase
+        .from('reveal_clips')
+        .upsert(clipsToSeed, { onConflict: 'reveal_id,place' })
+    }
+  }
+
   if (shouldGenerateAiScript) {
     const revealId = revealRow.id
     after(async () => {
       const bgSupabase = await createClient()
-      await runRevealScriptGenerationJob({
-        supabase: bgSupabase,
-        revealId,
-        competitionId,
-        plan,
-        overwriteHostEdited: false,
-      })
-      await runRevealTtsBatchJob({
-        supabase: bgSupabase,
-        revealId,
-        competitionId,
-      })
+      await Promise.all([
+        (async () => {
+          await runRevealScriptGenerationJob({
+            supabase: bgSupabase,
+            revealId,
+            competitionId,
+            plan,
+            overwriteHostEdited: false,
+          })
+          await runRevealTtsBatchJob({
+            supabase: bgSupabase,
+            revealId,
+            competitionId,
+          })
+        })(),
+        runRevealClipsBatchJob({
+          supabase: bgSupabase,
+          revealId,
+          competitionId,
+          plan,
+        }),
+      ])
     })
   }
 
@@ -2431,6 +2474,105 @@ export async function retrySingleRevealLineTtsAction(params: {
   revalidatePath(`/reveal/${competitionId}`)
   return res
 }
+
+// ============================================================================
+// Issue #61: Regenerate a single Podium Clip
+// ============================================================================
+
+export async function regenerateSingleRevealClipAction(params: {
+  competitionId: string
+  place: number
+}) {
+  const supabase = await requireHostClient()
+  const competitionId = params.competitionId.trim()
+  const place = Number(params.place)
+
+  if (!competitionId || ![1, 2, 3].includes(place)) {
+    return {
+      ok: false,
+      error: 'Missing Competition ID or valid podium place (1, 2, or 3).',
+    }
+  }
+
+  const { hasGeminiApiKey, generateSinglePodiumClipJob } = await import(
+    '@/lib/gemini/adapter'
+  )
+
+  if (!hasGeminiApiKey()) {
+    return {
+      ok: false,
+      error: 'No Gemini API key is configured on the server.',
+    }
+  }
+
+  let loaded: Awaited<ReturnType<typeof loadCompetitionRevealPlanForHost>>
+  try {
+    loaded = await loadCompetitionRevealPlanForHost(supabase, competitionId)
+  } catch (e) {
+    return { ok: false, error: (e as Error).message }
+  }
+
+  const { plan } = loaded
+  const podiumSeg = plan.segments.find((s) => s.kind === 'podium')
+  const placeEntry =
+    podiumSeg && podiumSeg.kind === 'podium'
+      ? podiumSeg.places.find((p) => p.place === place)
+      : null
+
+  if (!placeEntry) {
+    return {
+      ok: false,
+      error: `Place #${place} is not on the Podium for this Competition.`,
+    }
+  }
+
+  const { data: revealRow } = await supabase
+    .from('reveals')
+    .select('id')
+    .eq('competition_id', competitionId)
+    .maybeSingle()
+
+  if (!revealRow) {
+    return { ok: false, error: 'Create the Reveal first.' }
+  }
+
+  await supabase
+    .from('reveal_clips')
+    .upsert(
+      {
+        reveal_id: revealRow.id,
+        competition_id: competitionId,
+        place,
+        prawn_id: placeEntry.prawnId,
+        target_seconds:
+          placeEntry.targetClipSeconds ??
+          (place === 1 ? 30 : place === 2 ? 20 : 10),
+        status: 'generating',
+        model_id: 'gemini-omni-1.1-flash',
+        error_message: null,
+        source_fingerprint: placeEntry.clipSourceFingerprint ?? '',
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'reveal_id,place' }
+    )
+
+  const revealId = revealRow.id
+  after(async () => {
+    const bgSupabase = await createClient()
+    await generateSinglePodiumClipJob({
+      supabase: bgSupabase,
+      revealId,
+      competitionId,
+      competitionYear: plan.competitionYear,
+      placeEntry,
+    })
+  })
+
+  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/reveal/${competitionId}`)
+  return { ok: true }
+}
+
 
 
 

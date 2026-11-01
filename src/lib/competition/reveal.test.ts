@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { calculateCompetitionResults } from './domain'
 import {
+  buildPodiumClipPrompts,
   buildRevealPlan,
   buildRevealScriptPrompt,
   buildRevealTtsRequest,
   canCreateReveal,
+  generateRevealClipStoragePath,
   generateRevealTtsStoragePath,
   parseRevealScriptResponse,
   resolveBeatSoundEffect,
@@ -691,5 +693,82 @@ describe('buildRevealPlan (Issue #58)', () => {
 
     const finaleBeat = plan.flatBeats.find((b) => b.segmentKind === 'finale')!
     expect(resolveBeatSoundEffect(finaleBeat, 4)).toBe('applause')
+  })
+
+  it('builds Gemini Omni 1.1 Flash Podium Clip prompt plans and storage paths for 3rd (10s), 2nd (20s), and 1st (30s) places (Issue #61)', () => {
+    const results = calculateCompetitionResults({
+      prawns: fivePrawns,
+      criteria,
+      judges: baseJudges,
+      scores: baseScores,
+      countedAiVerdict: null,
+    })
+
+    const plan = buildRevealPlan({
+      competition: {
+        id: 'comp-2026',
+        name: '2026 Bares Family Prawn Peeling Competition',
+        year: 2026,
+        welcomeBannerUrl: null,
+        aiJudgeCountInResults: false,
+      },
+      results,
+      prawns: fivePrawns,
+      judges: baseJudges,
+      comments: baseComments,
+      activeAiVerdict: null,
+      pastWins,
+      referencePrawns: [],
+      referenceBucketPublicUrlBase: '',
+    })
+
+    const podiumSeg = plan.segments.find((s) => s.kind === 'podium')!
+    expect(podiumSeg.kind).toBe('podium')
+    if (podiumSeg.kind !== 'podium') return
+
+    const place3 = podiumSeg.places.find((p) => p.place === 3)!
+    const place2 = podiumSeg.places.find((p) => p.place === 2)!
+    const place1 = podiumSeg.places.find((p) => p.place === 1)!
+
+    // 3rd place: 10s, 1 turn
+    const plan3 = buildPodiumClipPrompts(place3, 2026)
+    expect(plan3.model).toBe('gemini-omni-1.1-flash')
+    expect(plan3.aspectRatio).toBe('16:9')
+    expect(plan3.resolution).toBe('1080p')
+    expect(plan3.targetSeconds).toBe(10)
+    expect(plan3.turns).toHaveLength(1)
+    expect(plan3.turns[0].durationSeconds).toBe(10)
+    expect(plan3.turns[0].prompt).toContain('<IMAGE_REF_0>')
+    expect(plan3.turns[0].prompt).toContain(place3.peelerName)
+    expect(plan3.turns[0].prompt).toMatch(/3rd|bronze/i)
+    expect(plan3.turns[0].prompt).toMatch(/no human faces|do not show any human/i)
+
+    // 2nd place: 20s, 2 turns (initial 10s + 1 extension of 10s)
+    const plan2 = buildPodiumClipPrompts(place2, 2026)
+    expect(plan2.targetSeconds).toBe(20)
+    expect(plan2.turns).toHaveLength(2)
+    expect(plan2.turns[0].prompt).toContain('<IMAGE_REF_0>')
+    expect(plan2.turns[1].prompt).toMatch(/Extend this video/i)
+    expect(plan2.turns[1].prompt).toContain(place2.peelerName)
+    expect(plan2.turns[1].prompt).toMatch(/2nd|silver/i)
+
+    // 1st place: 30s, 3 turns (initial 10s + 2 extensions of 10s)
+    const plan1 = buildPodiumClipPrompts(place1, 2026)
+    expect(plan1.targetSeconds).toBe(30)
+    expect(plan1.turns).toHaveLength(3)
+    expect(plan1.turns[0].prompt).toContain('<IMAGE_REF_0>')
+    expect(plan1.turns[1].prompt).toMatch(/Extend this video/i)
+    expect(plan1.turns[2].prompt).toMatch(/Extend this video/i)
+    expect(plan1.turns[2].prompt).toContain(place1.peelerName)
+    expect(plan1.turns[2].prompt).toMatch(/CHAMPION|1st|golden/i)
+    expect(plan1.turns[2].prompt).toContain('Defending Champion')
+
+    // Storage path
+    const clipPath = generateRevealClipStoragePath({
+      competitionId: 'comp-2026',
+      place: 1,
+      sourceFingerprint: '1234567890abcdef',
+    })
+    expect(clipPath).toBe('comp-2026/clips/place-1-1234567890abcdef.mp4')
   })
 })
