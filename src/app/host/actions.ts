@@ -2058,13 +2058,17 @@ export async function createOrUpdateRevealAction(formData: FormData) {
   }
 
   const nowIso = new Date().toISOString()
+  const { hasGeminiApiKey, runRevealScriptGenerationJob } = await import(
+    '@/lib/gemini/adapter'
+  )
+  const shouldGenerateAiScript = hasGeminiApiKey()
 
   const { data: revealRow, error: revealErr } = await supabase
     .from('reveals')
     .upsert(
       {
         competition_id: competitionId,
-        status: 'ready',
+        status: shouldGenerateAiScript ? 'generating' : 'ready',
         plan_fingerprint: plan.planFingerprint,
         error_message: null,
         updated_at: nowIso,
@@ -2081,7 +2085,7 @@ export async function createOrUpdateRevealAction(formData: FormData) {
     }
   }
 
-  // Seed default script lines for any beat that doesn't already have a host-edited line
+  // Seed default script lines for any beat that doesn't already have a line
   const { data: existingLines } = await supabase
     .from('reveal_lines')
     .select('beat_key, edited_by_host')
@@ -2092,7 +2096,7 @@ export async function createOrUpdateRevealAction(formData: FormData) {
   )
 
   const linesToUpsert = plan.flatBeats
-    .filter((beat) => !existingByBeat.get(beat.beatKey)?.edited_by_host)
+    .filter((beat) => !existingByBeat.has(beat.beatKey))
     .map((beat) => ({
       reveal_id: revealRow.id,
       competition_id: competitionId,
@@ -2112,9 +2116,217 @@ export async function createOrUpdateRevealAction(formData: FormData) {
     }
   }
 
+  if (shouldGenerateAiScript) {
+    const revealId = revealRow.id
+    after(async () => {
+      const bgSupabase = await createClient()
+      await runRevealScriptGenerationJob({
+        supabase: bgSupabase,
+        revealId,
+        competitionId,
+        plan,
+        overwriteHostEdited: false,
+      })
+    })
+  }
+
   revalidatePath(`/host/competitions/${competitionId}`)
   revalidatePath(`/reveal/${competitionId}`)
   return { ok: true, revealId: revealRow.id }
 }
+
+// ============================================================================
+// Issue #59: Hide judge comments & edit/regenerate Reveal Script lines
+// ============================================================================
+
+export async function toggleHideCommentInRevealAction(params: {
+  competitionId: string
+  judgeId: string
+  prawnId: string
+  hiddenInReveal: boolean
+}) {
+  const supabase = await requireHostClient()
+  const competitionId = params.competitionId.trim()
+  const judgeId = params.judgeId.trim()
+  const prawnId = params.prawnId.trim()
+
+  if (!competitionId || !judgeId || !prawnId) {
+    return {
+      ok: false,
+      error: 'Missing Competition, Judge, or Prawn ID.',
+    }
+  }
+
+  const { error } = await supabase
+    .from('prawn_comments')
+    .update({
+      hidden_in_reveal: params.hiddenInReveal,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('competition_id', competitionId)
+    .eq('judge_id', judgeId)
+    .eq('prawn_id', prawnId)
+
+  if (error) {
+    return { ok: false, error: error.message }
+  }
+
+  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/reveal/${competitionId}`)
+  return { ok: true }
+}
+
+export async function updateRevealLineTextAction(params: {
+  competitionId: string
+  beatKey: string
+  text: string
+}) {
+  const supabase = await requireHostClient()
+  const competitionId = params.competitionId.trim()
+  const beatKey = params.beatKey.trim()
+  const text = params.text.trim()
+
+  if (!competitionId || !beatKey) {
+    return { ok: false, error: 'Missing Competition ID or beat key.' }
+  }
+  if (!text) {
+    return { ok: false, error: 'Script line cannot be empty.' }
+  }
+
+  let loaded: Awaited<ReturnType<typeof loadCompetitionRevealPlanForHost>>
+  try {
+    loaded = await loadCompetitionRevealPlanForHost(supabase, competitionId)
+  } catch (e) {
+    return { ok: false, error: (e as Error).message }
+  }
+
+  const { plan } = loaded
+  const beatMeta = plan.flatBeats.find((b) => b.beatKey === beatKey)
+  const nowIso = new Date().toISOString()
+
+  let { data: revealRow } = await supabase
+    .from('reveals')
+    .select('id')
+    .eq('competition_id', competitionId)
+    .maybeSingle()
+
+  if (!revealRow) {
+    const { data: created, error: createErr } = await supabase
+      .from('reveals')
+      .insert({
+        competition_id: competitionId,
+        status: 'ready',
+        plan_fingerprint: plan.planFingerprint,
+        updated_at: nowIso,
+      })
+      .select('id')
+      .single()
+    if (createErr || !created) {
+      return {
+        ok: false,
+        error: createErr?.message ?? 'Could not initialize Reveal.',
+      }
+    }
+    revealRow = created
+  }
+
+  const { error } = await supabase.from('reveal_lines').upsert(
+    {
+      reveal_id: revealRow.id,
+      competition_id: competitionId,
+      beat_key: beatKey,
+      text,
+      edited_by_host: true,
+      source_fingerprint: beatMeta?.sourceFingerprint ?? '',
+      audio_status: 'pending',
+      audio_error: null,
+      updated_at: nowIso,
+    },
+    { onConflict: 'reveal_id,beat_key' }
+  )
+
+  if (error) {
+    return { ok: false, error: error.message }
+  }
+
+  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/reveal/${competitionId}`)
+  return { ok: true }
+}
+
+export async function regenerateSingleRevealLineAction(params: {
+  competitionId: string
+  beatKey: string
+}) {
+  const supabase = await requireHostClient()
+  const competitionId = params.competitionId.trim()
+  const beatKey = params.beatKey.trim()
+
+  if (!competitionId || !beatKey) {
+    return { ok: false, error: 'Missing Competition ID or beat key.' }
+  }
+
+  const { hasGeminiApiKey, runRevealScriptGenerationJob } = await import(
+    '@/lib/gemini/adapter'
+  )
+
+  if (!hasGeminiApiKey()) {
+    return {
+      ok: false,
+      error:
+        'No Gemini API key is configured on the server to regenerate this line.',
+    }
+  }
+
+  let loaded: Awaited<ReturnType<typeof loadCompetitionRevealPlanForHost>>
+  try {
+    loaded = await loadCompetitionRevealPlanForHost(supabase, competitionId)
+  } catch (e) {
+    return { ok: false, error: (e as Error).message }
+  }
+
+  const { plan } = loaded
+  const nowIso = new Date().toISOString()
+
+  let { data: revealRow } = await supabase
+    .from('reveals')
+    .select('id')
+    .eq('competition_id', competitionId)
+    .maybeSingle()
+
+  if (!revealRow) {
+    const { data: created, error: createErr } = await supabase
+      .from('reveals')
+      .insert({
+        competition_id: competitionId,
+        status: 'ready',
+        plan_fingerprint: plan.planFingerprint,
+        updated_at: nowIso,
+      })
+      .select('id')
+      .single()
+    if (createErr || !created) {
+      return {
+        ok: false,
+        error: createErr?.message ?? 'Could not initialize Reveal.',
+      }
+    }
+    revealRow = created
+  }
+
+  const res = await runRevealScriptGenerationJob({
+    supabase,
+    revealId: revealRow.id,
+    competitionId,
+    plan,
+    onlyBeatKeys: [beatKey],
+    overwriteHostEdited: true,
+  })
+
+  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/reveal/${competitionId}`)
+  return res
+}
+
 
 

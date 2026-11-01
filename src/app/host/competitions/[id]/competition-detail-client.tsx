@@ -45,6 +45,7 @@ import {
   toggleAiJudgeEnabledAction,
   toggleDisqualifyPrawnAction,
   toggleExcludeScorecardAction,
+  toggleHideCommentInRevealAction,
   updateCompetitionDetailsAction,
   updateCompetitionRulesAction,
   updateCriterionAction,
@@ -2277,12 +2278,17 @@ export function CompetitionDetailClient({
                                   ) : (
                                     <div className="space-y-2">
                                       {submittedJudges.map((judge) => {
-                                        const judgeComment =
+                                        const judgeCommentRecord =
                                           comments.find(
                                             (c) =>
                                               c.judge_id === judge.id &&
                                               c.prawn_id === row.prawnId
-                                          )?.comment ?? ''
+                                          ) ?? null
+                                        const judgeComment =
+                                          judgeCommentRecord?.comment ?? ''
+                                        const isCommentHiddenInReveal = Boolean(
+                                          judgeCommentRecord?.hidden_in_reveal
+                                        )
                                         const judgeTotal =
                                           row.judgeTotals[judge.id] ?? null
                                         const isTopPick =
@@ -2355,9 +2361,53 @@ export function CompetitionDetailClient({
                                             </div>
 
                                             {judgeComment ? (
-                                              <p className="mt-2 italic text-slate-600">
-                                                &ldquo;{judgeComment}&rdquo;
-                                              </p>
+                                              <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                                                <p
+                                                  className={`italic ${
+                                                    isCommentHiddenInReveal
+                                                      ? 'line-through text-slate-400'
+                                                      : 'text-slate-600'
+                                                  }`}
+                                                >
+                                                  &ldquo;{judgeComment}&rdquo;
+                                                </p>
+                                                <div className="flex items-center gap-1.5">
+                                                  {isCommentHiddenInReveal ? (
+                                                    <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
+                                                      Hidden in Reveal
+                                                    </span>
+                                                  ) : null}
+                                                  <button
+                                                    type="button"
+                                                    disabled={isPending}
+                                                    onClick={() =>
+                                                      runAction(
+                                                        `hide-comment-${judge.id}-${row.prawnId}`,
+                                                        () =>
+                                                          toggleHideCommentInRevealAction(
+                                                            {
+                                                              competitionId:
+                                                                competition.id,
+                                                              judgeId: judge.id,
+                                                              prawnId:
+                                                                row.prawnId,
+                                                              hiddenInReveal:
+                                                                !isCommentHiddenInReveal,
+                                                            }
+                                                          ),
+                                                        isCommentHiddenInReveal
+                                                          ? `Restored ${judge.name}'s comment in the Reveal.`
+                                                          : `Hid ${judge.name}'s comment from the Reveal.`
+                                                      )
+                                                    }
+                                                    className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                                                  >
+                                                    {isCommentHiddenInReveal
+                                                      ? 'Show in Reveal'
+                                                      : 'Hide in Reveal'}
+                                                  </button>
+                                                </div>
+                                              </div>
                                             ) : null}
                                           </div>
                                         )

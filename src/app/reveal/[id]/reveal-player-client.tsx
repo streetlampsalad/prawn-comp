@@ -11,10 +11,19 @@ import {
 import { flushSync } from 'react-dom'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { addPeelerPastWinAction } from '@/app/host/actions'
+import { createClient } from '@/lib/supabase/client'
+import {
+  addPeelerPastWinAction,
+  regenerateSingleRevealLineAction,
+  toggleHideCommentInRevealAction,
+  updateRevealLineTextAction,
+} from '@/app/host/actions'
 import type {
   ChampionPastWinStatus,
   Competition,
+  Judge,
+  Prawn,
+  PrawnCommentRecord,
 } from '@/lib/competition/domain'
 import type {
   RevealClipRecord,
@@ -132,6 +141,9 @@ export function RevealPlayerClient({
   reveal,
   revealLines,
   revealClips,
+  comments = [],
+  judges = [],
+  prawns = [],
   initialPreviewOpen = false,
 }: {
   competition: Competition
@@ -141,6 +153,9 @@ export function RevealPlayerClient({
   reveal: RevealRecord | null
   revealLines: RevealLineRecord[]
   revealClips: RevealClipRecord[]
+  comments?: PrawnCommentRecord[]
+  judges?: Judge[]
+  prawns?: Prawn[]
   initialPreviewOpen?: boolean
 }) {
   const router = useRouter()
@@ -149,7 +164,8 @@ export function RevealPlayerClient({
   const [beatIndex, setBeatIndex] = useState(0)
   const [jumpModalOpen, setJumpModalOpen] = useState(false)
   const [previewOpen, setPreviewOpen] = useState(initialPreviewOpen)
-  const [ preloadStatus, setPreloadStatus ] = useState<{
+  const [editingLineText, setEditingLineText] = useState<string>('')
+  const [preloadStatus, setPreloadStatus] = useState<{
     loaded: number
     total: number
     ready: boolean
@@ -241,6 +257,78 @@ export function RevealPlayerClient({
   const totalBeats = plan.flatBeats.length
   const safeBeatIndex = Math.max(0, Math.min(beatIndex, totalBeats - 1))
   const currentBeat: RevealFlatBeat | undefined = plan.flatBeats[safeBeatIndex]
+  const currentBeatKey = currentBeat?.beatKey ?? ''
+  const currentLineRecord = currentBeat
+    ? (lineByBeatKey.get(currentBeat.beatKey) ?? null)
+    : null
+  const currentEffectiveLineText = currentBeat
+    ? (currentLineRecord?.text ?? currentBeat.defaultText)
+    : ''
+
+  useEffect(() => {
+    setEditingLineText(currentEffectiveLineText)
+  }, [currentBeatKey, currentEffectiveLineText])
+
+  // Subscribe to realtime updates on reveals, reveal_lines, reveal_clips, prawn_comments
+  useEffect(() => {
+    const supabase = createClient()
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null
+    const triggerRefresh = () => {
+      if (debounceTimer) clearTimeout(debounceTimer)
+      debounceTimer = setTimeout(() => {
+        router.refresh()
+      }, 250)
+    }
+
+    const channel = supabase
+      .channel(`reveal-player-${competition.id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'reveals',
+          filter: `competition_id=eq.${competition.id}`,
+        },
+        triggerRefresh
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'reveal_lines',
+          filter: `competition_id=eq.${competition.id}`,
+        },
+        triggerRefresh
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'reveal_clips',
+          filter: `competition_id=eq.${competition.id}`,
+        },
+        triggerRefresh
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'prawn_comments',
+          filter: `competition_id=eq.${competition.id}`,
+        },
+        triggerRefresh
+      )
+      .subscribe()
+
+    return () => {
+      if (debounceTimer) clearTimeout(debounceTimer)
+      void supabase.removeChannel(channel)
+    }
+  }, [competition.id, router])
 
   const goNext = useCallback(() => {
     if (safeBeatIndex >= totalBeats - 1) return
@@ -964,10 +1052,10 @@ export function RevealPlayerClient({
           <div className="flex items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-bold text-amber-300">
-                Reveal Beats ({totalBeats})
+                Preview &amp; Edit Reveal ({totalBeats} beats)
               </h2>
               <p className="text-xs text-slate-400">
-                Click any beat to jump directly to it.
+                Edit the announcer script, regenerate a line, or hide harsh judge comments.
               </p>
             </div>
             <button
@@ -979,7 +1067,207 @@ export function RevealPlayerClient({
             </button>
           </div>
 
+          {reveal?.status === 'generating' ? (
+            <div className="mt-3 rounded-xl border border-amber-400/40 bg-amber-500/15 p-3 text-xs text-amber-200">
+              ✨ Gemini is writing the PG family-roast Reveal Script in the background…
+            </div>
+          ) : null}
+
+          {actionError ? (
+            <div className="mt-3 rounded-xl border border-rose-400/40 bg-rose-500/15 p-3 text-xs text-rose-200">
+              ❌ {actionError}
+            </div>
+          ) : null}
+
+          {actionMessage ? (
+            <div className="mt-3 rounded-xl border border-emerald-400/40 bg-emerald-500/15 p-3 text-xs text-emerald-200">
+              ✓ {actionMessage}
+            </div>
+          ) : null}
+
+          {/* Active Beat Script Editor */}
+          {currentBeat ? (
+            <div className="mt-4 space-y-2.5 rounded-2xl border border-amber-400/40 bg-slate-900 p-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-amber-300">
+                  Active Beat #{currentBeat.index + 1} · {currentBeat.segmentLabel}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  {currentLineRecord?.edited_by_host ? (
+                    <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-200">
+                      Edited by Host
+                    </span>
+                  ) : null}
+                  <span className="font-mono text-[10px] text-slate-400">
+                    {currentBeat.beatKey}
+                  </span>
+                </div>
+              </div>
+
+              <label
+                htmlFor="reveal-line-editor"
+                className="block text-[11px] font-semibold text-slate-300"
+              >
+                Announcer Script Line
+              </label>
+              <textarea
+                id="reveal-line-editor"
+                rows={3}
+                value={editingLineText}
+                onChange={(e) => setEditingLineText(e.target.value)}
+                className="w-full rounded-xl border border-white/15 bg-slate-950 p-2.5 text-xs text-white focus:border-amber-400 focus:outline-none"
+              />
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  disabled={
+                    isPending ||
+                    !editingLineText.trim() ||
+                    editingLineText.trim() === currentEffectiveLineText.trim()
+                  }
+                  onClick={() => {
+                    setActionError(null)
+                    setActionMessage(null)
+                    startTransition(async () => {
+                      const res = await updateRevealLineTextAction({
+                        competitionId: competition.id,
+                        beatKey: currentBeat.beatKey,
+                        text: editingLineText,
+                      })
+                      if (!res.ok) {
+                        setActionError(
+                          res.error ?? 'Failed to save script line.'
+                        )
+                      } else {
+                        setActionMessage('Saved edited script line.')
+                        router.refresh()
+                      }
+                    })
+                  }}
+                  className="rounded-lg bg-amber-400 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-amber-300 disabled:opacity-40"
+                >
+                  {isPending ? 'Saving…' : 'Save Line'}
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isPending}
+                  onClick={() => {
+                    setActionError(null)
+                    setActionMessage(null)
+                    startTransition(async () => {
+                      const res = await regenerateSingleRevealLineAction({
+                        competitionId: competition.id,
+                        beatKey: currentBeat.beatKey,
+                      })
+                      if (!res.ok) {
+                        setActionError(
+                          res.error ?? 'Failed to regenerate script line.'
+                        )
+                      } else {
+                        setActionMessage(
+                          `Regenerated script line for ${currentBeat.beatKey}.`
+                        )
+                        router.refresh()
+                      }
+                    })
+                  }}
+                  className="rounded-lg border border-amber-400/50 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-40"
+                >
+                  {isPending ? 'Regenerating…' : '✨ Regenerate This Line'}
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {/* Judge Comments Visibility Panel (for current prawn or all comments) */}
+          {comments.filter((c) => c.comment.trim().length > 0).length > 0 ? (
+            <div className="mt-4 space-y-2 rounded-2xl border border-white/10 bg-slate-900/70 p-4">
+              <h3 className="text-xs font-bold text-amber-300">
+                Judge Comments Visibility
+              </h3>
+              <p className="text-[11px] text-slate-400">
+                Hide any overly harsh comment so it stays out of the Reveal countdown and script.
+              </p>
+              <div className="max-h-48 space-y-1.5 overflow-y-auto pr-1">
+                {comments
+                  .filter((c) => c.comment.trim().length > 0)
+                  .map((c) => {
+                    const judgeName =
+                      judges.find((j) => j.id === c.judge_id)?.name ?? 'Judge'
+                    const prawnLabel =
+                      prawns.find((p) => p.id === c.prawn_id)?.label ?? '?'
+                    const isHidden = Boolean(c.hidden_in_reveal)
+                    return (
+                      <div
+                        key={`${c.judge_id}-${c.prawn_id}`}
+                        className="flex items-start justify-between gap-2 rounded-lg border border-white/10 bg-slate-950/80 p-2 text-[11px]"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <span className="font-bold text-amber-200">
+                            Prawn {prawnLabel} · {judgeName}:
+                          </span>{' '}
+                          <span
+                            className={
+                              isHidden
+                                ? 'line-through text-slate-500'
+                                : 'text-slate-200'
+                            }
+                          >
+                            &ldquo;{c.comment}&rdquo;
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={isPending || !c.judge_id}
+                          onClick={() => {
+                            if (!c.judge_id) return
+                            setActionError(null)
+                            setActionMessage(null)
+                            startTransition(async () => {
+                              const res = await toggleHideCommentInRevealAction(
+                                {
+                                  competitionId: competition.id,
+                                  judgeId: c.judge_id!,
+                                  prawnId: c.prawn_id,
+                                  hiddenInReveal: !isHidden,
+                                }
+                              )
+                              if (!res.ok) {
+                                setActionError(
+                                  res.error ??
+                                    'Could not update comment visibility.'
+                                )
+                              } else {
+                                setActionMessage(
+                                  isHidden
+                                    ? 'Comment restored to Reveal.'
+                                    : 'Comment hidden from Reveal.'
+                                )
+                                router.refresh()
+                              }
+                            })
+                          }}
+                          className={`shrink-0 rounded px-2 py-0.5 text-[10px] font-bold ${
+                            isHidden
+                              ? 'bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
+                              : 'bg-rose-500/20 text-rose-200 hover:bg-rose-500/30'
+                          }`}
+                        >
+                          {isHidden ? 'Unhide' : 'Hide'}
+                        </button>
+                      </div>
+                    )
+                  })}
+              </div>
+            </div>
+          ) : null}
+
           <div className="mt-4 space-y-2">
+            <h3 className="text-xs font-bold text-slate-300">
+              All Beats ({totalBeats})
+            </h3>
             {plan.flatBeats.map((b) => {
               const line = lineByBeatKey.get(b.beatKey)
               const isCurrent = hasBegun && b.index === safeBeatIndex
@@ -998,9 +1286,16 @@ export function RevealPlayerClient({
                     <span className="font-bold text-amber-300">
                       #{b.index + 1} · {b.segmentLabel}
                     </span>
-                    <span className="font-mono text-[10px] text-slate-400">
-                      {b.beatKey}
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {line?.edited_by_host ? (
+                        <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold text-amber-200">
+                          Edited
+                        </span>
+                      ) : null}
+                      <span className="font-mono text-[10px] text-slate-400">
+                        {b.beatKey}
+                      </span>
+                    </div>
                   </div>
                   <p className="mt-1 line-clamp-2 text-slate-100">
                     {line?.text ?? b.defaultText}

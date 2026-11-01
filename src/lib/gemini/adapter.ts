@@ -8,6 +8,11 @@ import {
   type JudgeCapableModel,
   type RawGeminiModel,
 } from '@/lib/competition/domain'
+import {
+  buildRevealScriptPrompt,
+  parseRevealScriptResponse,
+  type RevealPlan,
+} from '@/lib/competition/reveal'
 
 import {
   classifyGeminiError,
@@ -814,3 +819,203 @@ export async function refreshVerdict(params: {
     return { ok: false, status: 'failed', error: plainErr }
   }
 }
+
+// ============================================================================
+// Issue #59: Reveal Script generation (PG family-roast announcer lines)
+// ============================================================================
+
+export async function runRevealScriptGenerationJob(params: {
+  supabase: SupabaseClient
+  revealId: string
+  competitionId: string
+  plan: RevealPlan
+  onlyBeatKeys?: readonly string[]
+  overwriteHostEdited?: boolean
+  modelId?: string
+}): Promise<{ ok: boolean; error?: string }> {
+  const {
+    supabase,
+    revealId,
+    competitionId,
+    plan,
+    onlyBeatKeys,
+    overwriteHostEdited = false,
+  } = params
+  const modelId = (params.modelId || 'gemini-3.8-flash')
+    .replace(/^models\//i, '')
+    .trim()
+
+  if (!hasGeminiApiKey()) {
+    await supabase
+      .from('reveals')
+      .update({
+        status: 'ready',
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', revealId)
+    return { ok: true }
+  }
+
+  try {
+    const ai = getGeminiClient()
+    const prompt = buildRevealScriptPrompt({
+      plan,
+      onlyBeatKeys,
+    })
+
+    if (prompt.beatKeys.length === 0) {
+      await supabase
+        .from('reveals')
+        .update({
+          status: 'ready',
+          error_message: null,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', revealId)
+      return { ok: true }
+    }
+
+    const runStartedAt = Date.now()
+    const retryBudgetCutoffMs = 2.5 * 60 * 1000
+    let outputText = ''
+
+    for (let attempt = 1; ; attempt++) {
+      try {
+        let interaction = await ai.interactions.create({
+          model: modelId,
+          system_instruction: prompt.systemInstruction,
+          input: [{ type: 'text', text: prompt.inputText }],
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: prompt.responseSchema,
+          },
+        })
+
+        while (
+          interaction.id &&
+          (interaction.status === 'in_progress' ||
+            interaction.status === 'queued') &&
+          Date.now() - runStartedAt < retryBudgetCutoffMs
+        ) {
+          await new Promise((r) => setTimeout(r, 1500))
+          interaction = await ai.interactions.get(interaction.id)
+        }
+
+        if (interaction.status === 'completed') {
+          outputText = interaction.output_text ?? ''
+          break
+        }
+
+        const classified = classifyGeminiError(interaction)
+        const decision = evaluateGeminiRetryPolicy({
+          category: classified.category,
+          attemptNumber: attempt,
+        })
+        if (
+          decision.shouldRetry &&
+          Date.now() - runStartedAt + decision.delayMs < retryBudgetCutoffMs
+        ) {
+          await new Promise((r) => setTimeout(r, decision.delayMs))
+          continue
+        }
+        throw new Error(formatGeminiErrorPlainly(interaction))
+      } catch (attemptErr) {
+        const classified = classifyGeminiError(attemptErr)
+        const decision = evaluateGeminiRetryPolicy({
+          category: classified.category,
+          attemptNumber: attempt,
+        })
+        if (
+          decision.shouldRetry &&
+          Date.now() - runStartedAt + decision.delayMs < retryBudgetCutoffMs
+        ) {
+          await new Promise((r) => setTimeout(r, decision.delayMs))
+          continue
+        }
+        throw attemptErr
+      }
+    }
+
+    const parsed = parseRevealScriptResponse({
+      rawJson: outputText,
+      plan,
+      requestedBeatKeys: prompt.beatKeys,
+    })
+
+    if (!parsed.ok) {
+      await supabase
+        .from('reveals')
+        .update({
+          status: 'ready',
+          error_message: parsed.error,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', revealId)
+      return { ok: false, error: parsed.error }
+    }
+
+    const { data: existingRows } = await supabase
+      .from('reveal_lines')
+      .select('beat_key, edited_by_host')
+      .eq('reveal_id', revealId)
+
+    const editedSet = new Set(
+      (existingRows ?? [])
+        .filter((r) => Boolean(r.edited_by_host))
+        .map((r) => r.beat_key)
+    )
+
+    const beatMetaByKey = new Map(
+      plan.flatBeats.map((b) => [b.beatKey, b])
+    )
+    const nowIso = new Date().toISOString()
+
+    const rowsToUpsert = Array.from(parsed.linesByBeatKey.entries())
+      .filter(([beatKey]) => overwriteHostEdited || !editedSet.has(beatKey))
+      .map(([beatKey, text]) => {
+        const beatMeta = beatMetaByKey.get(beatKey)
+        return {
+          reveal_id: revealId,
+          competition_id: competitionId,
+          beat_key: beatKey,
+          text,
+          edited_by_host: false,
+          source_fingerprint: beatMeta?.sourceFingerprint ?? '',
+          model_id: modelId,
+          audio_status: 'pending' as const,
+          audio_error: null,
+          updated_at: nowIso,
+        }
+      })
+
+    if (rowsToUpsert.length > 0) {
+      await supabase
+        .from('reveal_lines')
+        .upsert(rowsToUpsert, { onConflict: 'reveal_id,beat_key' })
+    }
+
+    await supabase
+      .from('reveals')
+      .update({
+        status: 'ready',
+        error_message: null,
+        updated_at: nowIso,
+      })
+      .eq('id', revealId)
+
+    return { ok: true }
+  } catch (err) {
+    const plain = formatGeminiErrorPlainly(err)
+    await supabase
+      .from('reveals')
+      .update({
+        status: 'ready',
+        error_message: plain,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', revealId)
+    return { ok: false, error: plain }
+  }
+}
+

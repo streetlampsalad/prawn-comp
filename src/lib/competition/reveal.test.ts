@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { calculateCompetitionResults } from './domain'
-import { buildRevealPlan, canCreateReveal } from './reveal'
+import {
+  buildRevealPlan,
+  buildRevealScriptPrompt,
+  canCreateReveal,
+  parseRevealScriptResponse,
+} from './reveal'
 import { deriveReferencePrawns } from '@/lib/gemini/calibration'
 
 describe('canCreateReveal (Issue #58)', () => {
@@ -502,5 +507,109 @@ describe('buildRevealPlan (Issue #58)', () => {
       ),
     })
     expect(planHiddenChanged.planFingerprint).not.toBe(plan1.planFingerprint)
+  })
+
+  it('builds a Reveal Script prompt that requests every beatKey, enforces PG prawn-only roasts & no early spoilers, and excludes hidden/excluded comments and current-year Past Wins (Issue #59)', () => {
+    const results = calculateCompetitionResults({
+      prawns: fivePrawns,
+      criteria,
+      judges: baseJudges,
+      scores: baseScores,
+      countedAiVerdict: null,
+    })
+
+    const plan = buildRevealPlan({
+      competition: {
+        id: 'comp-2026',
+        name: '2026 Bares Family Prawn Peeling Competition',
+        year: 2026,
+        welcomeBannerUrl: null,
+        aiJudgeCountInResults: false,
+      },
+      results,
+      prawns: fivePrawns,
+      judges: baseJudges,
+      comments: baseComments,
+      activeAiVerdict: {
+        id: 'ai-v1',
+        model_id: 'gemini-3.8-flash',
+        overall_commentary: 'What a thrilling year of prawn peeling!',
+        top_pick_prawn_id: 'p1',
+        comments: [
+          { prawn_id: 'p4', comment: 'Beep boop, Prawn D had a rough day!' },
+          { prawn_id: 'p1', comment: 'Supreme shell removal!' },
+        ],
+      },
+      pastWins,
+      referencePrawns: deriveReferencePrawns(),
+      referenceBucketPublicUrlBase: '',
+    })
+
+    const prompt = buildRevealScriptPrompt({ plan })
+
+    // 1. Every beat key in plan.flatBeats is requested in the schema
+    expect(prompt.beatKeys).toEqual(plan.flatBeats.map((b) => b.beatKey))
+    expect(prompt.responseSchema).toBeDefined()
+
+    // 2. System instruction enforces PG family-roast tone, roasting prawns/peeling never the Peeler, and no early Peeler spoilers on teaser/pre-unmask beats
+    expect(prompt.systemInstruction).toMatch(/PG/i)
+    expect(prompt.systemInstruction).toMatch(/roast the prawn/i)
+    expect(prompt.systemInstruction).toMatch(/never.*roast.*Peeler/i)
+    expect(prompt.systemInstruction).toMatch(/teaser/i)
+    expect(prompt.systemInstruction).toMatch(/never.*spoil|do not reveal.*Peeler/i)
+
+    // 3. Input text includes counted non-hidden comments, nominator relationships, Robo-Prawn commentary, and Past Wins (2019, 2023, 2025)
+    expect(prompt.inputText).toContain(
+      'Looks like it lost a fight with a lawnmower'
+    )
+    expect(prompt.inputText).toContain('Absolute work of art!')
+    expect(prompt.inputText).toContain('Nominated by Dave')
+    expect(prompt.inputText).toContain('Bonus Judge')
+    expect(prompt.inputText).toContain('Beep boop, Prawn D had a rough day!')
+    expect(prompt.inputText).toContain('2019')
+    expect(prompt.inputText).toContain('2023')
+    expect(prompt.inputText).toContain('2025')
+
+    // 4. Excludes hidden comments and excluded judge comments
+    expect(prompt.inputText).not.toContain('Too mean to show on TV')
+    expect(prompt.inputText).not.toContain(
+      'Best prawn ever from excluded judge'
+    )
+    expect(prompt.inputText).not.toContain('Rigged Uncle')
+
+    // 5. Can also build a prompt for a single beatKey regeneration
+    const singlePrompt = buildRevealScriptPrompt({
+      plan,
+      onlyBeatKeys: ['place-4/teaser'],
+    })
+    expect(singlePrompt.beatKeys).toEqual(['place-4/teaser'])
+
+    // 6. parseRevealScriptResponse validates and falls back to defaultText for missing beat keys
+    const rawJson = JSON.stringify({
+      lines: [
+        {
+          beat_key: 'intro',
+          text: 'Welcome to the grand crustacean showdown!',
+        },
+        {
+          beat_key: 'place-4/teaser',
+          text: 'In 4th place, Prawn D had a rough encounter with a butter knife!',
+        },
+      ],
+    })
+    const parsed = parseRevealScriptResponse({
+      rawJson,
+      plan,
+      requestedBeatKeys: ['intro', 'place-4/teaser'],
+    })
+    expect(parsed.ok).toBe(true)
+    if (parsed.ok) {
+      expect(parsed.linesByBeatKey.get('intro')).toBe(
+        'Welcome to the grand crustacean showdown!'
+      )
+      expect(parsed.linesByBeatKey.get('place-4/teaser')).toBe(
+        'In 4th place, Prawn D had a rough encounter with a butter knife!'
+      )
+    }
   })
 })

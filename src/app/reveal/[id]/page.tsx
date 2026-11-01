@@ -378,6 +378,9 @@ async function RevealPageData({
       reveal={(revealData ?? null) as RevealRecord | null}
       revealLines={revealLines}
       revealClips={revealClips}
+      comments={comments}
+      judges={judges}
+      prawns={prawns}
       initialPreviewOpen={searchParams?.preview === '1'}
     />
   )

@@ -988,3 +988,229 @@ export function buildRevealPlan(params: {
     planFingerprint,
   }
 }
+
+export const REVEAL_SCRIPT_SYSTEM_INSTRUCTION = `You are the theatrical, witty, PG family-roast Announcer for the annual Family Prawn Peeling Competition Reveal on the lounge-room TV!
+Your job is to write a short, punchy, entertaining spoken announcer line (1–2 sentences per beat) for every requested beat_key in the Reveal presentation.
+
+STRICT TONE & CONTENT RULES:
+1. PG Family-Roast Tone: Keep every line warm, funny, suspenseful, and suitable for children and grandparents in the lounge room.
+2. Roast the Prawn, NEVER the Peeler: You may playfully roast the prawn's appearance, the peeling job, mangled heads, dangling vein/shell remnants, or judge score splits — but NEVER roast, insult, or demean the Peeler personally.
+3. No Early Spoilers: On "teaser", "media", "judgeComment", "roboComment", and "scores" beats for a place, NEVER spoil or reveal which Peeler peeled that Prawn! Only reveal the Peeler's name on the "unmask" (and "nameCard" / "finale") beats for that place, and never reveal higher-ranked places early.
+4. Use Only Supplied Facts: Draw directly from the supplied Judge comments, Judge Totals, Final Scores, Top Picks, Nominator relationships (e.g. "Did your own Nominated Judge betray you or back you?"), Judge Robo-Prawn commentary, Host Tie-breaks, and Past Wins (prior years only). Never invent scores, comments, or past championships.`
+
+export function buildRevealScriptResponseSchema(
+  beatKeys: readonly string[]
+): Record<string, unknown> {
+  return {
+    type: 'object',
+    additionalProperties: false,
+    required: ['lines'],
+    properties: {
+      lines: {
+        type: 'array',
+        description:
+          'Spoken announcer script line (1-2 sentences) for every requested beat_key.',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['beat_key', 'text'],
+          properties: {
+            beat_key: {
+              type: 'string',
+              enum: [...beatKeys],
+            },
+            text: {
+              type: 'string',
+              description:
+                'Punchy 1-2 sentence announcer line for this beat.',
+            },
+          },
+        },
+      },
+    },
+  }
+}
+
+export function buildRevealScriptPrompt(params: {
+  plan: RevealPlan
+  onlyBeatKeys?: readonly string[]
+}): {
+  systemInstruction: string
+  inputText: string
+  beatKeys: string[]
+  responseSchema: Record<string, unknown>
+} {
+  const { plan, onlyBeatKeys } = params
+  const requestedSet = onlyBeatKeys ? new Set(onlyBeatKeys) : null
+  const targetBeats = requestedSet
+    ? plan.flatBeats.filter((b) => requestedSet.has(b.beatKey))
+    : plan.flatBeats
+
+  const beatKeys = targetBeats.map((b) => b.beatKey)
+  const sections: string[] = []
+
+  sections.push(
+    `COMPETITION: ${plan.competitionDisplayName} (Year: ${plan.competitionYear})`
+  )
+
+  for (const seg of plan.segments) {
+    if (seg.kind === 'intro') {
+      const judgeDescriptions = seg.judgesRollCall
+        .map(
+          (j) =>
+            `${j.name} (${j.isBonus ? 'Bonus Judge' : `Nominated by ${j.nominatorName}`})`
+        )
+        .join('; ')
+      sections.push(
+        `\n=== INTRO ===\nPrawns entered: ${seg.prawnCount}\nCounted Judges: ${judgeDescriptions || 'None'}`
+      )
+      if (seg.aiJudgeSummary) {
+        sections.push(
+          `AI Judge (Judge Robo-Prawn, model ${seg.aiJudgeSummary.modelId}, ${seg.aiJudgeSummary.countedInResults ? 'Counted in Results' : 'Not Counted in Results'}): "${seg.aiJudgeSummary.overallCommentary ?? ''}"`
+        )
+      }
+    } else if (seg.kind === 'hallOfFame') {
+      const champLines = seg.champions
+        .map(
+          (c) =>
+            `${c.year}: ${c.peelerName}${c.referencePrawnLabel ? ` (Reference Prawn ${c.year}-${c.referencePrawnLabel})` : ''}`
+        )
+        .join('; ')
+      sections.push(
+        `\n=== HALL OF FAME (Past Wins before ${plan.competitionYear}) ===\n${champLines || 'No prior recorded champions'}`
+      )
+    } else if (seg.kind === 'hallOfShame') {
+      const dqLines = seg.disqualifiedPrawns
+        .map(
+          (d) =>
+            `Prawn ${d.label} (Peeled by ${d.peelerName}, raw score ${d.finalScore !== null ? d.finalScore.toFixed(2) : 'N/A'} — DISQUALIFIED)`
+        )
+        .join('; ')
+      sections.push(`\n=== HALL OF SHAME (Disqualified) ===\n${dqLines}`)
+    } else if (seg.kind === 'countdown' || seg.kind === 'podium') {
+      sections.push(
+        `\n=== ${seg.kind === 'podium' ? 'PODIUM (Top Places)' : 'COUNTDOWN'} ===`
+      )
+      for (const pl of seg.places) {
+        sections.push(
+          `\n--- ${pl.ordinalPlace} Place: Prawn ${pl.prawnLabel} (Unmasked on unmask beat as Peeler: ${pl.peelerName}) ---`
+        )
+        sections.push(
+          `Final Score: ${pl.finalScore !== null ? pl.finalScore.toFixed(2) : 'N/A'} | Top Picks: ${pl.topPickCount} | Decided by Host Tie-break: ${pl.settledByTiebreak ? 'YES' : 'NO'} | Past Win Flair: ${pl.pastWinFlair.badgeText ?? 'None'}`
+        )
+        for (const b of pl.beats) {
+          if (b.kind === 'judgeComment') {
+            sections.push(
+              `  - Judge Comment [${b.beatKey}] from ${b.judgeName} (${b.isBonus ? 'Bonus Judge' : `Nominated by ${b.nominatorName}`}${b.isTopPick ? ', ★ Top Pick' : ''}): "${b.comment}"`
+            )
+          } else if (b.kind === 'roboComment') {
+            sections.push(
+              `  - Robo-Prawn Comment [${b.beatKey}] (${b.countedInResults ? 'Counted in Results' : 'Not Counted in Results'}${b.isTopPick ? ', ★ AI Top Pick' : ''}): "${b.comment}"`
+            )
+          } else if (b.kind === 'scores') {
+            const totalsStr = b.judgeTotals
+              .map(
+                (jt) =>
+                  `${jt.judgeName}: ${jt.total !== null ? jt.total.toFixed(2) : '—'}${jt.isTopPick ? ' (★ Top Pick)' : ''}`
+              )
+              .join(', ')
+            sections.push(`  - Judge Totals [${b.beatKey}]: ${totalsStr}`)
+          }
+        }
+      }
+    } else if (seg.kind === 'finale') {
+      if (seg.winner) {
+        sections.push(
+          `\n=== FINALE ===\nChampion: ${seg.winner.peelerName} (Prawn ${seg.winner.prawnLabel}, Final Score ${seg.winner.finalScore !== null ? seg.winner.finalScore.toFixed(2) : 'N/A'}, Past Wins: ${seg.winner.pastWinFlair.badgeText ?? 'First-time Champion'})`
+        )
+      }
+    }
+  }
+
+  sections.push(
+    `\n=== BEATS TO WRITE (${beatKeys.length}) ===\nProduce a JSON object with a "lines" array containing an entry for EVERY beat_key below:`
+  )
+  for (const b of targetBeats) {
+    sections.push(
+      `- beat_key="${b.beatKey}" (${b.segmentLabel}) | Fallback/context: ${b.defaultText}`
+    )
+  }
+
+  return {
+    systemInstruction: REVEAL_SCRIPT_SYSTEM_INSTRUCTION,
+    inputText: sections.join('\n'),
+    beatKeys,
+    responseSchema: buildRevealScriptResponseSchema(beatKeys),
+  }
+}
+
+export function parseRevealScriptResponse(params: {
+  rawJson: string
+  plan: RevealPlan
+  requestedBeatKeys?: readonly string[]
+}):
+  | { ok: true; linesByBeatKey: Map<string, string> }
+  | { ok: false; error: string } {
+  const { rawJson, plan, requestedBeatKeys } = params
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(rawJson)
+  } catch {
+    return {
+      ok: false,
+      error: 'Gemini returned invalid JSON for the Reveal Script.',
+    }
+  }
+
+  if (
+    !parsed ||
+    typeof parsed !== 'object' ||
+    !Array.isArray((parsed as { lines?: unknown }).lines)
+  ) {
+    return {
+      ok: false,
+      error: 'Reveal Script JSON is missing the "lines" array.',
+    }
+  }
+
+  const rawLines = (parsed as { lines: unknown[] }).lines
+  const byKey = new Map<string, string>()
+
+  for (const item of rawLines) {
+    if (!item || typeof item !== 'object') continue
+    const beatKey = String(
+      (item as { beat_key?: unknown }).beat_key ?? ''
+    ).trim()
+    const text = String((item as { text?: unknown }).text ?? '').trim()
+    if (beatKey && text) {
+      byKey.set(beatKey, text)
+    }
+  }
+
+  const keysToPopulate =
+    requestedBeatKeys ?? plan.flatBeats.map((b) => b.beatKey)
+  const defaultByBeat = new Map(
+    plan.flatBeats.map((b) => [b.beatKey, b.defaultText])
+  )
+
+  const result = new Map<string, string>()
+  for (const key of keysToPopulate) {
+    const generated = byKey.get(key)
+    const fallback = defaultByBeat.get(key) ?? ''
+    if (generated) {
+      result.set(key, generated)
+    } else if (fallback) {
+      result.set(key, fallback)
+    }
+  }
+
+  if (result.size === 0) {
+    return {
+      ok: false,
+      error: 'No valid script lines were returned by Gemini.',
+    }
+  }
+
+  return { ok: true, linesByBeatKey: result }
+}
+
