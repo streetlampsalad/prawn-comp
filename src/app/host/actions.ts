@@ -2058,9 +2058,11 @@ export async function createOrUpdateRevealAction(formData: FormData) {
   }
 
   const nowIso = new Date().toISOString()
-  const { hasGeminiApiKey, runRevealScriptGenerationJob } = await import(
-    '@/lib/gemini/adapter'
-  )
+  const {
+    hasGeminiApiKey,
+    runRevealScriptGenerationJob,
+    runRevealTtsBatchJob,
+  } = await import('@/lib/gemini/adapter')
   const shouldGenerateAiScript = hasGeminiApiKey()
 
   const { data: revealRow, error: revealErr } = await supabase
@@ -2126,6 +2128,11 @@ export async function createOrUpdateRevealAction(formData: FormData) {
         competitionId,
         plan,
         overwriteHostEdited: false,
+      })
+      await runRevealTtsBatchJob({
+        supabase: bgSupabase,
+        revealId,
+        competitionId,
       })
     })
   }
@@ -2202,6 +2209,7 @@ export async function updateRevealLineTextAction(params: {
 
   const { plan } = loaded
   const beatMeta = plan.flatBeats.find((b) => b.beatKey === beatKey)
+  const sourceFingerprint = beatMeta?.sourceFingerprint ?? ''
   const nowIso = new Date().toISOString()
 
   let { data: revealRow } = await supabase
@@ -2237,7 +2245,7 @@ export async function updateRevealLineTextAction(params: {
       beat_key: beatKey,
       text,
       edited_by_host: true,
-      source_fingerprint: beatMeta?.sourceFingerprint ?? '',
+      source_fingerprint: sourceFingerprint,
       audio_status: 'pending',
       audio_error: null,
       updated_at: nowIso,
@@ -2247,6 +2255,25 @@ export async function updateRevealLineTextAction(params: {
 
   if (error) {
     return { ok: false, error: error.message }
+  }
+
+  // Automatically regenerate announcer TTS for this edited line
+  const { hasGeminiApiKey, generateSingleRevealLineTts } = await import(
+    '@/lib/gemini/adapter'
+  )
+  if (hasGeminiApiKey()) {
+    const revealId = revealRow.id
+    after(async () => {
+      const bgSupabase = await createClient()
+      await generateSingleRevealLineTts({
+        supabase: bgSupabase,
+        revealId,
+        competitionId,
+        beatKey,
+        text,
+        sourceFingerprint,
+      })
+    })
   }
 
   revalidatePath(`/host/competitions/${competitionId}`)
@@ -2266,9 +2293,11 @@ export async function regenerateSingleRevealLineAction(params: {
     return { ok: false, error: 'Missing Competition ID or beat key.' }
   }
 
-  const { hasGeminiApiKey, runRevealScriptGenerationJob } = await import(
-    '@/lib/gemini/adapter'
-  )
+  const {
+    hasGeminiApiKey,
+    runRevealScriptGenerationJob,
+    runRevealTtsBatchJob,
+  } = await import('@/lib/gemini/adapter')
 
   if (!hasGeminiApiKey()) {
     return {
@@ -2323,10 +2352,86 @@ export async function regenerateSingleRevealLineAction(params: {
     overwriteHostEdited: true,
   })
 
+  if (res.ok) {
+    const revealId = revealRow.id
+    after(async () => {
+      const bgSupabase = await createClient()
+      await runRevealTtsBatchJob({
+        supabase: bgSupabase,
+        revealId,
+        competitionId,
+        onlyBeatKeys: [beatKey],
+      })
+    })
+  }
+
   revalidatePath(`/host/competitions/${competitionId}`)
   revalidatePath(`/reveal/${competitionId}`)
   return res
 }
+
+// ============================================================================
+// Issue #60: Retry TTS voice generation for a single beat line
+// ============================================================================
+
+export async function retrySingleRevealLineTtsAction(params: {
+  competitionId: string
+  beatKey: string
+}) {
+  const supabase = await requireHostClient()
+  const competitionId = params.competitionId.trim()
+  const beatKey = params.beatKey.trim()
+
+  if (!competitionId || !beatKey) {
+    return { ok: false, error: 'Missing Competition ID or beat key.' }
+  }
+
+  const { hasGeminiApiKey, generateSingleRevealLineTts } = await import(
+    '@/lib/gemini/adapter'
+  )
+
+  if (!hasGeminiApiKey()) {
+    return {
+      ok: false,
+      error: 'No Gemini API key is configured on the server.',
+    }
+  }
+
+  const { data: revealRow } = await supabase
+    .from('reveals')
+    .select('id')
+    .eq('competition_id', competitionId)
+    .maybeSingle()
+
+  if (!revealRow) {
+    return { ok: false, error: 'Create the Reveal first.' }
+  }
+
+  const { data: lineRow } = await supabase
+    .from('reveal_lines')
+    .select('text, source_fingerprint')
+    .eq('reveal_id', revealRow.id)
+    .eq('beat_key', beatKey)
+    .maybeSingle()
+
+  if (!lineRow) {
+    return { ok: false, error: 'Reveal script line not found.' }
+  }
+
+  const res = await generateSingleRevealLineTts({
+    supabase,
+    revealId: revealRow.id,
+    competitionId,
+    beatKey,
+    text: lineRow.text,
+    sourceFingerprint: lineRow.source_fingerprint,
+  })
+
+  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/reveal/${competitionId}`)
+  return res
+}
+
 
 
 

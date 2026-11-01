@@ -3,8 +3,11 @@ import { calculateCompetitionResults } from './domain'
 import {
   buildRevealPlan,
   buildRevealScriptPrompt,
+  buildRevealTtsRequest,
   canCreateReveal,
+  generateRevealTtsStoragePath,
   parseRevealScriptResponse,
+  resolveBeatSoundEffect,
 } from './reveal'
 import { deriveReferencePrawns } from '@/lib/gemini/calibration'
 
@@ -611,5 +614,82 @@ describe('buildRevealPlan (Issue #58)', () => {
         'In 4th place, Prawn D had a rough encounter with a butter knife!'
       )
     }
+  })
+
+  it('builds Gemini 3.8 TTS single-speaker requests, storage paths, and sound effect cues (Issue #60)', () => {
+    const results = calculateCompetitionResults({
+      prawns: fivePrawns,
+      criteria,
+      judges: baseJudges,
+      scores: baseScores,
+      countedAiVerdict: null,
+    })
+
+    const plan = buildRevealPlan({
+      competition: {
+        id: 'comp-2026',
+        name: '2026 Bares Family Prawn Peeling Competition',
+        year: 2026,
+        welcomeBannerUrl: null,
+        aiJudgeCountInResults: false,
+      },
+      results,
+      prawns: fivePrawns,
+      judges: baseJudges,
+      comments: baseComments,
+      activeAiVerdict: null,
+      pastWins,
+      referencePrawns: [],
+      referenceBucketPublicUrlBase: '',
+    })
+
+    const ttsReq = buildRevealTtsRequest({
+      text: 'Welcome to the grand crustacean showdown!',
+    })
+    expect(ttsReq.model).toBe('gemini-3.8-flash-tts')
+    expect(ttsReq.response_format).toEqual({
+      type: 'audio',
+      mime_type: 'audio/wav',
+      sample_rate: 24000,
+    })
+    expect(ttsReq.generation_config.speech_config).toEqual([{ voice: 'Puck' }])
+    expect(ttsReq.input[0].content[0].text).toBe(
+      'Welcome to the grand crustacean showdown!'
+    )
+    expect(ttsReq.input[0].content[0].annotations[0]).toEqual({
+      type: 'speech_metadata',
+      style: expect.stringMatching(/theatrical|announcer|lively/i),
+    })
+
+    const storagePath = generateRevealTtsStoragePath({
+      competitionId: 'comp-2026',
+      beatKey: 'place-1/unmask',
+      sourceFingerprint: 'abcdef1234567890',
+    })
+    expect(storagePath).toBe(
+      'comp-2026/tts/place-1__unmask-abcdef1234567890.wav'
+    )
+
+    // Sound effects mapping
+    const hosBeat = plan.flatBeats.find((b) => b.segmentKind === 'hallOfShame')!
+    expect(resolveBeatSoundEffect(hosBeat, 4)).toBe('sadTrombone')
+
+    const p4ScoresBeat = plan.flatBeats.find(
+      (b) => b.beatKey === 'place-4/scores'
+    )!
+    expect(resolveBeatSoundEffect(p4ScoresBeat, 4)).toBe('drumroll')
+
+    const p4UnmaskBeat = plan.flatBeats.find(
+      (b) => b.beatKey === 'place-4/unmask'
+    )!
+    expect(resolveBeatSoundEffect(p4UnmaskBeat, 4)).toBe('sadTrombone')
+
+    const p1UnmaskBeat = plan.flatBeats.find(
+      (b) => b.beatKey === 'place-1/unmask'
+    )!
+    expect(resolveBeatSoundEffect(p1UnmaskBeat, 4)).toBe('fanfare')
+
+    const finaleBeat = plan.flatBeats.find((b) => b.segmentKind === 'finale')!
+    expect(resolveBeatSoundEffect(finaleBeat, 4)).toBe('applause')
   })
 })

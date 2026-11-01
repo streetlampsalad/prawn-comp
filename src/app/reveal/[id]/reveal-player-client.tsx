@@ -15,6 +15,7 @@ import { createClient } from '@/lib/supabase/client'
 import {
   addPeelerPastWinAction,
   regenerateSingleRevealLineAction,
+  retrySingleRevealLineTtsAction,
   toggleHideCommentInRevealAction,
   updateRevealLineTextAction,
 } from '@/app/host/actions'
@@ -25,13 +26,105 @@ import type {
   Prawn,
   PrawnCommentRecord,
 } from '@/lib/competition/domain'
-import type {
-  RevealClipRecord,
-  RevealFlatBeat,
-  RevealLineRecord,
-  RevealPlan,
-  RevealRecord,
+import {
+  resolveBeatSoundEffect,
+  type RevealClipRecord,
+  type RevealFlatBeat,
+  type RevealLineRecord,
+  type RevealPlan,
+  type RevealRecord,
+  type RevealSoundEffectKind,
 } from '@/lib/competition/reveal'
+
+function playRevealSoundEffect(kind: RevealSoundEffectKind) {
+  if (!kind || typeof window === 'undefined') return
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext })
+        .webkitAudioContext
+    if (!AudioCtx) return
+    const ctx = new AudioCtx()
+    const now = ctx.currentTime
+
+    if (kind === 'fanfare') {
+      const notes = [523.25, 659.25, 783.99, 1046.5] // C5, E5, G5, C6
+      notes.forEach((freq, i) => {
+        const osc = ctx.createOscillator()
+        const gain = ctx.createGain()
+        osc.type = 'triangle'
+        osc.frequency.setValueAtTime(freq, now + i * 0.11)
+        gain.gain.setValueAtTime(0.001, now + i * 0.11)
+        gain.gain.exponentialRampToValueAtTime(0.18, now + i * 0.11 + 0.03)
+        gain.gain.exponentialRampToValueAtTime(
+          0.001,
+          now + i * 0.11 + (i === notes.length - 1 ? 0.55 : 0.18)
+        )
+        osc.connect(gain)
+        gain.connect(ctx.destination)
+        osc.start(now + i * 0.11)
+        osc.stop(now + i * 0.11 + (i === notes.length - 1 ? 0.6 : 0.2))
+      })
+    } else if (kind === 'sadTrombone') {
+      const notes = [293.66, 277.18, 261.63, 246.94] // D4, C#4, C4, B3
+      notes.forEach((freq, i) => {
+        const osc = ctx.createOscillator()
+        const gain = ctx.createGain()
+        osc.type = 'sawtooth'
+        const start = now + i * 0.28
+        const dur = i === notes.length - 1 ? 0.65 : 0.25
+        osc.frequency.setValueAtTime(freq, start)
+        if (i === notes.length - 1) {
+          osc.frequency.linearRampToValueAtTime(freq * 0.92, start + dur)
+        }
+        gain.gain.setValueAtTime(0.001, start)
+        gain.gain.exponentialRampToValueAtTime(0.12, start + 0.04)
+        gain.gain.exponentialRampToValueAtTime(0.001, start + dur)
+        osc.connect(gain)
+        gain.connect(ctx.destination)
+        osc.start(start)
+        osc.stop(start + dur + 0.02)
+      })
+    } else if (kind === 'drumroll') {
+      const bufferSize = Math.floor(ctx.sampleRate * 0.9)
+      const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate)
+      const data = buffer.getChannelData(0)
+      for (let i = 0; i < bufferSize; i += 1) {
+        const env = Math.sin(((i / bufferSize) * Math.PI) / 2)
+        const trem = 0.5 + 0.5 * Math.sin((i / ctx.sampleRate) * Math.PI * 36)
+        data[i] = (Math.random() * 2 - 1) * env * trem * 0.25
+      }
+      const noise = ctx.createBufferSource()
+      noise.buffer = buffer
+      const filter = ctx.createBiquadFilter()
+      filter.type = 'bandpass'
+      filter.frequency.setValueAtTime(900, now)
+      noise.connect(filter)
+      filter.connect(ctx.destination)
+      noise.start(now)
+    } else if (kind === 'applause') {
+      const bufferSize = Math.floor(ctx.sampleRate * 1.1)
+      const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate)
+      const data = buffer.getChannelData(0)
+      for (let i = 0; i < bufferSize; i += 1) {
+        const env = Math.sin((i / bufferSize) * Math.PI)
+        const clapBurst =
+          Math.sin((i / ctx.sampleRate) * Math.PI * 22) > 0 ? 1 : 0.35
+        data[i] = (Math.random() * 2 - 1) * env * clapBurst * 0.2
+      }
+      const noise = ctx.createBufferSource()
+      noise.buffer = buffer
+      const filter = ctx.createBiquadFilter()
+      filter.type = 'bandpass'
+      filter.frequency.setValueAtTime(1400, now)
+      noise.connect(filter)
+      filter.connect(ctx.destination)
+      noise.start(now)
+    }
+  } catch {
+    // Ignore Web Audio autoplay/context errors
+  }
+}
 
 function runWithViewTransition(update: () => void) {
   if (typeof document === 'undefined') {
@@ -160,8 +253,10 @@ export function RevealPlayerClient({
 }) {
   const router = useRouter()
   const stageContainerRef = useRef<HTMLDivElement | null>(null)
+  const announcerAudioRef = useRef<HTMLAudioElement | null>(null)
   const [hasBegun, setHasBegun] = useState(initialPreviewOpen)
   const [beatIndex, setBeatIndex] = useState(0)
+  const [isMuted, setIsMuted] = useState(false)
   const [jumpModalOpen, setJumpModalOpen] = useState(false)
   const [previewOpen, setPreviewOpen] = useState(initialPreviewOpen)
   const [editingLineText, setEditingLineText] = useState<string>('')
@@ -190,48 +285,56 @@ export function RevealPlayerClient({
     return map
   }, [revealClips])
 
-  // Preload all image URLs used in the Reveal before starting
+  // Preload all image URLs and ready announcer audio URLs used in the Reveal before starting
   useEffect(() => {
-    const urls = new Set<string>()
+    const imgUrls = new Set<string>()
     for (const seg of plan.segments) {
       if (seg.kind === 'intro' && seg.welcomeBannerUrl) {
-        urls.add(seg.welcomeBannerUrl)
+        imgUrls.add(seg.welcomeBannerUrl)
       } else if (seg.kind === 'hallOfFame') {
         for (const ch of seg.champions) {
-          if (ch.referenceImageUrl) urls.add(ch.referenceImageUrl)
+          if (ch.referenceImageUrl) imgUrls.add(ch.referenceImageUrl)
         }
       } else if (seg.kind === 'hallOfShame') {
         for (const dq of seg.disqualifiedPrawns) {
           for (const m of dq.media) {
-            if (m.kind === 'photo' && m.signed_url) urls.add(m.signed_url)
+            if (m.kind === 'photo' && m.signed_url) imgUrls.add(m.signed_url)
           }
         }
       } else if (seg.kind === 'countdown' || seg.kind === 'podium') {
         for (const pl of seg.places) {
           for (const m of pl.media) {
-            if (m.kind === 'photo' && m.signed_url) urls.add(m.signed_url)
+            if (m.kind === 'photo' && m.signed_url) imgUrls.add(m.signed_url)
           }
         }
       }
     }
 
-    const urlList = Array.from(urls)
-    if (urlList.length === 0) {
+    const audioUrls: string[] = []
+    for (const line of revealLines) {
+      if (line.audio_status === 'ready' && line.audio_signed_url) {
+        audioUrls.push(line.audio_signed_url)
+      }
+    }
+
+    const urlList = Array.from(imgUrls)
+    const totalAssets = urlList.length + audioUrls.length
+    if (totalAssets === 0) {
       setPreloadStatus({ loaded: 0, total: 0, ready: true })
       return
     }
 
     let cancelled = false
     let count = 0
-    setPreloadStatus({ loaded: 0, total: urlList.length, ready: false })
+    setPreloadStatus({ loaded: 0, total: totalAssets, ready: false })
 
     const markOne = () => {
       if (cancelled) return
       count += 1
       setPreloadStatus({
         loaded: count,
-        total: urlList.length,
-        ready: count >= urlList.length,
+        total: totalAssets,
+        ready: count >= totalAssets,
       })
     }
 
@@ -240,6 +343,18 @@ export function RevealPlayerClient({
       img.onload = markOne
       img.onerror = markOne
       img.src = url
+    }
+
+    for (const audioUrl of audioUrls) {
+      try {
+        const audio = new Audio()
+        audio.preload = 'auto'
+        audio.oncanplaythrough = markOne
+        audio.onerror = markOne
+        audio.src = audioUrl
+      } catch {
+        markOne()
+      }
     }
 
     const fallbackTimer = setTimeout(() => {
@@ -252,7 +367,7 @@ export function RevealPlayerClient({
       cancelled = true
       clearTimeout(fallbackTimer)
     }
-  }, [plan])
+  }, [plan, revealLines])
 
   const totalBeats = plan.flatBeats.length
   const safeBeatIndex = Math.max(0, Math.min(beatIndex, totalBeats - 1))
@@ -268,6 +383,53 @@ export function RevealPlayerClient({
   useEffect(() => {
     setEditingLineText(currentEffectiveLineText)
   }, [currentBeatKey, currentEffectiveLineText])
+
+  // Play announcer voice (TTS) and sound effects when entering a beat
+  useEffect(() => {
+    if (announcerAudioRef.current) {
+      announcerAudioRef.current.pause()
+      announcerAudioRef.current.currentTime = 0
+      announcerAudioRef.current = null
+    }
+
+    if (!hasBegun || !currentBeat || isMuted) return
+
+    const sfxKind = resolveBeatSoundEffect(currentBeat, plan.totalRankedPrawns)
+    if (sfxKind) {
+      playRevealSoundEffect(sfxKind)
+    }
+
+    const audioUrl =
+      currentLineRecord?.audio_status === 'ready'
+        ? currentLineRecord.audio_signed_url
+        : null
+    if (audioUrl && typeof window !== 'undefined') {
+      try {
+        const audio = new Audio(audioUrl)
+        announcerAudioRef.current = audio
+        void audio.play().catch(() => {
+          // Ignore browser autoplay restrictions if not yet interacted
+        })
+      } catch {
+        // Ignore audio construction errors
+      }
+    }
+
+    return () => {
+      if (announcerAudioRef.current) {
+        announcerAudioRef.current.pause()
+        announcerAudioRef.current = null
+      }
+    }
+  }, [
+    hasBegun,
+    currentBeatKey,
+    isMuted,
+    currentBeat,
+    plan.totalRankedPrawns,
+    currentLineRecord?.audio_status,
+    currentLineRecord?.audio_signed_url,
+  ])
 
   // Subscribe to realtime updates on reveals, reveal_lines, reveal_clips, prawn_comments
   useEffect(() => {
@@ -402,6 +564,9 @@ export function RevealPlayerClient({
       } else if (e.key === 'f' || e.key === 'F') {
         e.preventDefault()
         void toggleFullscreen()
+      } else if (e.key === 'm' || e.key === 'M') {
+        e.preventDefault()
+        setIsMuted((prev) => !prev)
       } else if (e.key === 'g' || e.key === 'G') {
         e.preventDefault()
         setJumpModalOpen((prev) => !prev)
@@ -485,6 +650,17 @@ export function RevealPlayerClient({
         </div>
 
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setIsMuted((prev) => !prev)}
+            className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+              isMuted
+                ? 'border-rose-400/50 bg-rose-500/20 text-rose-200 hover:bg-rose-500/30'
+                : 'border-white/15 bg-white/5 text-slate-200 hover:bg-white/10'
+            }`}
+          >
+            {isMuted ? '🔇 Muted (M)' : '🔊 Sound On (M)'}
+          </button>
           <button
             type="button"
             onClick={() => setPreviewOpen((prev) => !prev)}
@@ -1176,6 +1352,56 @@ export function RevealPlayerClient({
                   className="rounded-lg border border-amber-400/50 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-40"
                 >
                   {isPending ? 'Regenerating…' : '✨ Regenerate This Line'}
+                </button>
+              </div>
+
+              {/* Announcer Voice Status & Retry */}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2.5 text-[11px]">
+                <div className="flex items-center gap-1.5">
+                  {currentLineRecord?.audio_status === 'ready' ? (
+                    <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 font-bold text-emerald-200">
+                      🔊 Voice Ready
+                    </span>
+                  ) : currentLineRecord?.audio_status === 'failed' ? (
+                    <span
+                      title={currentLineRecord.audio_error ?? undefined}
+                      className="rounded-full bg-rose-500/20 px-2 py-0.5 font-bold text-rose-200"
+                    >
+                      ⚠️ Voice Failed
+                    </span>
+                  ) : (
+                    <span className="rounded-full bg-amber-500/20 px-2 py-0.5 font-bold text-amber-200">
+                      ⏳ Voice Pending
+                    </span>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  disabled={isPending}
+                  onClick={() => {
+                    setActionError(null)
+                    setActionMessage(null)
+                    startTransition(async () => {
+                      const res = await retrySingleRevealLineTtsAction({
+                        competitionId: competition.id,
+                        beatKey: currentBeat.beatKey,
+                      })
+                      if (!res.ok) {
+                        setActionError(
+                          res.error ?? 'Failed to generate announcer voice.'
+                        )
+                      } else {
+                        setActionMessage(
+                          `Generated announcer voice for ${currentBeat.beatKey}.`
+                        )
+                        router.refresh()
+                      }
+                    })
+                  }}
+                  className="rounded-lg border border-white/15 bg-white/5 px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:bg-white/10 disabled:opacity-40"
+                >
+                  {isPending ? 'Generating Voice…' : '🔊 Retry Voice'}
                 </button>
               </div>
             </div>

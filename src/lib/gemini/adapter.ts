@@ -10,6 +10,9 @@ import {
 } from '@/lib/competition/domain'
 import {
   buildRevealScriptPrompt,
+  buildRevealTtsRequest,
+  computeDeterministicHash,
+  generateRevealTtsStoragePath,
   parseRevealScriptResponse,
   type RevealPlan,
 } from '@/lib/competition/reveal'
@@ -1018,4 +1021,211 @@ export async function runRevealScriptGenerationJob(params: {
     return { ok: false, error: plain }
   }
 }
+
+// ============================================================================
+// Issue #60: Announcer voices (Gemini TTS) generation & storage
+// ============================================================================
+
+export async function generateSingleRevealLineTts(params: {
+  supabase: SupabaseClient
+  revealId: string
+  competitionId: string
+  beatKey: string
+  text: string
+  sourceFingerprint: string
+  modelId?: string
+}): Promise<{ ok: boolean; audioPath?: string; error?: string }> {
+  const { supabase, revealId, competitionId, beatKey, text, sourceFingerprint } =
+    params
+
+  if (!hasGeminiApiKey()) {
+    return {
+      ok: false,
+      error: 'No Gemini API key is configured on the server.',
+    }
+  }
+
+  const trimmedText = text.trim()
+  if (!trimmedText) {
+    return { ok: false, error: 'Cannot synthesize empty script line.' }
+  }
+
+  const ai = getGeminiClient()
+  const ttsReq = buildRevealTtsRequest({
+    text: trimmedText,
+    modelId: params.modelId,
+  })
+
+  const runStartedAt = Date.now()
+  const retryBudgetCutoffMs = 90 * 1000
+
+  try {
+    let base64Audio = ''
+    for (let attempt = 1; ; attempt++) {
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        let interaction = await ai.interactions.create(ttsReq as any)
+
+        while (
+          interaction.id &&
+          (interaction.status === 'in_progress' ||
+            interaction.status === 'queued') &&
+          Date.now() - runStartedAt < retryBudgetCutoffMs
+        ) {
+          await new Promise((r) => setTimeout(r, 1000))
+          interaction = await ai.interactions.get(interaction.id)
+        }
+
+        const outAudio = (
+          interaction as unknown as {
+            output_audio?: { data?: string } | null
+          }
+        ).output_audio
+
+        if (interaction.status === 'completed' && outAudio?.data) {
+          base64Audio = outAudio.data
+          break
+        }
+
+        const classified = classifyGeminiError(interaction)
+        const decision = evaluateGeminiRetryPolicy({
+          category: classified.category,
+          attemptNumber: attempt,
+        })
+        if (
+          decision.shouldRetry &&
+          Date.now() - runStartedAt + decision.delayMs < retryBudgetCutoffMs
+        ) {
+          await new Promise((r) => setTimeout(r, decision.delayMs))
+          continue
+        }
+        throw new Error(formatGeminiErrorPlainly(interaction))
+      } catch (attemptErr) {
+        const classified = classifyGeminiError(attemptErr)
+        const decision = evaluateGeminiRetryPolicy({
+          category: classified.category,
+          attemptNumber: attempt,
+        })
+        if (
+          decision.shouldRetry &&
+          Date.now() - runStartedAt + decision.delayMs < retryBudgetCutoffMs
+        ) {
+          await new Promise((r) => setTimeout(r, decision.delayMs))
+          continue
+        }
+        throw attemptErr
+      }
+    }
+
+    const audioBuffer = Buffer.from(base64Audio, 'base64')
+    const contentHash = computeDeterministicHash({
+      beatKey,
+      text: trimmedText,
+      sourceFingerprint,
+    })
+    const storagePath = generateRevealTtsStoragePath({
+      competitionId,
+      beatKey,
+      sourceFingerprint: contentHash,
+    })
+
+    const { error: uploadErr } = await supabase.storage
+      .from('reveal-media')
+      .upload(storagePath, audioBuffer, {
+        contentType: 'audio/wav',
+        upsert: true,
+      })
+
+    if (uploadErr) {
+      throw new Error(uploadErr.message)
+    }
+
+    await supabase
+      .from('reveal_lines')
+      .update({
+        audio_path: storagePath,
+        audio_status: 'ready',
+        audio_error: null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('reveal_id', revealId)
+      .eq('beat_key', beatKey)
+
+    return { ok: true, audioPath: storagePath }
+  } catch (err) {
+    const plain = formatGeminiErrorPlainly(err)
+    await supabase
+      .from('reveal_lines')
+      .update({
+        audio_status: 'failed',
+        audio_error: plain,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('reveal_id', revealId)
+      .eq('beat_key', beatKey)
+    return { ok: false, error: plain }
+  }
+}
+
+export async function runRevealTtsBatchJob(params: {
+  supabase: SupabaseClient
+  revealId: string
+  competitionId: string
+  onlyBeatKeys?: readonly string[]
+  concurrency?: number
+}): Promise<{ ok: boolean }> {
+  const {
+    supabase,
+    revealId,
+    competitionId,
+    onlyBeatKeys,
+    concurrency = 3,
+  } = params
+
+  if (!hasGeminiApiKey()) {
+    return { ok: true }
+  }
+
+  const { data: lines } = await supabase
+    .from('reveal_lines')
+    .select(
+      'beat_key, text, source_fingerprint, audio_status, audio_path'
+    )
+    .eq('reveal_id', revealId)
+
+  const requestedSet = onlyBeatKeys ? new Set(onlyBeatKeys) : null
+  const targets = (lines ?? []).filter((l) => {
+    if (requestedSet && !requestedSet.has(l.beat_key)) return false
+    if (requestedSet) return true
+    return l.audio_status !== 'ready' || !l.audio_path
+  })
+
+  if (targets.length === 0) {
+    return { ok: true }
+  }
+
+  let cursor = 0
+  const workers = Array.from(
+    { length: Math.min(concurrency, targets.length) },
+    async () => {
+      while (cursor < targets.length) {
+        const idx = cursor++
+        const item = targets[idx]
+        if (!item) break
+        await generateSingleRevealLineTts({
+          supabase,
+          revealId,
+          competitionId,
+          beatKey: item.beat_key,
+          text: item.text,
+          sourceFingerprint: item.source_fingerprint,
+        })
+      }
+    }
+  )
+
+  await Promise.all(workers)
+  return { ok: true }
+}
+
 

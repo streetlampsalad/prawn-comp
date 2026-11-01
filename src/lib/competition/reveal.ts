@@ -266,6 +266,7 @@ export interface RevealPlan {
   competitionYear: number
   competitionDisplayName: string
   podiumSize: number
+  totalRankedPrawns: number
   segments: RevealSegment[]
   flatBeats: RevealFlatBeat[]
   planFingerprint: string
@@ -983,6 +984,7 @@ export function buildRevealPlan(params: {
     competitionYear: params.competition.year,
     competitionDisplayName,
     podiumSize,
+    totalRankedPrawns: rankedRowsLastToFirst.length,
     segments,
     flatBeats,
     planFingerprint,
@@ -1213,4 +1215,101 @@ export function parseRevealScriptResponse(params: {
 
   return { ok: true, linesByBeatKey: result }
 }
+
+// ============================================================================
+// Issue #60: Announcer voices (Gemini TTS) & bundled sound effects
+// ============================================================================
+
+export type RevealSoundEffectKind =
+  | 'drumroll'
+  | 'fanfare'
+  | 'sadTrombone'
+  | 'applause'
+  | null
+
+export function buildRevealTtsRequest(params: {
+  text: string
+  modelId?: string
+  voiceName?: string
+  style?: string
+}) {
+  const model = (params.modelId || 'gemini-3.8-flash-tts')
+    .replace(/^models\//i, '')
+    .trim()
+  const voice = params.voiceName?.trim() || 'Puck'
+  const style =
+    params.style?.trim() ||
+    'theatrical, lively, witty TV game-show announcer'
+
+  return {
+    model,
+    input: [
+      {
+        type: 'user_input' as const,
+        content: [
+          {
+            type: 'text' as const,
+            text: params.text.trim(),
+            annotations: [
+              {
+                type: 'speech_metadata' as const,
+                style,
+              },
+            ],
+          },
+        ],
+      },
+    ],
+    response_format: {
+      type: 'audio' as const,
+      mime_type: 'audio/wav',
+      sample_rate: 24000,
+    },
+    generation_config: {
+      speech_config: [{ voice }],
+    },
+  }
+}
+
+export function generateRevealTtsStoragePath(params: {
+  competitionId: string
+  beatKey: string
+  sourceFingerprint: string
+}): string {
+  const safeBeat = params.beatKey
+    .replace(/\//g, '__')
+    .replace(/[^a-zA-Z0-9_-]/g, '_')
+  const safeFp = (params.sourceFingerprint || 'default').replace(
+    /[^a-zA-Z0-9_-]/g,
+    ''
+  )
+  return `${params.competitionId}/tts/${safeBeat}-${safeFp}.wav`
+}
+
+export function resolveBeatSoundEffect(
+  beat: RevealFlatBeat,
+  totalRankedPrawns: number
+): RevealSoundEffectKind {
+  if (beat.segmentKind === 'hallOfShame') {
+    return 'sadTrombone'
+  }
+  if (beat.segmentKind === 'finale') {
+    return 'applause'
+  }
+  if (beat.placeBeat) {
+    if (beat.placeBeat.kind === 'scores') {
+      return 'drumroll'
+    }
+    if (beat.placeBeat.kind === 'unmask') {
+      if (beat.placeBeat.isPodium) {
+        return 'fanfare'
+      }
+      if (beat.placeBeat.place === totalRankedPrawns && totalRankedPrawns > 1) {
+        return 'sadTrombone'
+      }
+    }
+  }
+  return null
+}
+
 
