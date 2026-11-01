@@ -194,8 +194,8 @@ After setting up the 2026 **Competition** and testing it end to end, the **Host*
 
 - Shrinking or trimming videos before sending them to Gemini (a follow-up idea for reducing rate-limit risk).
 - Automatically switching to another model when the chosen one fails, or hiding models from the picker.
-- Showing Past Wins in the Ranking, the Reveal or anywhere judges can see.
-- Automatically recording a Past Win when a Competition closes.
+- Showing Past Wins in the Ranking or anywhere judges can see. _(Amended by [SPEC-v5](./SPEC-v5.md): Past Wins are now shown in the Reveal, still never to judges or the AI Judge.)_
+- Automatically recording a Past Win when a Competition closes. _([SPEC-v5](./SPEC-v5.md) adds a one-tap, Host-triggered "Record champion" button; it is still never automatic.)_
 - Changing the Rules of existing Competitions.
 - Exact-pixel banner requirements or server-side image cropping.
 - Changes to the Invite Link itself, or to the judge welcome screen copy beyond the name formatting.

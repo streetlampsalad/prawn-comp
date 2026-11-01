@@ -99,11 +99,11 @@ Final Score(prawn)        = average of Judge Total over submitted, non-excluded 
 - Only submitted, non-excluded Scorecards count. Unfinished drafts are ignored.
 - Bonus Judges count exactly the same as Nominated Judges.
 - Disqualified prawns are left out of the Ranking, but their scores are kept.
-- **Tie-break**: the prawn with more Top Picks from counted Scorecards ranks higher. If still tied, the prawns share the place.
+- **Tie-break**: the prawn with more Top Picks from counted Scorecards ranks higher. If still tied, the prawns share the place. _(Amended by [SPEC-v5](./SPEC-v5.md): the Host can now settle a Shared Place with a **Host Tie-break**.)_
 
 ## 6. Out of scope for v1
 
-- **Reveal**: a full-screen, last-to-first countdown for screen-sharing with the family. This comes next.
+- **Reveal**: a full-screen, last-to-first countdown for screen-sharing with the family. This comes next. _(Now specified in [SPEC-v5](./SPEC-v5.md).)_
 - An all-time leaderboard across years. The lasting Peeler list makes this possible later.
 - Judges seeing results after the Competition closes.
 - Any emails or notifications sent by the app. You send everything via WhatsApp.

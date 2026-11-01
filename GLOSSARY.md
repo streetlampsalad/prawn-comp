@@ -15,7 +15,7 @@ A family member who may take part across many competitions; in any competition t
 _Avoid_: Participant, contestant, competitor, entrant
 
 **Past Win**:
-A year a peeler is recorded by the host as having won the competition, kept for reference only; every year has at most one winner, and past wins are never shown to judges.
+A year a peeler is recorded by the host as having won the competition; every year has at most one winner. Past wins are shown in the Reveal but never to judges.
 _Avoid_: Title, trophy, championship, victory
 
 **Judge**:
@@ -121,7 +121,7 @@ Everything one judge has recorded for a competition: their scores, comments and 
 _Avoid_: Ballot, response, judgement
 
 **Top Pick**:
-The prawn with a judge's highest judge total; when several prawns tie for that highest total, the judge must choose one of them before submitting. Used to break ties in final score.
+The prawn with a judge's highest judge total; when several prawns tie for that highest total, the judge must choose one of them before submitting. Used as the first tie-breaker when final scores are level.
 _Avoid_: Favourite, first-place vote
 
 **Submission**:
@@ -143,8 +143,16 @@ A prawn's judge totals averaged across all submitted, non-excluded scorecards; w
 _Avoid_: Overall score, result, grand total
 
 **Ranking**:
-The order of non-disqualified prawns by final score, revealing each prawn's peeler to the host.
+The order of non-disqualified prawns by final score, then top picks, then host tie-break, revealing each prawn's peeler to the host.
 _Avoid_: Leaderboard, standings, results table
+
+**Shared Place**:
+A place held by two or more prawns still level on both final score and top picks; it stays shared until the host settles it with a tie-break.
+_Avoid_: Draw, dead heat
+
+**Host Tie-break**:
+The order the host sets for prawns in a shared place, however it was decided off the app; the last word on ranking order.
+_Avoid_: Manual override, decider, sudden death
 
 **Disqualified**:
 A prawn the host has removed from the ranking while keeping its scores; reversible.
@@ -155,6 +163,22 @@ A submitted scorecard the host has left out of final scores and top-pick counts 
 _Avoid_: Discarded, rejected, deleted
 
 **Reveal**:
-A full-screen, last-to-first presentation of the ranking for sharing with the family.
+A full-screen, last-to-first presentation of the ranking for sharing with the family, created by the host once a competition is closed and every shared place is settled.
 _Avoid_: Ceremony, presentation, slideshow
+
+**Reveal Script**:
+The AI-written, host-editable lines the announcer says throughout the reveal; a light-hearted roast of the prawns, never of the peelers.
+_Avoid_: Commentary, narration, copy
+
+**Podium Clip**:
+A short AI-generated video that unmasks one of the top three prawns in the reveal, starring the prawn itself, with its peeler's name on screen.
+_Avoid_: Winner video, finale video, AI video
+
+**Hall of Fame**:
+The part of the reveal that celebrates past champions from their past wins.
+_Avoid_: Honour roll, champions list
+
+**Hall of Shame**:
+The part of the reveal that features disqualified prawns before the countdown begins.
+_Avoid_: Wall of shame, DQ list
 

@@ -190,7 +190,7 @@ After testing v1 with the family, the **Host** found that:
 - Showing Gemini pricing, quota or rate limits in the app.
 - Hand-editing AI Verdict scores.
 - Showing the AI Judge to human judges, or judges seeing results.
-- The v1 out-of-scope list still applies (Reveal, all-time leaderboard, app-sent notifications).
+- The v1 out-of-scope list still applies (Reveal, all-time leaderboard, app-sent notifications). _(Reveal is now specified in [SPEC-v5](./SPEC-v5.md).)_
 
 ## Further Notes
 
