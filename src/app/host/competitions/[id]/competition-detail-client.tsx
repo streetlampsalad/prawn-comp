@@ -30,7 +30,9 @@ import {
   recordPrawnMediaAction,
   recordWelcomeBannerAction,
   refreshAiVerdictAction,
+  regenerateEntireRevealAction,
   regenerateJudgeLinkAction,
+  regenerateStaleRevealPartsAction,
   removeWelcomeBannerAction,
   reopenCompetitionAction,
   reopenJudgeScorecardAction,
@@ -81,11 +83,14 @@ import {
   type ScoreRecord,
 } from '@/lib/competition/domain'
 import {
+  buildRevealPlan,
   canCreateReveal,
+  evaluateRevealStaleness,
   type RevealClipRecord,
   type RevealLineRecord,
   type RevealRecord,
 } from '@/lib/competition/reveal'
+import { deriveReferencePrawns } from '@/lib/gemini/calibration'
 
 const MAX_VIDEO_BYTES = 50 * 1024 * 1024 // 50 MB
 
@@ -376,6 +381,74 @@ export function CompetitionDetailClient({
     stage: competition.stage,
     hasUnsettledSharedPlace: results.hasUnsettledSharedPlace,
     rankedPrawnCount: results.rankedPrawns.length,
+  })
+
+  const peelerNameById = new Map(peelers.map((p) => [p.id, p.name]))
+  const liveRevealPlan = buildRevealPlan({
+    competition: {
+      id: competition.id,
+      name: competition.name,
+      year: competition.year,
+      welcomeBannerUrl: competition.welcome_banner_url ?? null,
+      aiJudgeCountInResults: Boolean(competition.ai_judge_count_in_results),
+    },
+    results,
+    prawns: prawns.map((p) => ({
+      id: p.id,
+      label: p.label,
+      peeler_id: p.peeler_id,
+      peeler_name: p.peeler_name ?? peelerNameById.get(p.peeler_id) ?? 'Peeler',
+      disqualified: Boolean(p.disqualified),
+      media: p.media ?? [],
+    })),
+    judges: judges.map((j) => ({
+      id: j.id,
+      name: j.name,
+      nominator_peeler_id: j.nominator_peeler_id,
+      nominator_name:
+        j.nominator_name ??
+        (j.nominator_peeler_id
+          ? peelerNameById.get(j.nominator_peeler_id) ?? null
+          : null),
+      submitted_at: j.submitted_at,
+      excluded: Boolean(j.excluded),
+      entered_by_host: Boolean(j.entered_by_host),
+      top_pick_prawn_id: j.top_pick_prawn_id,
+    })),
+    comments: comments.map((c) => ({
+      judge_id: c.judge_id,
+      prawn_id: c.prawn_id,
+      comment: c.comment,
+      hidden_in_reveal: Boolean(c.hidden_in_reveal),
+    })),
+    activeAiVerdict: activeAiVerdict
+      ? {
+          id: activeAiVerdict.id,
+          model_id: activeAiVerdict.model_id,
+          overall_commentary: activeAiVerdict.overall_commentary,
+          top_pick_prawn_id: activeAiVerdict.top_pick_prawn_id,
+          comments: activeAiComments.map((c) => ({
+            prawn_id: c.prawn_id,
+            comment: c.comment,
+          })),
+        }
+      : null,
+    pastWins: pastWins.map((w) => ({
+      id: w.id,
+      peeler_id: w.peeler_id,
+      peeler_name: peelerNameById.get(w.peeler_id) ?? 'Champion',
+      year: w.year,
+    })),
+    referencePrawns: deriveReferencePrawns({ excludeYear: competition.year }),
+    referenceBucketPublicUrlBase: '',
+  })
+
+  const revealStaleness = evaluateRevealStaleness({
+    plan: liveRevealPlan,
+    reveal,
+    revealLines,
+    revealClips,
+    hasUnsettledSharedPlace: results.hasUnsettledSharedPlace,
   })
 
   function isActionPending(key: string): boolean {
@@ -2544,18 +2617,22 @@ export function CompetitionDetailClient({
                         {reveal ? (
                           <span
                             className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                              reveal.status === 'ready'
-                                ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/40'
-                                : reveal.status === 'generating'
-                                  ? 'bg-amber-500/20 text-amber-200 border border-amber-400/40'
-                                  : 'bg-rose-500/20 text-rose-200 border border-rose-400/40'
+                              revealStaleness.isOutOfDate
+                                ? 'bg-amber-500/25 text-amber-200 border border-amber-400/60'
+                                : reveal.status === 'ready'
+                                  ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/40'
+                                  : reveal.status === 'generating'
+                                    ? 'bg-amber-500/20 text-amber-200 border border-amber-400/40'
+                                    : 'bg-rose-500/20 text-rose-200 border border-rose-400/40'
                             }`}
                           >
-                            {reveal.status === 'ready'
-                              ? 'Ready ✓'
-                              : reveal.status === 'generating'
-                                ? 'Generating…'
-                                : 'Attention needed'}
+                            {revealStaleness.isOutOfDate
+                              ? '⚠️ Out of date'
+                              : reveal.status === 'ready'
+                                ? 'Ready ✓'
+                                : reveal.status === 'generating'
+                                  ? 'Generating…'
+                                  : 'Attention needed'}
                           </span>
                         ) : null}
                       </div>
@@ -2570,6 +2647,30 @@ export function CompetitionDetailClient({
                             : ''}
                         </p>
                       ) : null}
+                      {reveal && revealStaleness.isOutOfDate && revealStaleness.summaryText ? (
+                        <div className="mt-2 rounded-lg border border-amber-400/50 bg-amber-500/15 p-2.5 text-[11px] text-amber-100">
+                          <p className="font-semibold text-amber-200">
+                            ⚠️ {revealStaleness.summaryText}
+                          </p>
+                          {revealStaleness.staleBeatLabels.length > 0 ? (
+                            <p className="mt-1 text-[10px] text-amber-200/80">
+                              Affected script beats:{' '}
+                              {revealStaleness.staleBeatLabels.slice(0, 6).join(', ')}
+                              {revealStaleness.staleBeatLabels.length > 6
+                                ? ` +${revealStaleness.staleBeatLabels.length - 6} more`
+                                : ''}
+                            </p>
+                          ) : null}
+                          {revealStaleness.staleClipPlaces.length > 0 ? (
+                            <p className="mt-0.5 text-[10px] text-amber-200/80">
+                              Affected Podium Clips:{' '}
+                              {revealStaleness.staleClipPlaces
+                                .map((pl) => `#${pl}`)
+                                .join(', ')}
+                            </p>
+                          ) : null}
+                        </div>
+                      ) : null}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
@@ -2579,31 +2680,78 @@ export function CompetitionDetailClient({
                         </span>
                       ) : (
                         <>
-                          <button
-                            type="button"
-                            disabled={isPending}
-                            onClick={() => {
-                              const fd = new FormData()
-                              fd.set('competition_id', competition.id)
-                              runAction(
-                                'create-reveal',
-                                () => createOrUpdateRevealAction(fd),
-                                reveal
-                                  ? '🎬 Reveal refreshed!'
-                                  : '🎬 Reveal created! Ready to launch on the TV.'
-                              )
-                            }}
-                            className="rounded-xl bg-amber-500 px-3.5 py-2 text-xs font-bold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
-                          >
-                            {isActionPending('create-reveal')
-                              ? 'Preparing…'
-                              : reveal
-                                ? '🔄 Refresh Reveal Plan'
+                          {!reveal ? (
+                            <button
+                              type="button"
+                              disabled={isPending}
+                              onClick={() => {
+                                const fd = new FormData()
+                                fd.set('competition_id', competition.id)
+                                runAction(
+                                  'create-reveal',
+                                  () => createOrUpdateRevealAction(fd),
+                                  '🎬 Reveal created! Ready to launch on the TV.'
+                                )
+                              }}
+                              className="rounded-xl bg-amber-500 px-3.5 py-2 text-xs font-bold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+                            >
+                              {isActionPending('create-reveal')
+                                ? 'Preparing…'
                                 : '🎬 Create Reveal'}
-                          </button>
-
-                          {reveal ? (
+                            </button>
+                          ) : (
                             <>
+                              {revealStaleness.isOutOfDate ? (
+                                <button
+                                  type="button"
+                                  disabled={isPending}
+                                  onClick={() =>
+                                    runAction(
+                                      'regen-stale-reveal',
+                                      () =>
+                                        regenerateStaleRevealPartsAction({
+                                          competitionId: competition.id,
+                                          overwriteHostEdited: false,
+                                        }),
+                                      '🔄 Regenerating out-of-date Reveal parts in the background!'
+                                    )
+                                  }
+                                  className="rounded-xl bg-amber-500 px-3.5 py-2 text-xs font-bold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+                                >
+                                  {isActionPending('regen-stale-reveal')
+                                    ? 'Updating…'
+                                    : '🔄 Regenerate Out-of-Date Parts'}
+                                </button>
+                              ) : null}
+
+                              <button
+                                type="button"
+                                disabled={isPending}
+                                onClick={() => {
+                                  if (
+                                    typeof window !== 'undefined' &&
+                                    !window.confirm(
+                                      'Regenerate the entire Reveal from scratch? This will overwrite any host-edited script lines and regenerate all Podium Clips.'
+                                    )
+                                  ) {
+                                    return
+                                  }
+                                  runAction(
+                                    'regen-entire-reveal',
+                                    () =>
+                                      regenerateEntireRevealAction({
+                                        competitionId: competition.id,
+                                      }),
+                                    '🎬 Regenerating entire Reveal from scratch!'
+                                  )
+                                }}
+                                className="rounded-xl border border-white/20 bg-white/10 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-white/15 disabled:opacity-50"
+                              >
+                                {isActionPending('regen-entire-reveal')
+                                  ? 'Regenerating…'
+                                  : 'Regenerate Entire Reveal…'}
+                              </button>
+
                               <Link
                                 href={`/reveal/${competition.id}?preview=1`}
                                 className="rounded-xl border border-amber-400/50 bg-white/10 px-3.5 py-2 text-xs font-semibold text-amber-100 hover:bg-white/20"
@@ -2617,7 +2765,7 @@ export function CompetitionDetailClient({
                                 📺 Play Reveal on TV ↗
                               </Link>
                             </>
-                          ) : null}
+                          )}
                         </>
                       )}
                     </div>

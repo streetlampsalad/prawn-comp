@@ -6,6 +6,7 @@ import {
   buildRevealScriptPrompt,
   buildRevealTtsRequest,
   canCreateReveal,
+  evaluateRevealStaleness,
   generateRevealClipStoragePath,
   generateRevealTtsStoragePath,
   parseRevealScriptResponse,
@@ -770,5 +771,138 @@ describe('buildRevealPlan (Issue #58)', () => {
       sourceFingerprint: '1234567890abcdef',
     })
     expect(clipPath).toBe('comp-2026/clips/place-1-1234567890abcdef.mp4')
+  })
+
+  it('detects per-beat and per-clip staleness when comment visibility, tie-breaks, or AI verdicts change while keeping unaffected beats clean (Issue #62)', () => {
+    const results = calculateCompetitionResults({
+      prawns: fivePrawns,
+      criteria,
+      judges: baseJudges,
+      scores: baseScores,
+      countedAiVerdict: null,
+    })
+
+    const initialPlan = buildRevealPlan({
+      competition: {
+        id: 'comp-2026',
+        name: '2026 Bares Family Prawn Peeling Competition',
+        year: 2026,
+        welcomeBannerUrl: null,
+        aiJudgeCountInResults: false,
+      },
+      results,
+      prawns: fivePrawns,
+      judges: baseJudges,
+      comments: baseComments,
+      activeAiVerdict: null,
+      pastWins,
+      referencePrawns: [],
+      referenceBucketPublicUrlBase: '',
+    })
+
+    const storedReveal = {
+      id: 'rev-1',
+      competition_id: 'comp-2026',
+      status: 'ready' as const,
+      plan_fingerprint: initialPlan.planFingerprint,
+      created_at: '2026-11-01T00:00:00Z',
+      updated_at: '2026-11-01T00:00:00Z',
+    }
+
+    const storedLines = initialPlan.flatBeats.map((b, idx) => ({
+      id: `line-${idx}`,
+      reveal_id: 'rev-1',
+      beat_key: b.beatKey,
+      text: b.defaultText,
+      edited_by_host: b.beatKey === 'intro',
+      source_fingerprint: b.sourceFingerprint,
+      model_id: 'gemini-3.8-flash',
+      audio_path: `${b.beatKey}.wav`,
+      audio_status: 'ready' as const,
+      audio_error: null,
+    }))
+
+    const podiumSeg = initialPlan.segments.find((s) => s.kind === 'podium')!
+    const storedClips =
+      podiumSeg.kind === 'podium'
+        ? podiumSeg.places.map((p) => ({
+            id: `clip-${p.place}`,
+            reveal_id: 'rev-1',
+            place: p.place,
+            prawn_id: p.prawnId,
+            target_seconds: p.targetClipSeconds ?? 10,
+            status: 'ready' as const,
+            model_id: 'gemini-omni-1.1-flash',
+            gemini_interaction_id: `v1_${p.place}`,
+            storage_path: `clips/place-${p.place}.mp4`,
+            error_message: null,
+            source_fingerprint: p.clipSourceFingerprint ?? '',
+          }))
+        : []
+
+    // 1. Freshly generated Reveal is completely up to date
+    const cleanReport = evaluateRevealStaleness({
+      plan: initialPlan,
+      reveal: storedReveal,
+      revealLines: storedLines,
+      revealClips: storedClips,
+      hasUnsettledSharedPlace: false,
+    })
+    expect(cleanReport.isOutOfDate).toBe(false)
+    expect(cleanReport.staleBeatKeys).toEqual([])
+    expect(cleanReport.staleClipPlaces).toEqual([])
+
+    // 2. If 2nd and 3rd place swap via Host Tie-break, only 2nd/3rd place beats, finale, and 2nd/3rd Podium Clips become stale — intro, hallOfFame, 4th place, and 1st place Podium Clip remain clean!
+    const swappedPrawns = fivePrawns.map((p) => {
+      if (p.id === 'p3') return { ...p, tiebreak_position: 1 }
+      if (p.id === 'p2') return { ...p, tiebreak_position: 2 }
+      return p
+    })
+    const swappedResults = calculateCompetitionResults({
+      prawns: swappedPrawns,
+      criteria,
+      judges: baseJudges,
+      scores: baseScores,
+      countedAiVerdict: null,
+    })
+    const swappedPlan = buildRevealPlan({
+      competition: {
+        id: 'comp-2026',
+        name: '2026 Bares Family Prawn Peeling Competition',
+        year: 2026,
+        welcomeBannerUrl: null,
+        aiJudgeCountInResults: false,
+      },
+      results: swappedResults,
+      prawns: swappedPrawns,
+      judges: baseJudges,
+      comments: baseComments,
+      activeAiVerdict: null,
+      pastWins,
+      referencePrawns: [],
+      referenceBucketPublicUrlBase: '',
+    })
+
+    const swappedReport = evaluateRevealStaleness({
+      plan: swappedPlan,
+      reveal: storedReveal,
+      revealLines: storedLines,
+      revealClips: storedClips,
+      hasUnsettledSharedPlace: false,
+    })
+    expect(swappedReport.isOutOfDate).toBe(true)
+    expect(swappedReport.planFingerprintChanged).toBe(true)
+    // Unaffected beats remain clean
+    expect(swappedReport.staleBeatKeys).not.toContain('intro')
+    expect(swappedReport.staleBeatKeys).not.toContain('hall-of-fame')
+    expect(swappedReport.staleBeatKeys).not.toContain('place-4/teaser')
+    expect(swappedReport.staleBeatKeys).not.toContain('place-1/unmask')
+    // Swapped places 2 and 3 + finale are flagged stale
+    expect(swappedReport.staleBeatKeys).toContain('place-3/unmask')
+    expect(swappedReport.staleBeatKeys).toContain('place-2/unmask')
+    expect(swappedReport.staleBeatKeys).toContain('finale')
+    // Podium clips for 2nd and 3rd are stale, while 1st place clip is NOT stale
+    expect(swappedReport.staleClipPlaces).toEqual([3, 2])
+    expect(swappedReport.summaryText).toMatch(/out of date/i)
   })
 })

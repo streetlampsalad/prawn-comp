@@ -22,6 +22,10 @@ import {
 import {
   buildRevealPlan,
   canCreateReveal,
+  evaluateRevealStaleness,
+  type RevealClipRecord,
+  type RevealLineRecord,
+  type RevealRecord,
 } from '@/lib/competition/reveal'
 import { deriveReferencePrawns } from '@/lib/gemini/calibration'
 
@@ -2572,6 +2576,367 @@ export async function regenerateSingleRevealClipAction(params: {
   revalidatePath(`/reveal/${competitionId}`)
   return { ok: true }
 }
+
+// ============================================================================
+// Issue #62: Out-of-date detection & partial / full regeneration
+// ============================================================================
+
+export async function regenerateStaleRevealPartsAction(params: {
+  competitionId: string
+  overwriteHostEdited?: boolean
+}) {
+  const supabase = await requireHostClient()
+  const competitionId = params.competitionId.trim()
+  const overwriteHostEdited = Boolean(params.overwriteHostEdited)
+
+  if (!competitionId) {
+    return { ok: false, error: 'Missing Competition ID.' }
+  }
+
+  let loaded: Awaited<ReturnType<typeof loadCompetitionRevealPlanForHost>>
+  try {
+    loaded = await loadCompetitionRevealPlanForHost(supabase, competitionId)
+  } catch (e) {
+    return { ok: false, error: (e as Error).message }
+  }
+
+  const { comp, results, plan } = loaded
+  const check = canCreateReveal({
+    stage: comp.stage as CompetitionStage,
+    hasUnsettledSharedPlace: results.hasUnsettledSharedPlace,
+    rankedPrawnCount: results.rankedPrawns.length,
+  })
+
+  if (!check.allowed) {
+    return {
+      ok: false,
+      error: check.reason ?? 'Cannot update Reveal while ties are unsettled.',
+    }
+  }
+
+  const [
+    { data: revealRow },
+    { data: linesData },
+    { data: clipsData },
+  ] = await Promise.all([
+    supabase
+      .from('reveals')
+      .select('id, competition_id, status, plan_fingerprint, created_at, updated_at')
+      .eq('competition_id', competitionId)
+      .maybeSingle(),
+    supabase
+      .from('reveal_lines')
+      .select(
+        'id, reveal_id, beat_key, text, edited_by_host, source_fingerprint, model_id, audio_path, audio_status, audio_error'
+      )
+      .eq('competition_id', competitionId),
+    supabase
+      .from('reveal_clips')
+      .select(
+        'id, reveal_id, place, prawn_id, target_seconds, status, model_id, gemini_interaction_id, storage_path, error_message, source_fingerprint'
+      )
+      .eq('competition_id', competitionId),
+  ])
+
+  if (!revealRow) {
+    return { ok: false, error: 'Create the Reveal first.' }
+  }
+
+  const staleness = evaluateRevealStaleness({
+    plan,
+    reveal: revealRow as RevealRecord,
+    revealLines: (linesData ?? []) as RevealLineRecord[],
+    revealClips: (clipsData ?? []) as RevealClipRecord[],
+    hasUnsettledSharedPlace: results.hasUnsettledSharedPlace,
+  })
+
+  const {
+    hasGeminiApiKey,
+    runRevealClipsBatchJob,
+    runRevealScriptGenerationJob,
+    runRevealTtsBatchJob,
+  } = await import('@/lib/gemini/adapter')
+  const shouldGenerateAi = hasGeminiApiKey()
+  const nowIso = new Date().toISOString()
+
+  // Remove orphaned beat lines no longer in plan.flatBeats
+  const validBeatKeys = new Set(plan.flatBeats.map((b) => b.beatKey))
+  const orphanedKeys = (linesData ?? [])
+    .map((l) => l.beat_key)
+    .filter((k) => !validBeatKeys.has(k))
+  if (orphanedKeys.length > 0) {
+    await supabase
+      .from('reveal_lines')
+      .delete()
+      .eq('reveal_id', revealRow.id)
+      .in('beat_key', orphanedKeys)
+  }
+
+  const existingLineByKey = new Map(
+    (linesData ?? []).map((l) => [l.beat_key, l])
+  )
+  const beatByKey = new Map(plan.flatBeats.map((b) => [b.beatKey, b]))
+
+  const linesToUpsert = staleness.staleBeatKeys
+    .map((beatKey) => {
+      const beat = beatByKey.get(beatKey)
+      if (!beat) return null
+      const existing = existingLineByKey.get(beatKey)
+      const keepHostEdit = Boolean(existing?.edited_by_host) && !overwriteHostEdited
+      return {
+        reveal_id: revealRow.id,
+        competition_id: competitionId,
+        beat_key: beatKey,
+        text: keepHostEdit ? existing!.text : beat.defaultText,
+        edited_by_host: keepHostEdit,
+        source_fingerprint: beat.sourceFingerprint,
+        audio_status: keepHostEdit ? existing!.audio_status : 'pending',
+        audio_error: keepHostEdit ? existing!.audio_error : null,
+        updated_at: nowIso,
+      }
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null)
+
+  if (linesToUpsert.length > 0) {
+    await supabase
+      .from('reveal_lines')
+      .upsert(linesToUpsert, { onConflict: 'reveal_id,beat_key' })
+  }
+
+  // Update stale Podium Clip rows
+  const podiumSeg = plan.segments.find((s) => s.kind === 'podium')
+  if (
+    podiumSeg &&
+    podiumSeg.kind === 'podium' &&
+    staleness.staleClipPlaces.length > 0
+  ) {
+    const stalePlaceSet = new Set(staleness.staleClipPlaces)
+    const clipsToUpsert = podiumSeg.places
+      .filter((p) => stalePlaceSet.has(p.place))
+      .map((p) => ({
+        reveal_id: revealRow.id,
+        competition_id: competitionId,
+        place: p.place,
+        prawn_id: p.prawnId,
+        target_seconds:
+          p.targetClipSeconds ??
+          (p.place === 1 ? 30 : p.place === 2 ? 20 : 10),
+        status: shouldGenerateAi ? 'generating' : 'pending',
+        model_id: 'gemini-omni-1.1-flash',
+        error_message: null,
+        source_fingerprint: p.clipSourceFingerprint ?? '',
+        updated_at: nowIso,
+      }))
+    if (clipsToUpsert.length > 0) {
+      await supabase
+        .from('reveal_clips')
+        .upsert(clipsToUpsert, { onConflict: 'reveal_id,place' })
+    }
+  }
+
+  const beatsToGenerate = staleness.staleBeatKeys.filter((k) => {
+    const existing = existingLineByKey.get(k)
+    return overwriteHostEdited || !existing?.edited_by_host
+  })
+  const ttsBeatKeys = Array.from(
+    new Set([...beatsToGenerate, ...staleness.failedVoiceBeatKeys])
+  )
+  const clipPlacesToGenerate = Array.from(
+    new Set([...staleness.staleClipPlaces, ...staleness.failedClipPlaces])
+  )
+
+  await supabase
+    .from('reveals')
+    .update({
+      status:
+        shouldGenerateAi && beatsToGenerate.length > 0
+          ? 'generating'
+          : 'ready',
+      plan_fingerprint: plan.planFingerprint,
+      error_message: null,
+      updated_at: nowIso,
+    })
+    .eq('id', revealRow.id)
+
+  if (shouldGenerateAi) {
+    const revealId = revealRow.id
+    after(async () => {
+      const bgSupabase = await createClient()
+      await Promise.all([
+        (async () => {
+          if (beatsToGenerate.length > 0) {
+            await runRevealScriptGenerationJob({
+              supabase: bgSupabase,
+              revealId,
+              competitionId,
+              plan,
+              onlyBeatKeys: beatsToGenerate,
+              overwriteHostEdited,
+            })
+          }
+          if (ttsBeatKeys.length > 0) {
+            await runRevealTtsBatchJob({
+              supabase: bgSupabase,
+              revealId,
+              competitionId,
+              onlyBeatKeys: ttsBeatKeys,
+            })
+          }
+        })(),
+        clipPlacesToGenerate.length > 0
+          ? runRevealClipsBatchJob({
+              supabase: bgSupabase,
+              revealId,
+              competitionId,
+              plan,
+              onlyPlaces: clipPlacesToGenerate,
+            })
+          : Promise.resolve({ ok: true }),
+      ])
+    })
+  }
+
+  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/reveal/${competitionId}`)
+  return { ok: true }
+}
+
+export async function regenerateEntireRevealAction(params: {
+  competitionId: string
+}) {
+  const supabase = await requireHostClient()
+  const competitionId = params.competitionId.trim()
+
+  if (!competitionId) {
+    return { ok: false, error: 'Missing Competition ID.' }
+  }
+
+  let loaded: Awaited<ReturnType<typeof loadCompetitionRevealPlanForHost>>
+  try {
+    loaded = await loadCompetitionRevealPlanForHost(supabase, competitionId)
+  } catch (e) {
+    return { ok: false, error: (e as Error).message }
+  }
+
+  const { comp, results, plan } = loaded
+  const check = canCreateReveal({
+    stage: comp.stage as CompetitionStage,
+    hasUnsettledSharedPlace: results.hasUnsettledSharedPlace,
+    rankedPrawnCount: results.rankedPrawns.length,
+  })
+
+  if (!check.allowed) {
+    return {
+      ok: false,
+      error: check.reason ?? 'Cannot regenerate Reveal while ties are unsettled.',
+    }
+  }
+
+  const {
+    hasGeminiApiKey,
+    runRevealClipsBatchJob,
+    runRevealScriptGenerationJob,
+    runRevealTtsBatchJob,
+  } = await import('@/lib/gemini/adapter')
+  const shouldGenerateAi = hasGeminiApiKey()
+  const nowIso = new Date().toISOString()
+
+  const { data: revealRow, error: revealErr } = await supabase
+    .from('reveals')
+    .upsert(
+      {
+        competition_id: competitionId,
+        status: shouldGenerateAi ? 'generating' : 'ready',
+        plan_fingerprint: plan.planFingerprint,
+        error_message: null,
+        updated_at: nowIso,
+      },
+      { onConflict: 'competition_id' }
+    )
+    .select('id')
+    .single()
+
+  if (revealErr || !revealRow) {
+    return {
+      ok: false,
+      error: revealErr?.message ?? 'Failed to reset Reveal.',
+    }
+  }
+
+  await supabase.from('reveal_lines').delete().eq('reveal_id', revealRow.id)
+  await supabase.from('reveal_clips').delete().eq('reveal_id', revealRow.id)
+
+  const linesToSeed = plan.flatBeats.map((beat) => ({
+    reveal_id: revealRow.id,
+    competition_id: competitionId,
+    beat_key: beat.beatKey,
+    text: beat.defaultText,
+    edited_by_host: false,
+    source_fingerprint: beat.sourceFingerprint,
+    audio_status: 'pending',
+    updated_at: nowIso,
+  }))
+  if (linesToSeed.length > 0) {
+    await supabase
+      .from('reveal_lines')
+      .upsert(linesToSeed, { onConflict: 'reveal_id,beat_key' })
+  }
+
+  const podiumSeg = plan.segments.find((s) => s.kind === 'podium')
+  if (podiumSeg && podiumSeg.kind === 'podium' && podiumSeg.places.length > 0) {
+    const clipsToSeed = podiumSeg.places.map((p) => ({
+      reveal_id: revealRow.id,
+      competition_id: competitionId,
+      place: p.place,
+      prawn_id: p.prawnId,
+      target_seconds:
+        p.targetClipSeconds ??
+        (p.place === 1 ? 30 : p.place === 2 ? 20 : 10),
+      status: shouldGenerateAi ? 'generating' : 'pending',
+      model_id: 'gemini-omni-1.1-flash',
+      source_fingerprint: p.clipSourceFingerprint ?? '',
+      updated_at: nowIso,
+    }))
+    await supabase
+      .from('reveal_clips')
+      .upsert(clipsToSeed, { onConflict: 'reveal_id,place' })
+  }
+
+  if (shouldGenerateAi) {
+    const revealId = revealRow.id
+    after(async () => {
+      const bgSupabase = await createClient()
+      await Promise.all([
+        (async () => {
+          await runRevealScriptGenerationJob({
+            supabase: bgSupabase,
+            revealId,
+            competitionId,
+            plan,
+            overwriteHostEdited: true,
+          })
+          await runRevealTtsBatchJob({
+            supabase: bgSupabase,
+            revealId,
+            competitionId,
+          })
+        })(),
+        runRevealClipsBatchJob({
+          supabase: bgSupabase,
+          revealId,
+          competitionId,
+          plan,
+          onlyPlaces: [1, 2, 3],
+        }),
+      ])
+    })
+  }
+
+  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/reveal/${competitionId}`)
+  return { ok: true }
+}
+
 
 
 

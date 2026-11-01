@@ -1420,5 +1420,144 @@ export function generateRevealClipStoragePath(params: {
   return `${params.competitionId}/clips/place-${params.place}-${safeFp}.mp4`
 }
 
+// ============================================================================
+// Issue #62: Out-of-date detection & partial regeneration
+// ============================================================================
+
+export interface RevealStalenessReport {
+  hasReveal: boolean
+  isOutOfDate: boolean
+  planFingerprintChanged: boolean
+  blockedByUnsettledSharedPlace: boolean
+  staleBeatKeys: string[]
+  staleHostEditedBeatKeys: string[]
+  staleBeatLabels: string[]
+  staleClipPlaces: number[]
+  failedVoiceBeatKeys: string[]
+  failedClipPlaces: number[]
+  summaryText: string | null
+}
+
+export function evaluateRevealStaleness(params: {
+  plan: RevealPlan
+  reveal: RevealRecord | null
+  revealLines: readonly RevealLineRecord[]
+  revealClips: readonly RevealClipRecord[]
+  hasUnsettledSharedPlace?: boolean
+}): RevealStalenessReport {
+  const {
+    plan,
+    reveal,
+    revealLines,
+    revealClips,
+    hasUnsettledSharedPlace = false,
+  } = params
+
+  if (!reveal) {
+    return {
+      hasReveal: false,
+      isOutOfDate: false,
+      planFingerprintChanged: false,
+      blockedByUnsettledSharedPlace: Boolean(hasUnsettledSharedPlace),
+      staleBeatKeys: [],
+      staleHostEditedBeatKeys: [],
+      staleBeatLabels: [],
+      staleClipPlaces: [],
+      failedVoiceBeatKeys: [],
+      failedClipPlaces: [],
+      summaryText: null,
+    }
+  }
+
+  const lineByBeatKey = new Map(revealLines.map((l) => [l.beat_key, l]))
+  const clipByPlace = new Map(revealClips.map((c) => [Number(c.place), c]))
+
+  const staleBeatKeys: string[] = []
+  const staleHostEditedBeatKeys: string[] = []
+  const staleBeatLabels: string[] = []
+  const failedVoiceBeatKeys: string[] = []
+
+  for (const beat of plan.flatBeats) {
+    const stored = lineByBeatKey.get(beat.beatKey)
+    if (!stored || stored.source_fingerprint !== beat.sourceFingerprint) {
+      staleBeatKeys.push(beat.beatKey)
+      staleBeatLabels.push(
+        `${beat.segmentLabel} (#${beat.index + 1} · ${beat.beatKey})`
+      )
+      if (stored?.edited_by_host) {
+        staleHostEditedBeatKeys.push(beat.beatKey)
+      }
+    }
+    if (stored?.audio_status === 'failed') {
+      failedVoiceBeatKeys.push(beat.beatKey)
+    }
+  }
+
+  const staleClipPlaces: number[] = []
+  const failedClipPlaces: number[] = []
+  const podiumSeg = plan.segments.find((s) => s.kind === 'podium')
+  if (podiumSeg && podiumSeg.kind === 'podium') {
+    for (const p of podiumSeg.places) {
+      const storedClip = clipByPlace.get(p.place)
+      if (
+        !storedClip ||
+        storedClip.source_fingerprint !== (p.clipSourceFingerprint ?? '')
+      ) {
+        staleClipPlaces.push(p.place)
+      }
+      if (storedClip?.status === 'failed') {
+        failedClipPlaces.push(p.place)
+      }
+    }
+  }
+
+  const planFingerprintChanged =
+    reveal.plan_fingerprint !== plan.planFingerprint
+  const isOutOfDate =
+    Boolean(hasUnsettledSharedPlace) ||
+    planFingerprintChanged ||
+    staleBeatKeys.length > 0 ||
+    staleClipPlaces.length > 0
+
+  let summaryText: string | null = null
+  if (hasUnsettledSharedPlace) {
+    summaryText =
+      'An unsettled Shared Place has appeared in the Ranking — settle all ties before updating or presenting the Reveal.'
+  } else if (isOutOfDate) {
+    const parts: string[] = []
+    if (staleBeatKeys.length > 0) {
+      parts.push(
+        `${staleBeatKeys.length} script beat${staleBeatKeys.length === 1 ? '' : 's'}`
+      )
+    }
+    if (staleClipPlaces.length > 0) {
+      parts.push(
+        `${staleClipPlaces.length} Podium Clip${staleClipPlaces.length === 1 ? '' : 's'}`
+      )
+    }
+    if (parts.length > 0) {
+      summaryText = `Out of date: ${parts.join(' and ')} affected by changes since the Reveal was generated.`
+    } else {
+      summaryText =
+        'Out of date: competition results or comments changed since the Reveal was generated.'
+    }
+  }
+
+  return {
+    hasReveal: true,
+    isOutOfDate,
+    planFingerprintChanged,
+    blockedByUnsettledSharedPlace: Boolean(hasUnsettledSharedPlace),
+    staleBeatKeys,
+    staleHostEditedBeatKeys,
+    staleBeatLabels,
+    staleClipPlaces,
+    failedVoiceBeatKeys,
+    failedClipPlaces,
+    summaryText,
+  }
+}
+
+
 
 

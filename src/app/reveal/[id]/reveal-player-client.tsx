@@ -14,8 +14,10 @@ import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
 import {
   addPeelerPastWinAction,
+  regenerateEntireRevealAction,
   regenerateSingleRevealClipAction,
   regenerateSingleRevealLineAction,
+  regenerateStaleRevealPartsAction,
   retrySingleRevealLineTtsAction,
   toggleHideCommentInRevealAction,
   updateRevealLineTextAction,
@@ -28,6 +30,7 @@ import type {
   PrawnCommentRecord,
 } from '@/lib/competition/domain'
 import {
+  evaluateRevealStaleness,
   resolveBeatSoundEffect,
   type RevealClipRecord,
   type RevealFlatBeat,
@@ -163,16 +166,15 @@ function CountUpScore({
     const prefersReducedMotion =
       typeof window !== 'undefined' &&
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-    if (prefersReducedMotion) {
-      setDisplayValue(target)
-      return
-    }
     let frameId = 0
     const startTime = performance.now()
     const duration = 900
-    setDisplayValue(0)
 
     const tick = (now: number) => {
+      if (prefersReducedMotion) {
+        setDisplayValue(target)
+        return
+      }
       const elapsed = now - startTime
       const progress = Math.min(1, elapsed / duration)
       const eased = 1 - Math.pow(1 - progress, 3)
@@ -259,8 +261,12 @@ export function RevealPlayerClient({
   const [beatIndex, setBeatIndex] = useState(0)
   const [isMuted, setIsMuted] = useState(false)
   const [jumpModalOpen, setJumpModalOpen] = useState(false)
+  const [stalePlayConfirmOpen, setStalePlayConfirmOpen] = useState(false)
   const [previewOpen, setPreviewOpen] = useState(initialPreviewOpen)
-  const [editingLineText, setEditingLineText] = useState<string>('')
+  const [editingOverride, setEditingOverride] = useState<{
+    beatKey: string
+    text: string
+  } | null>(null)
   const [preloadStatus, setPreloadStatus] = useState<{
     loaded: number
     total: number
@@ -269,6 +275,21 @@ export function RevealPlayerClient({
   const [actionMessage, setActionMessage] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [isPending, startTransition] = useTransition()
+
+  const staleness = useMemo(
+    () =>
+      evaluateRevealStaleness({
+        plan,
+        reveal,
+        revealLines,
+        revealClips,
+      }),
+    [plan, reveal, revealLines, revealClips]
+  )
+  const staleBeatKeySet = useMemo(
+    () => new Set(staleness.staleBeatKeys),
+    [staleness.staleBeatKeys]
+  )
 
   const lineByBeatKey = useMemo(() => {
     const map = new Map<string, RevealLineRecord>()
@@ -321,13 +342,14 @@ export function RevealPlayerClient({
     const urlList = Array.from(imgUrls)
     const totalAssets = urlList.length + audioUrls.length
     if (totalAssets === 0) {
-      setPreloadStatus({ loaded: 0, total: 0, ready: true })
-      return
+      const zeroTimer = setTimeout(() => {
+        setPreloadStatus({ loaded: 0, total: 0, ready: true })
+      }, 0)
+      return () => clearTimeout(zeroTimer)
     }
 
     let cancelled = false
     let count = 0
-    setPreloadStatus({ loaded: 0, total: totalAssets, ready: false })
 
     const markOne = () => {
       if (cancelled) return
@@ -360,7 +382,11 @@ export function RevealPlayerClient({
 
     const fallbackTimer = setTimeout(() => {
       if (!cancelled) {
-        setPreloadStatus((prev) => ({ ...prev, ready: true }))
+        setPreloadStatus((prev) => ({
+          loaded: prev.loaded,
+          total: totalAssets,
+          ready: true,
+        }))
       }
     }, 3500)
 
@@ -380,10 +406,13 @@ export function RevealPlayerClient({
   const currentEffectiveLineText = currentBeat
     ? (currentLineRecord?.text ?? currentBeat.defaultText)
     : ''
-
-  useEffect(() => {
-    setEditingLineText(currentEffectiveLineText)
-  }, [currentBeatKey, currentEffectiveLineText])
+  const editingLineText =
+    editingOverride && editingOverride.beatKey === currentBeatKey
+      ? editingOverride.text
+      : currentEffectiveLineText
+  const setEditingLineText = (text: string) => {
+    setEditingOverride({ beatKey: currentBeatKey, text })
+  }
 
   // Play announcer voice (TTS) and sound effects when entering a beat
   useEffect(() => {
@@ -734,12 +763,75 @@ export function RevealPlayerClient({
               <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1">
                 {totalBeats} interactive beats
               </span>
+              {staleness.isOutOfDate ? (
+                <span className="rounded-full border border-amber-400/60 bg-amber-500/20 px-3 py-1 font-bold text-amber-200">
+                  ⚠️ Out of date
+                </span>
+              ) : null}
             </div>
+
+            {staleness.isOutOfDate && staleness.summaryText ? (
+              <div className="mt-5 w-full max-w-2xl rounded-2xl border border-amber-400/50 bg-amber-500/15 p-4 text-left text-xs text-amber-100">
+                <p className="font-bold text-amber-200">
+                  ⚠️ {staleness.summaryText}
+                </p>
+                {staleness.staleBeatLabels.length > 0 ? (
+                  <p className="mt-1 text-[11px] text-amber-200/80">
+                    Affected script beats:{' '}
+                    {staleness.staleBeatLabels.slice(0, 5).join(', ')}
+                    {staleness.staleBeatLabels.length > 5
+                      ? ` +${staleness.staleBeatLabels.length - 5} more`
+                      : ''}
+                  </p>
+                ) : null}
+                {staleness.staleClipPlaces.length > 0 ? (
+                  <p className="mt-0.5 text-[11px] text-amber-200/80">
+                    Affected Podium Clips:{' '}
+                    {staleness.staleClipPlaces.map((pl) => `#${pl}`).join(', ')}
+                  </p>
+                ) : null}
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isPending}
+                    onClick={() => {
+                      setActionError(null)
+                      setActionMessage(null)
+                      startTransition(async () => {
+                        const res = await regenerateStaleRevealPartsAction({
+                          competitionId: competition.id,
+                          overwriteHostEdited: false,
+                        })
+                        if (!res.ok) {
+                          setActionError(
+                            res.error ?? 'Failed to update out-of-date parts.'
+                          )
+                        } else {
+                          setActionMessage(
+                            'Regenerating out-of-date Reveal parts in the background!'
+                          )
+                          router.refresh()
+                        }
+                      })
+                    }}
+                    className="rounded-xl bg-amber-400 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-amber-300 disabled:opacity-50"
+                  >
+                    {isPending
+                      ? 'Updating…'
+                      : '🔄 Regenerate Out-of-Date Parts First'}
+                  </button>
+                </div>
+              </div>
+            ) : null}
 
             <div className="mt-8 flex flex-wrap items-center justify-center gap-4">
               <button
                 type="button"
                 onClick={() => {
+                  if (staleness.isOutOfDate) {
+                    setStalePlayConfirmOpen(true)
+                    return
+                  }
                   runWithViewTransition(() => {
                     setBeatIndex(0)
                     setHasBegun(true)
@@ -1220,6 +1312,91 @@ export function RevealPlayerClient({
         </div>
       ) : null}
 
+      {/* Out-of-Date Pre-Play Warning Dialog (Issue #62) */}
+      {stalePlayConfirmOpen ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Reveal is Out of Date"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
+          onClick={() => setStalePlayConfirmOpen(false)}
+        >
+          <div
+            className="w-full max-w-lg space-y-4 rounded-2xl border border-amber-400/50 bg-slate-900 p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-lg font-bold text-amber-300">
+                ⚠️ Reveal is Out of Date
+              </h2>
+              <button
+                type="button"
+                onClick={() => setStalePlayConfirmOpen(false)}
+                className="rounded-lg border border-white/15 px-2.5 py-1 text-xs text-slate-300 hover:bg-white/10"
+              >
+                Cancel
+              </button>
+            </div>
+            <p className="text-xs text-slate-200">
+              {staleness.summaryText ??
+                'Competition results or comments changed after the Reveal was generated.'}
+            </p>
+            {staleness.staleBeatLabels.length > 0 ? (
+              <p className="text-[11px] text-amber-200/80">
+                Affected script beats:{' '}
+                {staleness.staleBeatLabels.slice(0, 6).join(', ')}
+                {staleness.staleBeatLabels.length > 6
+                  ? ` +${staleness.staleBeatLabels.length - 6} more`
+                  : ''}
+              </p>
+            ) : null}
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={isPending}
+                onClick={() => {
+                  setStalePlayConfirmOpen(false)
+                  setActionError(null)
+                  setActionMessage(null)
+                  startTransition(async () => {
+                    const res = await regenerateStaleRevealPartsAction({
+                      competitionId: competition.id,
+                      overwriteHostEdited: false,
+                    })
+                    if (!res.ok) {
+                      setActionError(
+                        res.error ?? 'Failed to regenerate out-of-date parts.'
+                      )
+                    } else {
+                      setActionMessage(
+                        'Regenerating out-of-date Reveal parts in the background!'
+                      )
+                      router.refresh()
+                    }
+                  })
+                }}
+                className="rounded-xl bg-amber-400 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-amber-300 disabled:opacity-50"
+              >
+                🔄 Regenerate Out-of-Date Parts First
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setStalePlayConfirmOpen(false)
+                  runWithViewTransition(() => {
+                    setBeatIndex(0)
+                    setHasBegun(true)
+                  })
+                }}
+                className="rounded-xl border border-white/20 bg-white/10 px-4 py-2 text-xs font-bold text-white hover:bg-white/20"
+              >
+                Play Anyway →
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       {/* Preview & Beats Drawer */}
       {previewOpen ? (
         <aside
@@ -1243,6 +1420,92 @@ export function RevealPlayerClient({
               Close
             </button>
           </div>
+
+          {staleness.isOutOfDate ? (
+            <div className="mt-3 space-y-2 rounded-xl border border-amber-400/50 bg-amber-500/15 p-3 text-xs text-amber-100">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold text-amber-200">
+                  ⚠️ Out of date
+                </span>
+                <span className="text-[10px] text-amber-200/80">
+                  {staleness.staleBeatKeys.length} beat
+                  {staleness.staleBeatKeys.length === 1 ? '' : 's'} ·{' '}
+                  {staleness.staleClipPlaces.length} clip
+                  {staleness.staleClipPlaces.length === 1 ? '' : 's'}
+                </span>
+              </div>
+              {staleness.summaryText ? (
+                <p className="text-[11px] text-amber-100/90">
+                  {staleness.summaryText}
+                </p>
+              ) : null}
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={isPending}
+                  onClick={() => {
+                    setActionError(null)
+                    setActionMessage(null)
+                    startTransition(async () => {
+                      const res = await regenerateStaleRevealPartsAction({
+                        competitionId: competition.id,
+                        overwriteHostEdited: false,
+                      })
+                      if (!res.ok) {
+                        setActionError(
+                          res.error ?? 'Failed to regenerate out-of-date parts.'
+                        )
+                      } else {
+                        setActionMessage(
+                          'Regenerating out-of-date Reveal parts in the background!'
+                        )
+                        router.refresh()
+                      }
+                    })
+                  }}
+                  className="rounded-lg bg-amber-400 px-3 py-1.5 text-[11px] font-bold text-slate-950 hover:bg-amber-300 disabled:opacity-50"
+                >
+                  {isPending
+                    ? 'Updating…'
+                    : '🔄 Regenerate Out-of-Date Parts'}
+                </button>
+                <button
+                  type="button"
+                  disabled={isPending}
+                  onClick={() => {
+                    if (
+                      typeof window !== 'undefined' &&
+                      !window.confirm(
+                        'Regenerate the entire Reveal from scratch? This will overwrite any host-edited script lines and regenerate all Podium Clips.'
+                      )
+                    ) {
+                      return
+                    }
+                    setActionError(null)
+                    setActionMessage(null)
+                    startTransition(async () => {
+                      const res = await regenerateEntireRevealAction({
+                        competitionId: competition.id,
+                      })
+                      if (!res.ok) {
+                        setActionError(
+                          res.error ?? 'Failed to regenerate entire Reveal.'
+                        )
+                      } else {
+                        setActionMessage(
+                          'Regenerating entire Reveal from scratch in the background!'
+                        )
+                        router.refresh()
+                      }
+                    })
+                  }}
+                  className="rounded-lg border border-white/20 bg-white/10 px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 hover:bg-white/20 disabled:opacity-50"
+                >
+                  Regenerate Entire Reveal…
+                </button>
+              </div>
+            </div>
+          ) : null}
 
           {reveal?.status === 'generating' ? (
             <div className="mt-3 rounded-xl border border-amber-400/40 bg-amber-500/15 p-3 text-xs text-amber-200">
@@ -1616,6 +1879,11 @@ export function RevealPlayerClient({
                       #{b.index + 1} · {b.segmentLabel}
                     </span>
                     <div className="flex items-center gap-1.5">
+                      {staleBeatKeySet.has(b.beatKey) ? (
+                        <span className="rounded bg-amber-500/30 px-1.5 py-0.5 text-[9px] font-bold text-amber-200">
+                          Out of date
+                        </span>
+                      ) : null}
                       {line?.edited_by_host ? (
                         <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold text-amber-200">
                           Edited
