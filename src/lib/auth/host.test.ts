@@ -49,6 +49,32 @@ describe('Host route protection decisions', () => {
     ).toEqual({ action: 'allow' })
   })
 
+  it('protects /reveal routes with Host authentication', () => {
+    expect(
+      resolveHostRouteDecision({
+        pathname: '/reveal/comp-2026',
+        userEmail: null,
+        configuredHostEmail,
+      })
+    ).toEqual({ action: 'redirect', destination: '/login' })
+
+    expect(
+      resolveHostRouteDecision({
+        pathname: '/reveal/comp-2026',
+        userEmail: 'intruder@example.com',
+        configuredHostEmail,
+      })
+    ).toEqual({ action: 'redirect', destination: '/login?error=unauthorized' })
+
+    expect(
+      resolveHostRouteDecision({
+        pathname: '/reveal/comp-2026',
+        userEmail: 'jackbares@gmail.com',
+        configuredHostEmail,
+      })
+    ).toEqual({ action: 'allow' })
+  })
+
   it('redirects the authenticated Host from /login to /host', () => {
     expect(
       resolveHostRouteDecision({

@@ -1,0 +1,990 @@
+import {
+  formatCompetitionDisplayName,
+  sortPastWinsAscending,
+  type CompetitionResultsSummary,
+  type CompetitionStage,
+  type PrawnMedia,
+  type RankedPrawnRow,
+} from './domain'
+import { formatOrdinal, type DerivedReferencePrawn } from '@/lib/gemini/calibration'
+
+export type RevealStatus = 'generating' | 'ready' | 'failed'
+export type RevealAudioStatus = 'pending' | 'ready' | 'failed'
+export type RevealClipStatus = 'pending' | 'generating' | 'ready' | 'failed'
+
+export interface RevealRecord {
+  id: string
+  competition_id: string
+  status: RevealStatus
+  plan_fingerprint: string
+  created_at: string
+  updated_at: string
+}
+
+export interface RevealLineRecord {
+  id: string
+  reveal_id: string
+  beat_key: string
+  text: string
+  edited_by_host: boolean
+  source_fingerprint: string
+  model_id: string | null
+  audio_path: string | null
+  audio_status: RevealAudioStatus
+  audio_error: string | null
+  audio_signed_url?: string | null
+}
+
+export interface RevealClipRecord {
+  id: string
+  reveal_id: string
+  place: number
+  prawn_id: string
+  target_seconds: number
+  status: RevealClipStatus
+  model_id: string | null
+  gemini_interaction_id: string | null
+  storage_path: string | null
+  error_message: string | null
+  raw_error_code?: number | null
+  raw_error_status?: string | null
+  raw_error_message?: string | null
+  attempt_count?: number
+  source_fingerprint: string
+  signed_url?: string | null
+}
+
+export interface RevealJudgeRollCallItem {
+  id: string
+  name: string
+  nominatorName: string | null
+  isBonus: boolean
+}
+
+export interface RevealHallOfFameChampion {
+  year: number
+  peelerId: string
+  peelerName: string
+  referencePrawnLabel: string | null
+  referenceImageUrl: string | null
+}
+
+export interface RevealDisqualifiedPrawn {
+  prawnId: string
+  label: string
+  peelerId: string
+  peelerName: string
+  finalScore: number | null
+  media: PrawnMedia[]
+}
+
+export interface RevealPastWinFlair {
+  winCount: number
+  years: number[]
+  isDefendingChampion: boolean
+  badgeText: string | null
+}
+
+export type RevealPlaceBeat =
+  | {
+      kind: 'teaser'
+      beatKey: string
+      sourceFingerprint: string
+      defaultText: string
+      place: number
+      ordinalPlace: string
+      prawnLabel: string
+    }
+  | {
+      kind: 'media'
+      beatKey: string
+      sourceFingerprint: string
+      defaultText: string
+      prawnId: string
+      prawnLabel: string
+      media: PrawnMedia[]
+    }
+  | {
+      kind: 'judgeComment'
+      beatKey: string
+      sourceFingerprint: string
+      defaultText: string
+      judgeId: string
+      judgeName: string
+      nominatorName: string | null
+      isBonus: boolean
+      comment: string
+      isTopPick: boolean
+    }
+  | {
+      kind: 'roboComment'
+      beatKey: string
+      sourceFingerprint: string
+      defaultText: string
+      modelId: string
+      comment: string
+      countedInResults: boolean
+      isTopPick: boolean
+    }
+  | {
+      kind: 'scores'
+      beatKey: string
+      sourceFingerprint: string
+      defaultText: string
+      judgeTotals: {
+        judgeId: string
+        judgeName: string
+        total: number | null
+        isTopPick: boolean
+        isAiJudge: boolean
+      }[]
+      finalScore: number | null
+      topPickCount: number
+      settledByTiebreak: boolean
+    }
+  | {
+      kind: 'unmask'
+      beatKey: string
+      sourceFingerprint: string
+      defaultText: string
+      place: number
+      ordinalPlace: string
+      prawnId: string
+      prawnLabel: string
+      peelerId: string
+      peelerName: string
+      finalScore: number | null
+      pastWinFlair: RevealPastWinFlair
+      isPodium: boolean
+      targetClipSeconds: number | null
+    }
+  | {
+      kind: 'nameCard'
+      beatKey: string
+      sourceFingerprint: string
+      defaultText: string
+      place: number
+      ordinalPlace: string
+      prawnId: string
+      prawnLabel: string
+      peelerId: string
+      peelerName: string
+      finalScore: number | null
+      pastWinFlair: RevealPastWinFlair
+    }
+
+export interface RevealPlaceEntry {
+  place: number
+  ordinalPlace: string
+  prawnId: string
+  prawnLabel: string
+  peelerId: string
+  peelerName: string
+  finalScore: number | null
+  topPickCount: number
+  settledByTiebreak: boolean
+  isPodium: boolean
+  targetClipSeconds: number | null
+  clipSourceFingerprint: string | null
+  pastWinFlair: RevealPastWinFlair
+  media: PrawnMedia[]
+  beats: RevealPlaceBeat[]
+}
+
+export type RevealSegment =
+  | {
+      kind: 'intro'
+      beatKey: string
+      sourceFingerprint: string
+      defaultText: string
+      competitionName: string
+      competitionDisplayName: string
+      year: number
+      welcomeBannerUrl: string | null
+      prawnCount: number
+      judgesRollCall: RevealJudgeRollCallItem[]
+      aiJudgeSummary: {
+        modelId: string
+        overallCommentary: string | null
+        countedInResults: boolean
+      } | null
+    }
+  | {
+      kind: 'hallOfFame'
+      beatKey: string
+      sourceFingerprint: string
+      defaultText: string
+      champions: RevealHallOfFameChampion[]
+    }
+  | {
+      kind: 'hallOfShame'
+      beatKey: string
+      sourceFingerprint: string
+      defaultText: string
+      disqualifiedPrawns: RevealDisqualifiedPrawn[]
+    }
+  | {
+      kind: 'countdown'
+      places: RevealPlaceEntry[]
+    }
+  | {
+      kind: 'podium'
+      places: RevealPlaceEntry[]
+    }
+  | {
+      kind: 'finale'
+      beatKey: string
+      sourceFingerprint: string
+      defaultText: string
+      rankedPrawns: RankedPrawnRow[]
+      winner: {
+        prawnId: string
+        prawnLabel: string
+        peelerId: string
+        peelerName: string
+        finalScore: number | null
+        pastWinFlair: RevealPastWinFlair
+      } | null
+    }
+
+export interface RevealFlatBeat {
+  index: number
+  segmentKind: RevealSegment['kind']
+  segmentLabel: string
+  beatKey: string
+  sourceFingerprint: string
+  defaultText: string
+  place?: number
+  prawnId?: string
+  segment: RevealSegment
+  placeEntry?: RevealPlaceEntry
+  placeBeat?: RevealPlaceBeat
+}
+
+export interface RevealPlan {
+  competitionId: string
+  competitionYear: number
+  competitionDisplayName: string
+  podiumSize: number
+  segments: RevealSegment[]
+  flatBeats: RevealFlatBeat[]
+  planFingerprint: string
+}
+
+/**
+ * Deterministic string hash (FNV-1a 64-bit formatted as 16-char hex) for Reveal fingerprints.
+ */
+export function computeDeterministicHash(payload: unknown): string {
+  const str = JSON.stringify(payload)
+  let h1 = 0xdeadbeef ^ str.length
+  let h2 = 0x41c6ce57 ^ str.length
+  for (let i = 0; i < str.length; i++) {
+    const ch = str.charCodeAt(i)
+    h1 = Math.imul(h1 ^ ch, 2654435761)
+    h2 = Math.imul(h2 ^ ch, 1597334677)
+  }
+  h1 =
+    Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^
+    Math.imul(h2 ^ (h2 >>> 13), 3266489909)
+  h2 =
+    Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^
+    Math.imul(h1 ^ (h1 >>> 13), 3266489909)
+  return (
+    (h2 >>> 0).toString(16).padStart(8, '0') +
+    (h1 >>> 0).toString(16).padStart(8, '0')
+  )
+}
+
+export function canCreateReveal(params: {
+  stage: CompetitionStage
+  hasUnsettledSharedPlace: boolean
+  rankedPrawnCount: number
+}): { allowed: boolean; reason?: string } {
+  if (params.stage !== 'closed') {
+    return {
+      allowed: false,
+      reason: 'Close the Competition first before creating the Reveal.',
+    }
+  }
+  if (params.rankedPrawnCount < 1) {
+    return {
+      allowed: false,
+      reason: 'At least one ranked prawn is needed to create the Reveal.',
+    }
+  }
+  if (params.hasUnsettledSharedPlace) {
+    return {
+      allowed: false,
+      reason:
+        'Settle every Shared Place with a Host Tie-break before creating the Reveal.',
+    }
+  }
+  return { allowed: true }
+}
+
+export function computePodiumSize(rankedPrawnCount: number): number {
+  if (rankedPrawnCount >= 4) return 3
+  if (rankedPrawnCount >= 2) return 2
+  if (rankedPrawnCount === 1) return 1
+  return 0
+}
+
+export function computeTargetClipSeconds(place: number): number {
+  if (place === 1) return 30
+  if (place === 2) return 20
+  return 10
+}
+
+export function computePeelerPastWinFlair(params: {
+  peelerId: string
+  competitionYear: number
+  pastWins: readonly { peeler_id: string; year: number }[]
+}): RevealPastWinFlair {
+  const priorWins = sortPastWinsAscending(
+    params.pastWins.filter(
+      (w) => w.peeler_id === params.peelerId && w.year < params.competitionYear
+    )
+  )
+  const years = priorWins.map((w) => w.year)
+  const winCount = years.length
+  const isDefendingChampion = years.includes(params.competitionYear - 1)
+
+  if (winCount === 0) {
+    return {
+      winCount: 0,
+      years: [],
+      isDefendingChampion: false,
+      badgeText: null,
+    }
+  }
+
+  const countLabel =
+    winCount === 1
+      ? `🏆 Past Champion (${years[0]})`
+      : `🏆 ${winCount}× Champion (${years.join(', ')})`
+  const badgeText = isDefendingChampion
+    ? `${countLabel} · Defending Champion`
+    : countLabel
+
+  return {
+    winCount,
+    years,
+    isDefendingChampion,
+    badgeText,
+  }
+}
+
+export function buildRevealPlan(params: {
+  competition: {
+    id: string
+    name: string
+    year: number
+    welcomeBannerUrl: string | null
+    aiJudgeCountInResults: boolean
+  }
+  results: CompetitionResultsSummary
+  prawns: readonly {
+    id: string
+    label: string | null
+    peeler_id: string
+    peeler_name?: string
+    disqualified: boolean
+    tiebreak_position?: number | null
+    media?: PrawnMedia[]
+  }[]
+  judges: readonly {
+    id: string
+    name: string
+    nominator_peeler_id: string | null
+    nominator_name?: string | null
+    submitted_at: string | null
+    excluded: boolean
+    entered_by_host: boolean
+    top_pick_prawn_id: string | null
+  }[]
+  comments: readonly {
+    judge_id?: string
+    prawn_id: string
+    comment: string
+    hidden_in_reveal?: boolean
+  }[]
+  activeAiVerdict: {
+    id: string
+    model_id: string
+    overall_commentary: string | null
+    top_pick_prawn_id: string | null
+    comments: readonly { prawn_id: string; comment: string }[]
+  } | null
+  pastWins: readonly {
+    id?: string
+    peeler_id: string
+    peeler_name?: string
+    year: number
+  }[]
+  referencePrawns: readonly DerivedReferencePrawn[]
+  referenceBucketPublicUrlBase: string
+}): RevealPlan {
+  const competitionDisplayName = formatCompetitionDisplayName({
+    name: params.competition.name,
+    year: params.competition.year,
+  })
+
+  const prawnById = new Map(params.prawns.map((p) => [p.id, p]))
+  const peelerNameById = new Map<string, string>()
+  for (const p of params.prawns) {
+    if (p.peeler_name) peelerNameById.set(p.peeler_id, p.peeler_name)
+  }
+  for (const w of params.pastWins) {
+    if (w.peeler_name) peelerNameById.set(w.peeler_id, w.peeler_name)
+  }
+
+  // Counted human judges in stable order
+  const countedHumanJudges = params.judges.filter(
+    (j) => Boolean(j.submitted_at) && !j.excluded
+  )
+
+  const judgesRollCall: RevealJudgeRollCallItem[] = countedHumanJudges.map(
+    (j) => ({
+      id: j.id,
+      name: j.name,
+      nominatorName:
+        j.nominator_name ??
+        (j.nominator_peeler_id
+          ? (peelerNameById.get(j.nominator_peeler_id) ?? null)
+          : null),
+      isBonus: j.nominator_peeler_id === null,
+    })
+  )
+
+  // Hall of Fame: Past Wins strictly before competition.year, sorted ascending
+  const firstPlaceRefByYear = new Map<number, DerivedReferencePrawn>()
+  for (const ref of params.referencePrawns) {
+    if (ref.placing === 1 && !firstPlaceRefByYear.has(ref.year)) {
+      firstPlaceRefByYear.set(ref.year, ref)
+    }
+  }
+
+  const baseUrl = params.referenceBucketPublicUrlBase.replace(/\/+$/, '')
+  const priorWins = sortPastWinsAscending(
+    params.pastWins.filter((w) => w.year < params.competition.year)
+  )
+  const champions: RevealHallOfFameChampion[] = priorWins.map((w) => {
+    const refWinner = firstPlaceRefByYear.get(w.year) ?? null
+    return {
+      year: w.year,
+      peelerId: w.peeler_id,
+      peelerName:
+        w.peeler_name ?? peelerNameById.get(w.peeler_id) ?? 'Champion',
+      referencePrawnLabel: refWinner ? refWinner.label : null,
+      referenceImageUrl:
+        refWinner && baseUrl ? `${baseUrl}/${refWinner.imageFilename}` : null,
+    }
+  })
+
+  // Disqualified prawns for Hall of Shame
+  const disqualifiedPrawns: RevealDisqualifiedPrawn[] =
+    params.results.disqualifiedPrawns.map((row) => {
+      const p = prawnById.get(row.prawnId)
+      return {
+        prawnId: row.prawnId,
+        label: row.label,
+        peelerId: row.peelerId,
+        peelerName: row.peelerName,
+        finalScore: row.finalScore,
+        media: p?.media ?? [],
+      }
+    })
+
+  // Ranked prawns ordered last-to-first (descending place number)
+  const rankedRowsLastToFirst = [...params.results.rankedPrawns].sort(
+    (a, b) => b.place - a.place
+  )
+  const totalRanked = params.results.rankedPrawns.length
+  const podiumSize = computePodiumSize(totalRanked)
+
+  const buildPlaceEntry = (row: RankedPrawnRow): RevealPlaceEntry => {
+    const ordinalPlace = formatOrdinal(row.place)
+    const isPodium = row.place <= podiumSize
+    const targetClipSeconds = isPodium
+      ? computeTargetClipSeconds(row.place)
+      : null
+    const prawnObj = prawnById.get(row.prawnId)
+    const media = prawnObj?.media ?? []
+    const pastWinFlair = computePeelerPastWinFlair({
+      peelerId: row.peelerId,
+      competitionYear: params.competition.year,
+      pastWins: params.pastWins,
+    })
+
+    // Visible comments from counted human judges in stable judge order
+    const visibleJudgeComments: {
+      judgeId: string
+      judgeName: string
+      nominatorName: string | null
+      isBonus: boolean
+      comment: string
+      isTopPick: boolean
+    }[] = []
+
+    for (const j of countedHumanJudges) {
+      const c = params.comments.find(
+        (item) =>
+          item.judge_id === j.id &&
+          item.prawn_id === row.prawnId &&
+          !item.hidden_in_reveal &&
+          item.comment.trim().length > 0
+      )
+      if (c) {
+        visibleJudgeComments.push({
+          judgeId: j.id,
+          judgeName: j.name,
+          nominatorName:
+            j.nominator_name ??
+            (j.nominator_peeler_id
+              ? (peelerNameById.get(j.nominator_peeler_id) ?? null)
+              : null),
+          isBonus: j.nominator_peeler_id === null,
+          comment: c.comment.trim(),
+          isTopPick: j.top_pick_prawn_id === row.prawnId,
+        })
+      }
+    }
+
+    const aiCommentText =
+      params.activeAiVerdict?.comments
+        .find((c) => c.prawn_id === row.prawnId)
+        ?.comment?.trim() ?? ''
+
+    const placePrefix = `place-${row.place}`
+    const beats: RevealPlaceBeat[] = []
+
+    // 1. Teaser
+    const teaserBeatKey = `${placePrefix}/teaser`
+    const teaserSourceFp = computeDeterministicHash({
+      beatKey: teaserBeatKey,
+      place: row.place,
+      totalRanked,
+      prawnId: row.prawnId,
+      prawnLabel: row.label,
+      finalScore: row.finalScore,
+      settledByTiebreak: row.settledByTiebreak,
+      comments: visibleJudgeComments.map((c) => ({
+        j: c.judgeName,
+        t: c.comment,
+      })),
+      aiComment: aiCommentText,
+    })
+    beats.push({
+      kind: 'teaser',
+      beatKey: teaserBeatKey,
+      sourceFingerprint: teaserSourceFp,
+      defaultText:
+        row.place === totalRanked
+          ? `Starting our countdown in ${ordinalPlace} place (${totalRanked} of ${totalRanked})… step forward, Prawn ${row.label}!`
+          : `Next up, in ${ordinalPlace} place… let's take a look at Prawn ${row.label}!`,
+      place: row.place,
+      ordinalPlace,
+      prawnLabel: row.label,
+    })
+
+    // 2. Media
+    const mediaBeatKey = `${placePrefix}/media`
+    beats.push({
+      kind: 'media',
+      beatKey: mediaBeatKey,
+      sourceFingerprint: computeDeterministicHash({
+        beatKey: mediaBeatKey,
+        prawnId: row.prawnId,
+        prawnLabel: row.label,
+        mediaIds: media.map((m) => m.id),
+      }),
+      defaultText: `Behold Prawn ${row.label} on the plate!`,
+      prawnId: row.prawnId,
+      prawnLabel: row.label,
+      media,
+    })
+
+    // 3. Judge comments one at a time
+    for (const jc of visibleJudgeComments) {
+      const commentBeatKey = `${placePrefix}/comment-${jc.judgeId}`
+      beats.push({
+        kind: 'judgeComment',
+        beatKey: commentBeatKey,
+        sourceFingerprint: computeDeterministicHash({
+          beatKey: commentBeatKey,
+          judgeId: jc.judgeId,
+          judgeName: jc.judgeName,
+          comment: jc.comment,
+          isTopPick: jc.isTopPick,
+        }),
+        defaultText: `${jc.judgeName} says: "${jc.comment}"`,
+        judgeId: jc.judgeId,
+        judgeName: jc.judgeName,
+        nominatorName: jc.nominatorName,
+        isBonus: jc.isBonus,
+        comment: jc.comment,
+        isTopPick: jc.isTopPick,
+      })
+    }
+
+    // 4. Robo-Prawn comment (only when an active AI Verdict exists)
+    if (params.activeAiVerdict && aiCommentText) {
+      const roboBeatKey = `${placePrefix}/robo`
+      beats.push({
+        kind: 'roboComment',
+        beatKey: roboBeatKey,
+        sourceFingerprint: computeDeterministicHash({
+          beatKey: roboBeatKey,
+          verdictId: params.activeAiVerdict.id,
+          modelId: params.activeAiVerdict.model_id,
+          comment: aiCommentText,
+          counted: params.competition.aiJudgeCountInResults,
+        }),
+        defaultText: `Judge Robo-Prawn chimes in: "${aiCommentText}"`,
+        modelId: params.activeAiVerdict.model_id,
+        comment: aiCommentText,
+        countedInResults: params.competition.aiJudgeCountInResults,
+        isTopPick: params.activeAiVerdict.top_pick_prawn_id === row.prawnId,
+      })
+    }
+
+    // 5. Scores (Olympic-style Judge Totals then Final Score)
+    const scoresBeatKey = `${placePrefix}/scores`
+    const judgeTotalsList = params.results.countedJudges.map((cj) => {
+      const humanJudge = countedHumanJudges.find((hj) => hj.id === cj.id)
+      const isTopPick = cj.isAiJudge
+        ? params.activeAiVerdict?.top_pick_prawn_id === row.prawnId
+        : humanJudge?.top_pick_prawn_id === row.prawnId
+      return {
+        judgeId: cj.id,
+        judgeName: cj.name,
+        total: row.judgeTotals[cj.id] ?? null,
+        isTopPick,
+        isAiJudge: Boolean(cj.isAiJudge),
+      }
+    })
+    beats.push({
+      kind: 'scores',
+      beatKey: scoresBeatKey,
+      sourceFingerprint: computeDeterministicHash({
+        beatKey: scoresBeatKey,
+        judgeTotals: judgeTotalsList,
+        finalScore: row.finalScore,
+        topPickCount: row.topPickCount,
+        settledByTiebreak: row.settledByTiebreak,
+      }),
+      defaultText:
+        row.finalScore !== null
+          ? `Prawn ${row.label} locks in a Final Score of ${row.finalScore.toFixed(2)}${row.settledByTiebreak ? ' — decided by a dramatic Host Tie-break!' : '!'}`
+          : `Scores are in for Prawn ${row.label}!`,
+      judgeTotals: judgeTotalsList,
+      finalScore: row.finalScore,
+      topPickCount: row.topPickCount,
+      settledByTiebreak: row.settledByTiebreak,
+    })
+
+    // 6. Unmask (and 7. Name card on podium)
+    const unmaskBeatKey = `${placePrefix}/unmask`
+    const unmaskSourceFp = computeDeterministicHash({
+      beatKey: unmaskBeatKey,
+      place: row.place,
+      prawnId: row.prawnId,
+      prawnLabel: row.label,
+      peelerId: row.peelerId,
+      peelerName: row.peelerName,
+      finalScore: row.finalScore,
+      pastWinFlair,
+      isPodium,
+      targetClipSeconds,
+    })
+    beats.push({
+      kind: 'unmask',
+      beatKey: unmaskBeatKey,
+      sourceFingerprint: unmaskSourceFp,
+      defaultText:
+        row.place === 1
+          ? `And your ${params.competition.year} Prawn Peeling Champion — peeling Prawn ${row.label} — is ${row.peelerName}!`
+          : `Prawn ${row.label} in ${ordinalPlace} place was peeled by… ${row.peelerName}!`,
+      place: row.place,
+      ordinalPlace,
+      prawnId: row.prawnId,
+      prawnLabel: row.label,
+      peelerId: row.peelerId,
+      peelerName: row.peelerName,
+      finalScore: row.finalScore,
+      pastWinFlair,
+      isPodium,
+      targetClipSeconds,
+    })
+
+    if (isPodium) {
+      const nameCardBeatKey = `${placePrefix}/nameCard`
+      beats.push({
+        kind: 'nameCard',
+        beatKey: nameCardBeatKey,
+        sourceFingerprint: computeDeterministicHash({
+          beatKey: nameCardBeatKey,
+          place: row.place,
+          prawnId: row.prawnId,
+          prawnLabel: row.label,
+          peelerId: row.peelerId,
+          peelerName: row.peelerName,
+          finalScore: row.finalScore,
+          pastWinFlair,
+        }),
+        defaultText: `${ordinalPlace} place: ${row.peelerName} (Prawn ${row.label})!`,
+        place: row.place,
+        ordinalPlace,
+        prawnId: row.prawnId,
+        prawnLabel: row.label,
+        peelerId: row.peelerId,
+        peelerName: row.peelerName,
+        finalScore: row.finalScore,
+        pastWinFlair,
+      })
+    }
+
+    const clipSourceFingerprint = isPodium
+      ? computeDeterministicHash({
+          place: row.place,
+          prawnId: row.prawnId,
+          prawnLabel: row.label,
+          peelerName: row.peelerName,
+          targetClipSeconds,
+          firstMediaPath: media[0]?.storage_path ?? null,
+        })
+      : null
+
+    return {
+      place: row.place,
+      ordinalPlace,
+      prawnId: row.prawnId,
+      prawnLabel: row.label,
+      peelerId: row.peelerId,
+      peelerName: row.peelerName,
+      finalScore: row.finalScore,
+      topPickCount: row.topPickCount,
+      settledByTiebreak: row.settledByTiebreak,
+      isPodium,
+      targetClipSeconds,
+      clipSourceFingerprint,
+      pastWinFlair,
+      media,
+      beats,
+    }
+  }
+
+  const allPlacesLastToFirst = rankedRowsLastToFirst.map(buildPlaceEntry)
+  const countdownPlaces = allPlacesLastToFirst.filter((p) => !p.isPodium)
+  const podiumPlaces = allPlacesLastToFirst.filter((p) => p.isPodium)
+
+  const segments: RevealSegment[] = []
+
+  // 1. Intro
+  const introSourceFp = computeDeterministicHash({
+    segment: 'intro',
+    competitionDisplayName,
+    year: params.competition.year,
+    prawnCount: params.prawns.length,
+    judgesRollCall,
+    aiVerdictId: params.activeAiVerdict?.id ?? null,
+    aiOverallCommentary: params.activeAiVerdict?.overall_commentary ?? null,
+    aiCounted: params.competition.aiJudgeCountInResults,
+  })
+  segments.push({
+    kind: 'intro',
+    beatKey: 'intro',
+    sourceFingerprint: introSourceFp,
+    defaultText: `Welcome to the official Reveal of the ${competitionDisplayName}! ${params.prawns.length} prawns entered, ${judgesRollCall.length} judges deliberated — let's find out who takes the crown!`,
+    competitionName: params.competition.name,
+    competitionDisplayName,
+    year: params.competition.year,
+    welcomeBannerUrl: params.competition.welcomeBannerUrl,
+    prawnCount: params.prawns.length,
+    judgesRollCall,
+    aiJudgeSummary: params.activeAiVerdict
+      ? {
+          modelId: params.activeAiVerdict.model_id,
+          overallCommentary: params.activeAiVerdict.overall_commentary,
+          countedInResults: params.competition.aiJudgeCountInResults,
+        }
+      : null,
+  })
+
+  // 2. Hall of Fame
+  const hofSourceFp = computeDeterministicHash({
+    segment: 'hallOfFame',
+    champions: champions.map((c) => ({
+      year: c.year,
+      peelerId: c.peelerId,
+      peelerName: c.peelerName,
+      ref: c.referencePrawnLabel,
+    })),
+  })
+  segments.push({
+    kind: 'hallOfFame',
+    beatKey: 'hallOfFame',
+    sourceFingerprint: hofSourceFp,
+    defaultText:
+      champions.length > 0
+        ? `First, let's salute the legends in our Prawn Peeling Hall of Fame!`
+        : `Tonight we make history with a brand-new chapter in the Prawn Peeling Hall of Fame!`,
+    champions,
+  })
+
+  // 3. Hall of Shame (omitted if no Disqualified prawns)
+  if (disqualifiedPrawns.length > 0) {
+    const hosSourceFp = computeDeterministicHash({
+      segment: 'hallOfShame',
+      dq: disqualifiedPrawns.map((d) => ({
+        prawnId: d.prawnId,
+        label: d.label,
+        peelerName: d.peelerName,
+      })),
+    })
+    segments.push({
+      kind: 'hallOfShame',
+      beatKey: 'hallOfShame',
+      sourceFingerprint: hosSourceFp,
+      defaultText: `Before the official countdown begins… a moment of silence for our Hall of Shame disqualifications!`,
+      disqualifiedPrawns,
+    })
+  }
+
+  // 4. Countdown (last place -> 4th place)
+  segments.push({
+    kind: 'countdown',
+    places: countdownPlaces,
+  })
+
+  // 5. Podium (3rd -> 1st)
+  segments.push({
+    kind: 'podium',
+    places: podiumPlaces,
+  })
+
+  // 6. Finale
+  const firstPlaceEntry =
+    podiumPlaces.find((p) => p.place === 1) ??
+    allPlacesLastToFirst.find((p) => p.place === 1) ??
+    null
+  const finaleSourceFp = computeDeterministicHash({
+    segment: 'finale',
+    ranking: params.results.rankedPrawns.map((r) => ({
+      place: r.place,
+      prawnId: r.prawnId,
+      peelerId: r.peelerId,
+      peelerName: r.peelerName,
+      finalScore: r.finalScore,
+      settledByTiebreak: r.settledByTiebreak,
+    })),
+  })
+  segments.push({
+    kind: 'finale',
+    beatKey: 'finale',
+    sourceFingerprint: finaleSourceFp,
+    defaultText: firstPlaceEntry
+      ? `All hail ${firstPlaceEntry.peelerName}, our ${params.competition.year} Prawn Peeling Champion! 🦐👑`
+      : `That concludes the ${competitionDisplayName}!`,
+    rankedPrawns: params.results.rankedPrawns,
+    winner: firstPlaceEntry
+      ? {
+          prawnId: firstPlaceEntry.prawnId,
+          prawnLabel: firstPlaceEntry.prawnLabel,
+          peelerId: firstPlaceEntry.peelerId,
+          peelerName: firstPlaceEntry.peelerName,
+          finalScore: firstPlaceEntry.finalScore,
+          pastWinFlair: firstPlaceEntry.pastWinFlair,
+        }
+      : null,
+  })
+
+  // Flatten all interactive beats for linear navigation & segment jumping
+  const flatBeats: RevealFlatBeat[] = []
+  for (const seg of segments) {
+    if (seg.kind === 'intro') {
+      flatBeats.push({
+        index: flatBeats.length,
+        segmentKind: 'intro',
+        segmentLabel: 'Intro',
+        beatKey: seg.beatKey,
+        sourceFingerprint: seg.sourceFingerprint,
+        defaultText: seg.defaultText,
+        segment: seg,
+      })
+    } else if (seg.kind === 'hallOfFame') {
+      flatBeats.push({
+        index: flatBeats.length,
+        segmentKind: 'hallOfFame',
+        segmentLabel: 'Hall of Fame',
+        beatKey: seg.beatKey,
+        sourceFingerprint: seg.sourceFingerprint,
+        defaultText: seg.defaultText,
+        segment: seg,
+      })
+    } else if (seg.kind === 'hallOfShame') {
+      flatBeats.push({
+        index: flatBeats.length,
+        segmentKind: 'hallOfShame',
+        segmentLabel: 'Hall of Shame',
+        beatKey: seg.beatKey,
+        sourceFingerprint: seg.sourceFingerprint,
+        defaultText: seg.defaultText,
+        segment: seg,
+      })
+    } else if (seg.kind === 'countdown' || seg.kind === 'podium') {
+      for (const placeEntry of seg.places) {
+        const segLabel =
+          seg.kind === 'podium'
+            ? `Podium · ${placeEntry.ordinalPlace}`
+            : `Countdown · ${placeEntry.ordinalPlace}`
+        for (const pb of placeEntry.beats) {
+          flatBeats.push({
+            index: flatBeats.length,
+            segmentKind: seg.kind,
+            segmentLabel: segLabel,
+            beatKey: pb.beatKey,
+            sourceFingerprint: pb.sourceFingerprint,
+            defaultText: pb.defaultText,
+            place: placeEntry.place,
+            prawnId: placeEntry.prawnId,
+            segment: seg,
+            placeEntry,
+            placeBeat: pb,
+          })
+        }
+      }
+    } else if (seg.kind === 'finale') {
+      flatBeats.push({
+        index: flatBeats.length,
+        segmentKind: 'finale',
+        segmentLabel: 'Finale',
+        beatKey: seg.beatKey,
+        sourceFingerprint: seg.sourceFingerprint,
+        defaultText: seg.defaultText,
+        segment: seg,
+      })
+    }
+  }
+
+  const planFingerprint = computeDeterministicHash({
+    beats: flatBeats.map((b) => ({
+      k: b.beatKey,
+      fp: b.sourceFingerprint,
+    })),
+    clips: podiumPlaces.map((p) => ({
+      place: p.place,
+      fp: p.clipSourceFingerprint,
+    })),
+  })
+
+  return {
+    competitionId: params.competition.id,
+    competitionYear: params.competition.year,
+    competitionDisplayName,
+    podiumSize,
+    segments,
+    flatBeats,
+    planFingerprint,
+  }
+}

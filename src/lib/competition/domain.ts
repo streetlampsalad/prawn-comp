@@ -131,6 +131,7 @@ export interface PrawnCommentRecord {
   prawn_id: string
   comment: string
   judge_id?: string
+  hidden_in_reveal?: boolean
 }
 
 export type JudgeStatusKind = 'not_opened' | 'in_progress' | 'submitted'

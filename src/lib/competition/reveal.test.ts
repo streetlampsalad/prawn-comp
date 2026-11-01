@@ -1,0 +1,506 @@
+import { describe, expect, it } from 'vitest'
+import { calculateCompetitionResults } from './domain'
+import { buildRevealPlan, canCreateReveal } from './reveal'
+import { deriveReferencePrawns } from '@/lib/gemini/calibration'
+
+describe('canCreateReveal (Issue #58)', () => {
+  it('allows creating a Reveal only when the competition is Closed, has ranked prawns, and has no unsettled Shared Place', () => {
+    expect(
+      canCreateReveal({
+        stage: 'setup',
+        hasUnsettledSharedPlace: false,
+        rankedPrawnCount: 4,
+      })
+    ).toEqual({
+      allowed: false,
+      reason: 'Close the Competition first before creating the Reveal.',
+    })
+
+    expect(
+      canCreateReveal({
+        stage: 'judging',
+        hasUnsettledSharedPlace: false,
+        rankedPrawnCount: 4,
+      })
+    ).toEqual({
+      allowed: false,
+      reason: 'Close the Competition first before creating the Reveal.',
+    })
+
+    expect(
+      canCreateReveal({
+        stage: 'closed',
+        hasUnsettledSharedPlace: true,
+        rankedPrawnCount: 4,
+      })
+    ).toEqual({
+      allowed: false,
+      reason:
+        'Settle every Shared Place with a Host Tie-break before creating the Reveal.',
+    })
+
+    expect(
+      canCreateReveal({
+        stage: 'closed',
+        hasUnsettledSharedPlace: false,
+        rankedPrawnCount: 0,
+      })
+    ).toEqual({
+      allowed: false,
+      reason: 'At least one ranked prawn is needed to create the Reveal.',
+    })
+
+    expect(
+      canCreateReveal({
+        stage: 'closed',
+        hasUnsettledSharedPlace: false,
+        rankedPrawnCount: 4,
+      })
+    ).toEqual({ allowed: true })
+  })
+})
+
+describe('buildRevealPlan (Issue #58)', () => {
+  const criteria = [
+    { id: 'c1', weight: 1 },
+    { id: 'c2', weight: 1 },
+  ]
+
+  const baseJudges = [
+    {
+      id: 'j1',
+      name: 'Aunty Sue',
+      nominator_peeler_id: 'pe1',
+      nominator_name: 'Dave',
+      submitted_at: '2026-12-25T05:00:00Z',
+      excluded: false,
+      entered_by_host: false,
+      top_pick_prawn_id: 'p1',
+    },
+    {
+      id: 'j2',
+      name: 'Grandpa Bob',
+      nominator_peeler_id: null,
+      nominator_name: null,
+      submitted_at: '2026-12-25T05:05:00Z',
+      excluded: false,
+      entered_by_host: true,
+      top_pick_prawn_id: 'p1',
+    },
+    {
+      id: 'j3-excl',
+      name: 'Rigged Uncle',
+      nominator_peeler_id: 'pe4',
+      nominator_name: 'Sam',
+      submitted_at: '2026-12-25T05:10:00Z',
+      excluded: true,
+      entered_by_host: false,
+      top_pick_prawn_id: 'p4',
+    },
+  ]
+
+  const fivePrawns = [
+    {
+      id: 'p1',
+      label: 'A',
+      peeler_id: 'pe1',
+      peeler_name: 'Dave',
+      disqualified: false,
+      tiebreak_position: null,
+      media: [
+        {
+          id: 'm1',
+          storage_path: 'c1/p1/img.jpg',
+          kind: 'photo' as const,
+          mime_type: 'image/jpeg',
+          caption: 'Clean tail',
+          sort_order: 0,
+          signed_url: 'https://example.com/p1.jpg',
+        },
+      ],
+    },
+    {
+      id: 'p2',
+      label: 'B',
+      peeler_id: 'pe2',
+      peeler_name: 'Kate',
+      disqualified: false,
+      tiebreak_position: 1,
+      media: [],
+    },
+    {
+      id: 'p3',
+      label: 'C',
+      peeler_id: 'pe3',
+      peeler_name: 'Mum',
+      disqualified: false,
+      tiebreak_position: 2,
+      media: [],
+    },
+    {
+      id: 'p4',
+      label: 'D',
+      peeler_id: 'pe4',
+      peeler_name: 'Sam',
+      disqualified: false,
+      tiebreak_position: null,
+      media: [],
+    },
+    {
+      id: 'p5-dq',
+      label: 'E',
+      peeler_id: 'pe5',
+      peeler_name: 'Cheater Tom',
+      disqualified: true,
+      tiebreak_position: null,
+      media: [],
+    },
+  ]
+
+  // Scores:
+  // p1 (A): j1=20, j2=20 -> 20.0 (1st)
+  // p2 (B): j1=16, j2=16 -> 16.0 (tied with p3, settled by tiebreak_position=1 -> 2nd)
+  // p3 (C): j1=16, j2=16 -> 16.0 (settled by tiebreak_position=2 -> 3rd)
+  // p4 (D): j1=10, j2=12 -> 11.0 (4th)
+  // p5-dq (E): disqualified -> Hall of Shame
+  const baseScores = [
+    { judge_id: 'j1', prawn_id: 'p1', criterion_id: 'c1', value: 10 },
+    { judge_id: 'j1', prawn_id: 'p1', criterion_id: 'c2', value: 10 },
+    { judge_id: 'j2', prawn_id: 'p1', criterion_id: 'c1', value: 10 },
+    { judge_id: 'j2', prawn_id: 'p1', criterion_id: 'c2', value: 10 },
+
+    { judge_id: 'j1', prawn_id: 'p2', criterion_id: 'c1', value: 8 },
+    { judge_id: 'j1', prawn_id: 'p2', criterion_id: 'c2', value: 8 },
+    { judge_id: 'j2', prawn_id: 'p2', criterion_id: 'c1', value: 8 },
+    { judge_id: 'j2', prawn_id: 'p2', criterion_id: 'c2', value: 8 },
+
+    { judge_id: 'j1', prawn_id: 'p3', criterion_id: 'c1', value: 8 },
+    { judge_id: 'j1', prawn_id: 'p3', criterion_id: 'c2', value: 8 },
+    { judge_id: 'j2', prawn_id: 'p3', criterion_id: 'c1', value: 8 },
+    { judge_id: 'j2', prawn_id: 'p3', criterion_id: 'c2', value: 8 },
+
+    { judge_id: 'j1', prawn_id: 'p4', criterion_id: 'c1', value: 5 },
+    { judge_id: 'j1', prawn_id: 'p4', criterion_id: 'c2', value: 5 },
+    { judge_id: 'j2', prawn_id: 'p4', criterion_id: 'c1', value: 6 },
+    { judge_id: 'j2', prawn_id: 'p4', criterion_id: 'c2', value: 6 },
+
+    { judge_id: 'j3-excl', prawn_id: 'p4', criterion_id: 'c1', value: 10 },
+    { judge_id: 'j3-excl', prawn_id: 'p4', criterion_id: 'c2', value: 10 },
+  ]
+
+  const baseComments = [
+    {
+      judge_id: 'j1',
+      prawn_id: 'p4',
+      comment: 'Looks like it lost a fight with a lawnmower',
+      hidden_in_reveal: false,
+    },
+    {
+      judge_id: 'j2',
+      prawn_id: 'p4',
+      comment: 'Too mean to show on TV',
+      hidden_in_reveal: true,
+    },
+    {
+      judge_id: 'j3-excl',
+      prawn_id: 'p4',
+      comment: 'Best prawn ever from excluded judge',
+      hidden_in_reveal: false,
+    },
+    {
+      judge_id: 'j1',
+      prawn_id: 'p1',
+      comment: 'Absolute work of art!',
+      hidden_in_reveal: false,
+    },
+  ]
+
+  const pastWins = [
+    { id: 'w1', peeler_id: 'pe1', peeler_name: 'Dave', year: 2023 },
+    { id: 'w2', peeler_id: 'pe1', peeler_name: 'Dave', year: 2025 },
+    // Current competition year (2026) recorded early must be excluded!
+    { id: 'w3', peeler_id: 'pe1', peeler_name: 'Dave', year: 2026 },
+    // Older pre-reference year (2019) has no Reference Prawn photo
+    { id: 'w0', peeler_id: 'pe2', peeler_name: 'Kate', year: 2019 },
+  ]
+
+  it('builds segments in order (intro -> hallOfFame -> hallOfFame/Shame -> countdown last..4th -> podium 3rd..1st -> finale) with exact filtering and Past Win flair', () => {
+    const results = calculateCompetitionResults({
+      prawns: fivePrawns,
+      criteria,
+      judges: baseJudges,
+      scores: baseScores,
+      countedAiVerdict: null,
+    })
+
+    const referencePrawns = deriveReferencePrawns()
+
+    const plan = buildRevealPlan({
+      competition: {
+        id: 'comp-2026',
+        name: '2026 Bares Family Prawn Peeling Competition',
+        year: 2026,
+        welcomeBannerUrl: 'https://example.com/banner.jpg',
+        aiJudgeCountInResults: false,
+      },
+      results,
+      prawns: fivePrawns,
+      judges: baseJudges,
+      comments: baseComments,
+      activeAiVerdict: {
+        id: 'ai-v1',
+        model_id: 'gemini-3.8-flash',
+        overall_commentary: 'What a thrilling year of prawn peeling!',
+        top_pick_prawn_id: 'p1',
+        comments: [
+          { prawn_id: 'p4', comment: 'Beep boop, Prawn D had a rough day!' },
+          { prawn_id: 'p1', comment: 'Supreme shell removal!' },
+        ],
+      },
+      pastWins,
+      referencePrawns,
+      referenceBucketPublicUrlBase:
+        'https://proj.supabase.co/storage/v1/object/public/reference-prawns',
+    })
+
+    expect(plan.segments.map((s) => s.kind)).toEqual([
+      'intro',
+      'hallOfFame',
+      'hallOfShame',
+      'countdown',
+      'podium',
+      'finale',
+    ])
+
+    // Intro checks: judge roll call includes counted judges with nominator or Bonus Judge, excluding excluded judges
+    const intro = plan.segments.find((s) => s.kind === 'intro')!
+    expect(intro.kind === 'intro' && intro.judgesRollCall).toEqual([
+      {
+        id: 'j1',
+        name: 'Aunty Sue',
+        nominatorName: 'Dave',
+        isBonus: false,
+      },
+      {
+        id: 'j2',
+        name: 'Grandpa Bob',
+        nominatorName: null,
+        isBonus: true,
+      },
+    ])
+
+    // Hall of Fame checks: excludes 2026, sorted ascending (2019, 2023, 2025), pairs 2023 -> 2023-C.jpg and 2025 -> 2025-A.jpg, 2019 -> null
+    const hof = plan.segments.find((s) => s.kind === 'hallOfFame')!
+    expect(hof.kind === 'hallOfFame' && hof.champions).toEqual([
+      {
+        year: 2019,
+        peelerId: 'pe2',
+        peelerName: 'Kate',
+        referencePrawnLabel: null,
+        referenceImageUrl: null,
+      },
+      {
+        year: 2023,
+        peelerId: 'pe1',
+        peelerName: 'Dave',
+        referencePrawnLabel: 'C',
+        referenceImageUrl:
+          'https://proj.supabase.co/storage/v1/object/public/reference-prawns/2023-C.jpg',
+      },
+      {
+        year: 2025,
+        peelerId: 'pe1',
+        peelerName: 'Dave',
+        referencePrawnLabel: 'A',
+        referenceImageUrl:
+          'https://proj.supabase.co/storage/v1/object/public/reference-prawns/2025-A.jpg',
+      },
+    ])
+
+    // Hall of Shame checks: includes p5-dq
+    const hos = plan.segments.find((s) => s.kind === 'hallOfShame')!
+    expect(
+      hos.kind === 'hallOfShame' && hos.disqualifiedPrawns.map((p) => p.prawnId)
+    ).toEqual(['p5-dq'])
+
+    // Countdown checks: 4th place only (since 3rd, 2nd, 1st are on podium)
+    const countdown = plan.segments.find((s) => s.kind === 'countdown')!
+    expect(
+      countdown.kind === 'countdown' && countdown.places.map((p) => p.place)
+    ).toEqual([4])
+
+    const place4 = countdown.kind === 'countdown' ? countdown.places[0] : null!
+    // Beats for place 4: teaser, media, judgeComment (only j1; j2 is hidden, j3-excl is excluded), roboComment, scores, unmask
+    expect(place4.beats.map((b) => b.kind)).toEqual([
+      'teaser',
+      'media',
+      'judgeComment',
+      'roboComment',
+      'scores',
+      'unmask',
+    ])
+    const p4CommentBeats = place4.beats.filter((b) => b.kind === 'judgeComment')
+    expect(p4CommentBeats).toHaveLength(1)
+    expect(
+      p4CommentBeats[0].kind === 'judgeComment' && p4CommentBeats[0].judgeName
+    ).toBe('Aunty Sue')
+
+    const p4RoboBeat = place4.beats.find((b) => b.kind === 'roboComment')!
+    expect(
+      p4RoboBeat.kind === 'roboComment' && p4RoboBeat.countedInResults
+    ).toBe(false)
+
+    // Podium checks: 3rd (p3), 2nd (p2), 1st (p1)
+    const podium = plan.segments.find((s) => s.kind === 'podium')!
+    expect(
+      podium.kind === 'podium' &&
+        podium.places.map((p) => ({
+          place: p.place,
+          prawnId: p.prawnId,
+          settledByTiebreak: p.settledByTiebreak,
+          targetClipSeconds: p.targetClipSeconds,
+        }))
+    ).toEqual([
+      {
+        place: 3,
+        prawnId: 'p3',
+        settledByTiebreak: true,
+        targetClipSeconds: 10,
+      },
+      {
+        place: 2,
+        prawnId: 'p2',
+        settledByTiebreak: true,
+        targetClipSeconds: 20,
+      },
+      {
+        place: 1,
+        prawnId: 'p1',
+        settledByTiebreak: false,
+        targetClipSeconds: 30,
+      },
+    ])
+
+    // 1st place Dave has Past Wins in 2023 and 2025 (2026 excluded) -> 2x champion, defending champion
+    const place1 = podium.kind === 'podium' ? podium.places[2] : null!
+    expect(place1.pastWinFlair).toEqual({
+      winCount: 2,
+      years: [2023, 2025],
+      isDefendingChampion: true,
+      badgeText: '🏆 2× Champion (2023, 2025) · Defending Champion',
+    })
+    // Podium unmask is followed by nameCard
+    expect(place1.beats.map((b) => b.kind)).toEqual([
+      'teaser',
+      'media',
+      'judgeComment',
+      'roboComment',
+      'scores',
+      'unmask',
+      'nameCard',
+    ])
+  })
+
+  it('omits Hall of Shame when no prawns are Disqualified, omits roboComment when no AI Verdict is active, and shrinks podium for 1-3 prawns', () => {
+    const threePrawns = fivePrawns.slice(0, 3)
+    const results = calculateCompetitionResults({
+      prawns: threePrawns,
+      criteria,
+      judges: baseJudges.slice(0, 2),
+      scores: baseScores,
+      countedAiVerdict: null,
+    })
+
+    const plan = buildRevealPlan({
+      competition: {
+        id: 'comp-small',
+        name: 'Small Comp',
+        year: 2026,
+        welcomeBannerUrl: null,
+        aiJudgeCountInResults: false,
+      },
+      results,
+      prawns: threePrawns,
+      judges: baseJudges.slice(0, 2),
+      comments: [],
+      activeAiVerdict: null,
+      pastWins: [],
+      referencePrawns: [],
+      referenceBucketPublicUrlBase: '',
+    })
+
+    // No hallOfShame
+    expect(plan.segments.map((s) => s.kind)).toEqual([
+      'intro',
+      'hallOfFame',
+      'countdown',
+      'podium',
+      'finale',
+    ])
+
+    // With 3 prawns: countdown has 3rd place, podium shrinks to top 2 (2nd and 1st)
+    const countdown = plan.segments.find((s) => s.kind === 'countdown')!
+    expect(
+      countdown.kind === 'countdown' && countdown.places.map((p) => p.place)
+    ).toEqual([3])
+
+    const podium = plan.segments.find((s) => s.kind === 'podium')!
+    expect(
+      podium.kind === 'podium' && podium.places.map((p) => p.place)
+    ).toEqual([2, 1])
+
+    // No roboComment beat when activeAiVerdict is null
+    for (const place of podium.kind === 'podium' ? podium.places : []) {
+      expect(place.beats.some((b) => b.kind === 'roboComment')).toBe(false)
+    }
+  })
+
+  it('produces a deterministic planFingerprint that changes when and only when content-affecting inputs change', () => {
+    const threePrawns = fivePrawns.slice(0, 3)
+    const results = calculateCompetitionResults({
+      prawns: threePrawns,
+      criteria,
+      judges: baseJudges.slice(0, 2),
+      scores: baseScores,
+      countedAiVerdict: null,
+    })
+
+    const baseInput = {
+      competition: {
+        id: 'comp-fp',
+        name: 'Fingerprint Comp',
+        year: 2026,
+        welcomeBannerUrl: 'https://example.com/signed-token-1',
+        aiJudgeCountInResults: false,
+      },
+      results,
+      prawns: threePrawns,
+      judges: baseJudges.slice(0, 2),
+      comments: baseComments,
+      activeAiVerdict: null,
+      pastWins,
+      referencePrawns: [],
+      referenceBucketPublicUrlBase: '',
+    }
+
+    const plan1 = buildRevealPlan(baseInput)
+    // Changing ephemeral signed URL does NOT change fingerprint
+    const planSame = buildRevealPlan({
+      ...baseInput,
+      competition: {
+        ...baseInput.competition,
+        welcomeBannerUrl: 'https://example.com/signed-token-2',
+      },
+    })
+    expect(plan1.planFingerprint).toBe(planSame.planFingerprint)
+
+    // Hiding a visible comment on a ranked prawn DOES change fingerprint
+    const planHiddenChanged = buildRevealPlan({
+      ...baseInput,
+      comments: baseComments.map((c) =>
+        c.prawn_id === 'p1' ? { ...c, hidden_in_reveal: true } : c
+      ),
+    })
+    expect(planHiddenChanged.planFingerprint).not.toBe(plan1.planFingerprint)
+  })
+})

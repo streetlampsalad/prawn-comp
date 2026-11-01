@@ -1,0 +1,1287 @@
+'use client'
+
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useTransition,
+} from 'react'
+import { flushSync } from 'react-dom'
+import Link from 'next/link'
+import { useRouter } from 'next/navigation'
+import { addPeelerPastWinAction } from '@/app/host/actions'
+import type {
+  ChampionPastWinStatus,
+  Competition,
+} from '@/lib/competition/domain'
+import type {
+  RevealClipRecord,
+  RevealFlatBeat,
+  RevealLineRecord,
+  RevealPlan,
+  RevealRecord,
+} from '@/lib/competition/reveal'
+
+function runWithViewTransition(update: () => void) {
+  if (typeof document === 'undefined') {
+    update()
+    return
+  }
+  const prefersReducedMotion = window.matchMedia?.(
+    '(prefers-reduced-motion: reduce)'
+  ).matches
+  const docWithVt = document as Document & {
+    startViewTransition?: (cb: () => void) => void
+  }
+  if (!prefersReducedMotion && typeof docWithVt.startViewTransition === 'function') {
+    docWithVt.startViewTransition(() => {
+      flushSync(() => {
+        update()
+      })
+    })
+  } else {
+    update()
+  }
+}
+
+function CountUpScore({
+  target,
+  beatKey,
+}: {
+  target: number | null
+  beatKey: string
+}) {
+  const [displayValue, setDisplayValue] = useState<number>(target ?? 0)
+
+  useEffect(() => {
+    if (target === null) return
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    if (prefersReducedMotion) {
+      setDisplayValue(target)
+      return
+    }
+    let frameId = 0
+    const startTime = performance.now()
+    const duration = 900
+    setDisplayValue(0)
+
+    const tick = (now: number) => {
+      const elapsed = now - startTime
+      const progress = Math.min(1, elapsed / duration)
+      const eased = 1 - Math.pow(1 - progress, 3)
+      setDisplayValue(target * eased)
+      if (progress < 1) {
+        frameId = requestAnimationFrame(tick)
+      } else {
+        setDisplayValue(target)
+      }
+    }
+
+    frameId = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(frameId)
+  }, [target, beatKey])
+
+  if (target === null) return <span>—</span>
+  return <span>{displayValue.toFixed(2)}</span>
+}
+
+function ConfettiShower() {
+  const pieces = useMemo(
+    () =>
+      Array.from({ length: 36 }, (_, i) => ({
+        id: i,
+        left: `${(i * 100) / 36}%`,
+        delay: `${(i % 9) * 0.14}s`,
+        duration: `${2.6 + (i % 5) * 0.35}s`,
+        emoji: i % 4 === 0 ? '🦐' : i % 4 === 1 ? '👑' : i % 4 === 2 ? '✨' : '🎉',
+      })),
+    []
+  )
+
+  return (
+    <div
+      aria-hidden="true"
+      className="pointer-events-none fixed inset-0 z-20 overflow-hidden motion-reduce:hidden"
+    >
+      {pieces.map((p) => (
+        <span
+          key={p.id}
+          style={{
+            left: p.left,
+            animationDelay: p.delay,
+            animationDuration: p.duration,
+          }}
+          className="absolute -top-8 animate-bounce text-2xl opacity-80"
+        >
+          {p.emoji}
+        </span>
+      ))}
+    </div>
+  )
+}
+
+export function RevealPlayerClient({
+  competition,
+  plan,
+  eligibility,
+  championPastWinStatus,
+  reveal,
+  revealLines,
+  revealClips,
+  initialPreviewOpen = false,
+}: {
+  competition: Competition
+  plan: RevealPlan
+  eligibility: { allowed: boolean; reason?: string }
+  championPastWinStatus: ChampionPastWinStatus
+  reveal: RevealRecord | null
+  revealLines: RevealLineRecord[]
+  revealClips: RevealClipRecord[]
+  initialPreviewOpen?: boolean
+}) {
+  const router = useRouter()
+  const stageContainerRef = useRef<HTMLDivElement | null>(null)
+  const [hasBegun, setHasBegun] = useState(initialPreviewOpen)
+  const [beatIndex, setBeatIndex] = useState(0)
+  const [jumpModalOpen, setJumpModalOpen] = useState(false)
+  const [previewOpen, setPreviewOpen] = useState(initialPreviewOpen)
+  const [ preloadStatus, setPreloadStatus ] = useState<{
+    loaded: number
+    total: number
+    ready: boolean
+  }>({ loaded: 0, total: 0, ready: false })
+  const [actionMessage, setActionMessage] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
+  const [isPending, startTransition] = useTransition()
+
+  const lineByBeatKey = useMemo(() => {
+    const map = new Map<string, RevealLineRecord>()
+    for (const l of revealLines) {
+      map.set(l.beat_key, l)
+    }
+    return map
+  }, [revealLines])
+
+  const clipByPlace = useMemo(() => {
+    const map = new Map<number, RevealClipRecord>()
+    for (const c of revealClips) {
+      map.set(c.place, c)
+    }
+    return map
+  }, [revealClips])
+
+  // Preload all image URLs used in the Reveal before starting
+  useEffect(() => {
+    const urls = new Set<string>()
+    for (const seg of plan.segments) {
+      if (seg.kind === 'intro' && seg.welcomeBannerUrl) {
+        urls.add(seg.welcomeBannerUrl)
+      } else if (seg.kind === 'hallOfFame') {
+        for (const ch of seg.champions) {
+          if (ch.referenceImageUrl) urls.add(ch.referenceImageUrl)
+        }
+      } else if (seg.kind === 'hallOfShame') {
+        for (const dq of seg.disqualifiedPrawns) {
+          for (const m of dq.media) {
+            if (m.kind === 'photo' && m.signed_url) urls.add(m.signed_url)
+          }
+        }
+      } else if (seg.kind === 'countdown' || seg.kind === 'podium') {
+        for (const pl of seg.places) {
+          for (const m of pl.media) {
+            if (m.kind === 'photo' && m.signed_url) urls.add(m.signed_url)
+          }
+        }
+      }
+    }
+
+    const urlList = Array.from(urls)
+    if (urlList.length === 0) {
+      setPreloadStatus({ loaded: 0, total: 0, ready: true })
+      return
+    }
+
+    let cancelled = false
+    let count = 0
+    setPreloadStatus({ loaded: 0, total: urlList.length, ready: false })
+
+    const markOne = () => {
+      if (cancelled) return
+      count += 1
+      setPreloadStatus({
+        loaded: count,
+        total: urlList.length,
+        ready: count >= urlList.length,
+      })
+    }
+
+    for (const url of urlList) {
+      const img = new Image()
+      img.onload = markOne
+      img.onerror = markOne
+      img.src = url
+    }
+
+    const fallbackTimer = setTimeout(() => {
+      if (!cancelled) {
+        setPreloadStatus((prev) => ({ ...prev, ready: true }))
+      }
+    }, 3500)
+
+    return () => {
+      cancelled = true
+      clearTimeout(fallbackTimer)
+    }
+  }, [plan])
+
+  const totalBeats = plan.flatBeats.length
+  const safeBeatIndex = Math.max(0, Math.min(beatIndex, totalBeats - 1))
+  const currentBeat: RevealFlatBeat | undefined = plan.flatBeats[safeBeatIndex]
+
+  const goNext = useCallback(() => {
+    if (safeBeatIndex >= totalBeats - 1) return
+    runWithViewTransition(() => {
+      setBeatIndex((prev) => Math.min(totalBeats - 1, prev + 1))
+    })
+  }, [safeBeatIndex, totalBeats])
+
+  const goPrev = useCallback(() => {
+    if (safeBeatIndex <= 0) return
+    runWithViewTransition(() => {
+      setBeatIndex((prev) => Math.max(0, prev - 1))
+    })
+  }, [safeBeatIndex])
+
+  const goToBeat = useCallback(
+    (idx: number) => {
+      const clamped = Math.max(0, Math.min(idx, totalBeats - 1))
+      runWithViewTransition(() => {
+        setBeatIndex(clamped)
+        setHasBegun(true)
+        setJumpModalOpen(false)
+      })
+    },
+    [totalBeats]
+  )
+
+  const toggleFullscreen = useCallback(async () => {
+    if (typeof document === 'undefined') return
+    try {
+      if (!document.fullscreenElement) {
+        await (stageContainerRef.current ?? document.documentElement).requestFullscreen()
+      } else {
+        await document.exitFullscreen()
+      }
+    } catch {
+      // Ignore fullscreen permission errors
+    }
+  }, [])
+
+  // Keyboard / presentation clicker controls
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return
+      }
+
+      if (
+        e.key === 'ArrowRight' ||
+        e.key === ' ' ||
+        e.key === 'PageDown'
+      ) {
+        e.preventDefault()
+        if (!hasBegun) {
+          runWithViewTransition(() => setHasBegun(true))
+        } else {
+          goNext()
+        }
+      } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+        e.preventDefault()
+        if (hasBegun) {
+          goPrev()
+        }
+      } else if (e.key === 'f' || e.key === 'F') {
+        e.preventDefault()
+        void toggleFullscreen()
+      } else if (e.key === 'g' || e.key === 'G') {
+        e.preventDefault()
+        setJumpModalOpen((prev) => !prev)
+      } else if (e.key === 'p' || e.key === 'P') {
+        e.preventDefault()
+        setPreviewOpen((prev) => !prev)
+      } else if (e.key === 'Escape') {
+        setJumpModalOpen(false)
+      }
+    }
+
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [hasBegun, goNext, goPrev, toggleFullscreen])
+
+  // Distinct segment jump targets
+  const segmentJumpTargets = useMemo(() => {
+    const targets: { label: string; beatIndex: number; beatKey: string }[] = []
+    const seenLabels = new Set<string>()
+    for (const beat of plan.flatBeats) {
+      if (!seenLabels.has(beat.segmentLabel)) {
+        seenLabels.add(beat.segmentLabel)
+        targets.push({
+          label: beat.segmentLabel,
+          beatIndex: beat.index,
+          beatKey: beat.beatKey,
+        })
+      }
+    }
+    return targets
+  }, [plan.flatBeats])
+
+  if (!eligibility.allowed) {
+    return (
+      <div className="flex min-h-dvh flex-col items-center justify-center bg-slate-950 p-6 text-center text-white">
+        <div className="max-w-lg space-y-4 rounded-3xl border border-amber-500/40 bg-slate-900 p-8 shadow-2xl">
+          <div className="text-5xl">🦐⚖️</div>
+          <h1 className="text-2xl font-bold text-amber-300">
+            The Reveal Cannot Start Yet
+          </h1>
+          <p className="text-sm text-slate-300">{eligibility.reason}</p>
+          <div className="pt-2">
+            <Link
+              href={`/host/competitions/${competition.id}`}
+              className="inline-flex items-center gap-2 rounded-xl bg-amber-500 px-5 py-2.5 text-sm font-bold text-slate-950 hover:bg-amber-400"
+            >
+              ← Return to Competition Dashboard
+            </Link>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  const activeLineText = currentBeat
+    ? (lineByBeatKey.get(currentBeat.beatKey)?.text ?? currentBeat.defaultText)
+    : ''
+
+  return (
+    <div
+      ref={stageContainerRef}
+      className="relative flex min-h-dvh w-full flex-col justify-between overflow-hidden bg-gradient-to-br from-slate-950 via-slate-900 to-amber-950 text-white select-none"
+    >
+      {/* Top Stage Bar */}
+      <header className="relative z-30 flex items-center justify-between gap-4 border-b border-white/10 bg-slate-950/70 px-6 py-3 backdrop-blur-md">
+        <div className="flex items-center gap-3">
+          <Link
+            href={`/host/competitions/${competition.id}`}
+            className="rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:bg-white/10 hover:text-white"
+          >
+            ← Host Dashboard
+          </Link>
+          <span className="text-sm font-bold tracking-wide text-amber-300">
+            🦐 {plan.competitionDisplayName} · THE REVEAL
+          </span>
+          {currentBeat && hasBegun ? (
+            <span className="rounded-full border border-amber-400/40 bg-amber-500/15 px-3 py-0.5 text-xs font-semibold text-amber-200">
+              {currentBeat.segmentLabel} ({safeBeatIndex + 1}/{totalBeats})
+            </span>
+          ) : null}
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setPreviewOpen((prev) => !prev)}
+            className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+              previewOpen
+                ? 'border-amber-400 bg-amber-500 text-slate-950'
+                : 'border-white/15 bg-white/5 text-slate-200 hover:bg-white/10'
+            }`}
+          >
+            {previewOpen ? 'Close Preview (P)' : 'Preview & Beats (P)'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setJumpModalOpen(true)}
+            className="rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-white/10"
+          >
+            Jump to Segment (G)
+          </button>
+          <button
+            type="button"
+            onClick={() => void toggleFullscreen()}
+            className="rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-white/10"
+          >
+            Fullscreen (F)
+          </button>
+        </div>
+      </header>
+
+      {/* Main 16:9 Stage Area */}
+      <div className="relative flex flex-1 items-center justify-center p-4 sm:p-8">
+        {!hasBegun ? (
+          /* Ready to Begin Screen */
+          <div className="mx-auto flex w-full max-w-4xl flex-col items-center justify-center rounded-3xl border border-amber-400/30 bg-slate-900/80 p-8 text-center shadow-2xl backdrop-blur-md sm:p-12">
+            {competition.welcome_banner_url ? (
+              <div className="mb-6 max-h-56 overflow-hidden rounded-2xl border border-amber-400/30 bg-slate-950">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={competition.welcome_banner_url}
+                  alt={plan.competitionDisplayName}
+                  className="mx-auto max-h-56 w-auto object-contain"
+                />
+              </div>
+            ) : (
+              <div className="mb-4 text-6xl">🦐🏆</div>
+            )}
+            <p className="text-xs font-bold tracking-widest text-amber-400 uppercase">
+              Official Winners Presentation
+            </p>
+            <h1 className="mt-2 text-3xl font-bold tracking-tight text-white sm:text-5xl">
+              {plan.competitionDisplayName}
+            </h1>
+            <p className="mt-3 max-w-xl text-sm text-slate-300 sm:text-base">
+              Gather the family in the lounge room, cast or screenshare this tab to the TV, and press{' '}
+              <kbd className="rounded border border-white/20 bg-white/10 px-2 py-0.5 font-mono text-xs">
+                Space
+              </kbd>{' '}
+              or{' '}
+              <kbd className="rounded border border-white/20 bg-white/10 px-2 py-0.5 font-mono text-xs">
+                →
+              </kbd>{' '}
+              to step through each beat from last place to 1st!
+            </p>
+
+            <div className="mt-6 flex flex-wrap items-center justify-center gap-3 text-xs text-slate-400">
+              <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1">
+                {preloadStatus.ready
+                  ? `✓ Media preloaded (${preloadStatus.total} photos ready)`
+                  : `Preloading media (${preloadStatus.loaded}/${preloadStatus.total})…`}
+              </span>
+              <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1">
+                {totalBeats} interactive beats
+              </span>
+            </div>
+
+            <div className="mt-8 flex flex-wrap items-center justify-center gap-4">
+              <button
+                type="button"
+                onClick={() => {
+                  runWithViewTransition(() => {
+                    setBeatIndex(0)
+                    setHasBegun(true)
+                  })
+                }}
+                className="rounded-2xl bg-gradient-to-r from-amber-500 to-amber-400 px-8 py-4 text-lg font-bold text-slate-950 shadow-lg transition hover:from-amber-400 hover:to-amber-300"
+              >
+                🎬 Begin The Reveal →
+              </button>
+            </div>
+          </div>
+        ) : currentBeat ? (
+          /* Active Beat Stage */
+          <div
+            key={currentBeat.beatKey}
+            style={{ viewTransitionName: 'reveal-stage-card' }}
+            className="mx-auto flex w-full max-w-6xl flex-col justify-between gap-6 rounded-3xl border border-amber-400/25 bg-slate-900/85 p-6 shadow-2xl backdrop-blur-md sm:p-10"
+          >
+            {/* Announcer Script Banner */}
+            <div className="rounded-2xl border border-amber-400/30 bg-gradient-to-r from-amber-500/15 via-amber-400/10 to-amber-500/15 px-6 py-4 text-center shadow-inner">
+              <p className="text-xs font-bold tracking-widest text-amber-300 uppercase">
+                🎙️ {currentBeat.segmentLabel}
+              </p>
+              <p className="mt-1.5 text-lg font-bold leading-snug text-white sm:text-2xl">
+                {activeLineText}
+              </p>
+            </div>
+
+            {/* Segment-Specific Visual Stage */}
+            {currentBeat.segment.kind === 'intro' ? (
+              <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+                <div className="space-y-4 lg:col-span-5">
+                  {currentBeat.segment.welcomeBannerUrl ? (
+                    <div className="overflow-hidden rounded-2xl border border-amber-400/30 bg-slate-950">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={currentBeat.segment.welcomeBannerUrl}
+                        alt={currentBeat.segment.competitionDisplayName}
+                        className="max-h-64 w-full object-contain"
+                      />
+                    </div>
+                  ) : null}
+                  <div className="rounded-2xl border border-white/10 bg-white/5 p-5">
+                    <p className="text-xs font-bold tracking-wider text-amber-300 uppercase">
+                      The Field
+                    </p>
+                    <p className="mt-1 text-3xl font-bold text-white">
+                      {currentBeat.segment.prawnCount} Prawns Entered
+                    </p>
+                    <p className="mt-1 text-sm text-slate-300">
+                      {currentBeat.segment.judgesRollCall.length} Counted Human Judge
+                      {currentBeat.segment.judgesRollCall.length === 1 ? '' : 's'}
+                      {currentBeat.segment.aiJudgeSummary
+                        ? ` + 🤖 Judge Robo-Prawn (${
+                            currentBeat.segment.aiJudgeSummary.countedInResults
+                              ? 'Counted in Results'
+                              : 'Guest Commentary'
+                          })`
+                        : ''}
+                    </p>
+                  </div>
+
+                  {currentBeat.segment.aiJudgeSummary?.overallCommentary ? (
+                    <div className="rounded-2xl border border-amber-400/30 bg-amber-500/10 p-5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-amber-300 uppercase">
+                          🤖 Judge Robo-Prawn ({currentBeat.segment.aiJudgeSummary.modelId})
+                        </span>
+                        <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-semibold text-amber-200">
+                          {currentBeat.segment.aiJudgeSummary.countedInResults
+                            ? 'Counted in Results'
+                            : 'Not Counted in Results'}
+                        </span>
+                      </div>
+                      <p className="mt-2 text-sm italic text-slate-100">
+                        &ldquo;{currentBeat.segment.aiJudgeSummary.overallCommentary}&rdquo;
+                      </p>
+                    </div>
+                  ) : null}
+                </div>
+
+                <div className="space-y-3 lg:col-span-7">
+                  <h2 className="text-sm font-bold tracking-wider text-amber-300 uppercase">
+                    Judges Roll Call
+                  </h2>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    {currentBeat.segment.judgesRollCall.map((j) => (
+                      <div
+                        key={j.id}
+                        className="flex items-center justify-between gap-3 rounded-2xl border border-white/10 bg-white/5 px-4 py-3"
+                      >
+                        <div>
+                          <p className="text-base font-bold text-white">
+                            {j.name}
+                          </p>
+                          <p className="text-xs text-slate-300">
+                            {j.isBonus
+                              ? '🌟 Bonus Judge'
+                              : `Nominated by ${j.nominatorName}`}
+                          </p>
+                        </div>
+                        <span className="text-2xl" aria-hidden="true">
+                          ⚖️
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            ) : null}
+
+            {currentBeat.segment.kind === 'hallOfFame' ? (
+              <div className="space-y-4">
+                <div className="text-center">
+                  <h2 className="text-2xl font-bold text-amber-300 sm:text-3xl">
+                    🏛️ Prawn Peeling Hall of Fame
+                  </h2>
+                  <p className="mt-1 text-sm text-slate-300">
+                    Past Champions Through the Years
+                  </p>
+                </div>
+
+                {currentBeat.segment.champions.length === 0 ? (
+                  <div className="rounded-2xl border border-white/10 bg-white/5 p-8 text-center text-slate-300">
+                    Tonight crowns our very first recorded champion!
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3">
+                    {currentBeat.segment.champions.map((champ) => (
+                      <div
+                        key={`${champ.year}-${champ.peelerId}`}
+                        className="flex flex-col justify-between overflow-hidden rounded-2xl border border-amber-400/30 bg-white/5 shadow-md"
+                      >
+                        {champ.referenceImageUrl ? (
+                          <div className="relative h-44 w-full bg-slate-950">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={champ.referenceImageUrl}
+                              alt={`${champ.year} winning prawn`}
+                              className="h-44 w-full object-cover"
+                            />
+                            <span className="absolute top-2 left-2 rounded-full bg-slate-950/85 px-3 py-1 text-xs font-bold text-amber-300">
+                              🏆 {champ.year}
+                            </span>
+                            {champ.referencePrawnLabel ? (
+                              <span className="absolute top-2 right-2 rounded-full bg-amber-500 px-2.5 py-0.5 text-xs font-bold text-slate-950">
+                                Prawn {champ.referencePrawnLabel}
+                              </span>
+                            ) : null}
+                          </div>
+                        ) : (
+                          <div className="flex h-28 items-center justify-center bg-gradient-to-br from-amber-500/20 to-slate-900 text-3xl font-bold text-amber-300">
+                            🏆 {champ.year}
+                          </div>
+                        )}
+                        <div className="p-4 text-center">
+                          <p className="text-xs font-semibold text-amber-300 uppercase">
+                            {champ.year} Champion
+                          </p>
+                          <p className="mt-1 text-xl font-bold text-white">
+                            {champ.peelerName}
+                          </p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : null}
+
+            {currentBeat.segment.kind === 'hallOfShame' ? (
+              <div className="space-y-4">
+                <div className="text-center">
+                  <h2 className="text-2xl font-bold text-rose-400 sm:text-3xl">
+                    🚨 Hall of Shame · Disqualified Prawns
+                  </h2>
+                  <p className="mt-1 text-sm text-slate-300">
+                    Placed at the bottom of the Ranking
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  {currentBeat.segment.disqualifiedPrawns.map((dq) => (
+                    <div
+                      key={dq.prawnId}
+                      className="rounded-2xl border border-rose-500/40 bg-rose-950/30 p-5"
+                    >
+                      <div className="flex items-center justify-between gap-3">
+                        <div>
+                          <span className="rounded-full bg-rose-500/30 px-3 py-0.5 text-xs font-bold text-rose-200">
+                            DISQUALIFIED
+                          </span>
+                          <h3 className="mt-2 text-2xl font-bold text-white">
+                            Prawn {dq.label} · {dq.peelerName}
+                          </h3>
+                        </div>
+                        {dq.finalScore !== null ? (
+                          <div className="text-right">
+                            <p className="text-xs text-rose-300">Raw Score</p>
+                            <p className="text-xl font-bold text-rose-200">
+                              {dq.finalScore.toFixed(2)} (DQ)
+                            </p>
+                          </div>
+                        ) : null}
+                      </div>
+                      {dq.media[0]?.signed_url ? (
+                        <div className="mt-4 overflow-hidden rounded-xl border border-rose-500/30 bg-slate-950">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={dq.media[0].signed_url}
+                            alt={`Disqualified Prawn ${dq.label}`}
+                            className="h-48 w-full object-cover"
+                          />
+                        </div>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
+            {(currentBeat.segment.kind === 'countdown' ||
+              currentBeat.segment.kind === 'podium') &&
+            currentBeat.placeEntry &&
+            currentBeat.placeBeat ? (
+              <PlaceBeatView
+                placeEntry={currentBeat.placeEntry}
+                placeBeat={currentBeat.placeBeat}
+                clip={clipByPlace.get(currentBeat.placeEntry.place) ?? null}
+              />
+            ) : null}
+
+            {currentBeat.segment.kind === 'finale' ? (
+              <div className="space-y-6">
+                <ConfettiShower />
+                {currentBeat.segment.winner ? (
+                  <div className="rounded-3xl border-2 border-amber-400 bg-gradient-to-r from-amber-500/25 via-amber-400/15 to-amber-500/25 p-6 text-center shadow-xl">
+                    <p className="text-xs font-bold tracking-widest text-amber-300 uppercase">
+                      👑 {competition.year} Prawn Peeling Champion 👑
+                    </p>
+                    <h2 className="mt-2 text-4xl font-bold text-white sm:text-6xl">
+                      {currentBeat.segment.winner.peelerName}
+                    </h2>
+                    <p className="mt-2 text-lg font-semibold text-amber-200">
+                      Prawn {currentBeat.segment.winner.prawnLabel}
+                      {currentBeat.segment.winner.finalScore !== null
+                        ? ` · Final Score ${currentBeat.segment.winner.finalScore.toFixed(2)}`
+                        : ''}
+                    </p>
+                    {currentBeat.segment.winner.pastWinFlair.badgeText ? (
+                      <p className="mt-2 inline-block rounded-full border border-amber-300/50 bg-amber-400/20 px-4 py-1 text-xs font-bold text-amber-200">
+                        {currentBeat.segment.winner.pastWinFlair.badgeText}
+                      </p>
+                    ) : null}
+
+                    {/* One-tap Record winner as Past Win */}
+                    {championPastWinStatus.kind !== 'hidden' ? (
+                      <div className="mt-5 flex flex-col items-center justify-center gap-2">
+                        {championPastWinStatus.kind ===
+                        'already_recorded_for_winner' ? (
+                          <span className="inline-flex items-center gap-2 rounded-full border border-emerald-400/50 bg-emerald-500/20 px-4 py-1.5 text-sm font-bold text-emerald-200">
+                            🏆 Recorded {championPastWinStatus.winnerPeelerName} as{' '}
+                            {championPastWinStatus.year} champion
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={isPending}
+                            onClick={() => {
+                              setActionError(null)
+                              setActionMessage(null)
+                              startTransition(async () => {
+                                const fd = new FormData()
+                                fd.set(
+                                  'peeler_id',
+                                  championPastWinStatus.winnerPeelerId
+                                )
+                                fd.set(
+                                  'year',
+                                  String(championPastWinStatus.year)
+                                )
+                                fd.set('competition_id', competition.id)
+                                const res = await addPeelerPastWinAction(fd)
+                                if (!res.ok) {
+                                  setActionError(
+                                    res.error ?? 'Could not record Past Win.'
+                                  )
+                                } else {
+                                  setActionMessage(
+                                    `Recorded ${championPastWinStatus.winnerPeelerName} as ${championPastWinStatus.year} champion!`
+                                  )
+                                  router.refresh()
+                                }
+                              })
+                            }}
+                            className="rounded-xl bg-amber-400 px-5 py-2.5 text-sm font-bold text-slate-950 shadow-md hover:bg-amber-300 disabled:opacity-50"
+                          >
+                            {isPending
+                              ? 'Recording…'
+                              : `🏆 Record ${championPastWinStatus.winnerPeelerName} as ${championPastWinStatus.year} champion`}
+                          </button>
+                        )}
+                        {actionError ? (
+                          <p className="text-xs font-semibold text-rose-300">
+                            ❌ {actionError}
+                          </p>
+                        ) : null}
+                        {actionMessage ? (
+                          <p className="text-xs font-semibold text-emerald-300">
+                            ✓ {actionMessage}
+                          </p>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                {/* Full Final Ranking Table */}
+                <div className="overflow-hidden rounded-2xl border border-white/15 bg-slate-950/60">
+                  <table className="w-full divide-y divide-white/10 text-left text-sm">
+                    <thead className="bg-white/5 text-xs font-bold tracking-wider text-amber-300 uppercase">
+                      <tr>
+                        <th className="px-4 py-3">Place</th>
+                        <th className="px-4 py-3">Prawn</th>
+                        <th className="px-4 py-3">Peeler</th>
+                        <th className="px-4 py-3 text-right">Final Score</th>
+                        <th className="px-4 py-3 text-right">Top Picks</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/10">
+                      {currentBeat.segment.rankedPrawns.map((r) => (
+                        <tr
+                          key={r.prawnId}
+                          className={
+                            r.place === 1
+                              ? 'bg-amber-500/20 font-bold text-amber-200'
+                              : r.place <= 3
+                                ? 'bg-white/5 text-white'
+                                : 'text-slate-300'
+                          }
+                        >
+                          <td className="px-4 py-3 font-bold">
+                            <span className="inline-flex items-center gap-2">
+                              <span>
+                                {r.place === 1
+                                  ? '🥇 1st'
+                                  : r.place === 2
+                                    ? '🥈 2nd'
+                                    : r.place === 3
+                                      ? '🥉 3rd'
+                                      : `#${r.place}`}
+                              </span>
+                              {r.settledByTiebreak ? (
+                                <span className="rounded-full bg-amber-400/20 px-2 py-0.5 text-[11px] font-semibold text-amber-300">
+                                  ⚖️ Tie-break
+                                </span>
+                              ) : null}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 font-semibold">
+                            Prawn {r.label}
+                          </td>
+                          <td className="px-4 py-3 font-bold text-white">
+                            {r.peelerName}
+                          </td>
+                          <td className="px-4 py-3 text-right font-mono font-bold text-amber-300">
+                            {r.finalScore !== null
+                              ? r.finalScore.toFixed(2)
+                              : '—'}
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            {r.topPickCount}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+
+      {/* Bottom Stage Controls */}
+      <footer className="relative z-30 flex items-center justify-between gap-4 border-t border-white/10 bg-slate-950/70 px-6 py-3 backdrop-blur-md">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={!hasBegun || safeBeatIndex <= 0}
+            onClick={goPrev}
+            className="rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-xs font-bold text-white hover:bg-white/10 disabled:opacity-40"
+          >
+            ← Previous Beat
+          </button>
+          <button
+            type="button"
+            disabled={hasBegun && safeBeatIndex >= totalBeats - 1}
+            onClick={() => {
+              if (!hasBegun) {
+                runWithViewTransition(() => setHasBegun(true))
+              } else {
+                goNext()
+              }
+            }}
+            className="rounded-xl bg-amber-500 px-5 py-2 text-xs font-bold text-slate-950 hover:bg-amber-400 disabled:opacity-40"
+          >
+            {!hasBegun
+              ? 'Begin Reveal (Space / →)'
+              : safeBeatIndex >= totalBeats - 1
+                ? 'End of Reveal 🎉'
+                : 'Next Beat (Space / →) →'}
+          </button>
+        </div>
+
+        <div className="hidden items-center gap-3 text-xs text-slate-400 sm:flex">
+          <span>
+            Keys: <kbd className="rounded bg-white/10 px-1.5 py-0.5">→</kbd> /{' '}
+            <kbd className="rounded bg-white/10 px-1.5 py-0.5">Space</kbd> Next
+          </span>
+          <span>
+            <kbd className="rounded bg-white/10 px-1.5 py-0.5">←</kbd> Back
+          </span>
+          <span>
+            <kbd className="rounded bg-white/10 px-1.5 py-0.5">G</kbd> Jump
+          </span>
+          <span>
+            <kbd className="rounded bg-white/10 px-1.5 py-0.5">F</kbd> Fullscreen
+          </span>
+        </div>
+      </footer>
+
+      {/* Segment Jump Modal (G) */}
+      {jumpModalOpen ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Jump to Reveal Segment"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
+          onClick={() => setJumpModalOpen(false)}
+        >
+          <div
+            className="max-h-[80vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-amber-400/40 bg-slate-900 p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-lg font-bold text-amber-300">
+                Jump to Segment
+              </h2>
+              <button
+                type="button"
+                onClick={() => setJumpModalOpen(false)}
+                className="rounded-lg border border-white/15 px-2.5 py-1 text-xs text-slate-300 hover:bg-white/10"
+              >
+                Close (Esc)
+              </button>
+            </div>
+            <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {segmentJumpTargets.map((t) => (
+                <button
+                  key={t.beatKey}
+                  type="button"
+                  onClick={() => goToBeat(t.beatIndex)}
+                  className={`flex items-center justify-between rounded-xl border px-3.5 py-2.5 text-left text-xs font-bold transition ${
+                    currentBeat?.segmentLabel === t.label
+                      ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                      : 'border-white/10 bg-white/5 text-white hover:bg-white/10'
+                  }`}
+                >
+                  <span>{t.label}</span>
+                  <span className="text-[11px] text-slate-400">
+                    #{t.beatIndex + 1}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Preview & Beats Drawer */}
+      {previewOpen ? (
+        <aside
+          aria-label="Reveal Preview Drawer"
+          className="fixed top-14 right-0 bottom-14 z-40 w-full max-w-md overflow-y-auto border-l border-amber-400/30 bg-slate-950/95 p-5 shadow-2xl backdrop-blur-md"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-amber-300">
+                Reveal Beats ({totalBeats})
+              </h2>
+              <p className="text-xs text-slate-400">
+                Click any beat to jump directly to it.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setPreviewOpen(false)}
+              className="rounded-lg border border-white/15 px-2.5 py-1 text-xs font-semibold text-slate-300 hover:bg-white/10"
+            >
+              Close
+            </button>
+          </div>
+
+          <div className="mt-4 space-y-2">
+            {plan.flatBeats.map((b) => {
+              const line = lineByBeatKey.get(b.beatKey)
+              const isCurrent = hasBegun && b.index === safeBeatIndex
+              return (
+                <button
+                  key={b.beatKey}
+                  type="button"
+                  onClick={() => goToBeat(b.index)}
+                  className={`w-full rounded-xl border p-3 text-left text-xs transition ${
+                    isCurrent
+                      ? 'border-amber-400 bg-amber-500/20 text-white'
+                      : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-amber-300">
+                      #{b.index + 1} · {b.segmentLabel}
+                    </span>
+                    <span className="font-mono text-[10px] text-slate-400">
+                      {b.beatKey}
+                    </span>
+                  </div>
+                  <p className="mt-1 line-clamp-2 text-slate-100">
+                    {line?.text ?? b.defaultText}
+                  </p>
+                </button>
+              )
+            })}
+          </div>
+        </aside>
+      ) : null}
+    </div>
+  )
+}
+
+function PlaceBeatView({
+  placeEntry,
+  placeBeat,
+  clip,
+}: {
+  placeEntry: NonNullable<RevealFlatBeat['placeEntry']>
+  placeBeat: NonNullable<RevealFlatBeat['placeBeat']>
+  clip: RevealClipRecord | null
+}) {
+  const isUnmasked =
+    placeBeat.kind === 'unmask' || placeBeat.kind === 'nameCard'
+
+  return (
+    <div className="space-y-6">
+      {/* Place Header Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
+        <div className="flex items-center gap-3">
+          <span
+            className={`inline-flex items-center rounded-2xl px-4 py-2 text-xl font-bold ${
+              placeEntry.place === 1
+                ? 'bg-amber-400 text-slate-950'
+                : placeEntry.place === 2
+                  ? 'bg-slate-200 text-slate-950'
+                  : placeEntry.place === 3
+                    ? 'bg-amber-700 text-white'
+                    : 'bg-white/10 text-amber-300'
+            }`}
+          >
+            {placeEntry.place === 1
+              ? '🥇 1st Place'
+              : placeEntry.place === 2
+                ? '🥈 2nd Place'
+                : placeEntry.place === 3
+                  ? '🥉 3rd Place'
+                  : `${placeEntry.ordinalPlace} Place`}
+          </span>
+          <div>
+            <h2 className="text-2xl font-bold text-white sm:text-3xl">
+              Prawn {placeEntry.prawnLabel}
+              {isUnmasked ? ` · ${placeEntry.peelerName}` : ' · Mystery Peeler'}
+            </h2>
+            {placeEntry.settledByTiebreak &&
+            (placeBeat.kind === 'scores' || isUnmasked) ? (
+              <span className="mt-1 inline-block rounded-full border border-amber-400/50 bg-amber-500/20 px-3 py-0.5 text-xs font-bold text-amber-200">
+                ⚖️ Decided by Tie-break!
+              </span>
+            ) : null}
+          </div>
+        </div>
+
+        {(placeBeat.kind === 'scores' || isUnmasked) &&
+        placeEntry.finalScore !== null ? (
+          <div className="rounded-2xl border border-amber-400/40 bg-amber-500/15 px-5 py-2.5 text-right">
+            <p className="text-[11px] font-bold tracking-wider text-amber-300 uppercase">
+              Final Score
+            </p>
+            <p className="font-mono text-3xl font-bold text-white">
+              <CountUpScore
+                target={placeEntry.finalScore}
+                beatKey={placeBeat.beatKey}
+              />
+            </p>
+          </div>
+        ) : null}
+      </div>
+
+      {/* Beat Body */}
+      {placeBeat.kind === 'teaser' ? (
+        <div className="flex flex-col items-center justify-center py-10 text-center">
+          <div className="flex h-36 w-36 items-center justify-center rounded-3xl border-2 border-amber-400 bg-amber-500/20 text-7xl font-bold text-amber-300 shadow-xl">
+            {placeEntry.prawnLabel}
+          </div>
+          <p className="mt-6 text-2xl font-bold text-white sm:text-4xl">
+            Who peeled Prawn {placeEntry.prawnLabel} in {placeEntry.ordinalPlace}{' '}
+            place?
+          </p>
+        </div>
+      ) : null}
+
+      {placeBeat.kind === 'media' ? (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          {placeBeat.media.length === 0 ? (
+            <div className="col-span-full rounded-2xl border border-white/10 bg-white/5 p-10 text-center text-slate-300">
+              Prawn {placeBeat.prawnLabel} on the judging plate
+            </div>
+          ) : (
+            placeBeat.media.map((m) => (
+              <div
+                key={m.id}
+                className="overflow-hidden rounded-2xl border border-amber-400/30 bg-slate-950"
+              >
+                {m.signed_url ? (
+                  m.kind === 'video' ? (
+                    <video
+                      src={m.signed_url}
+                      controls
+                      autoPlay
+                      muted
+                      playsInline
+                      className="max-h-96 w-full object-contain"
+                    />
+                  ) : (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={m.signed_url}
+                      alt={m.caption || `Prawn ${placeBeat.prawnLabel}`}
+                      className="max-h-96 w-full object-contain"
+                    />
+                  )
+                ) : null}
+                {m.caption ? (
+                  <p className="p-3 text-center text-xs text-slate-300">
+                    {m.caption}
+                  </p>
+                ) : null}
+              </div>
+            ))
+          )}
+        </div>
+      ) : null}
+
+      {placeBeat.kind === 'judgeComment' ? (
+        <div className="mx-auto max-w-3xl rounded-3xl border border-amber-400/40 bg-white/5 p-8 text-center shadow-lg">
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <span className="text-lg font-bold text-amber-300">
+              💬 Judge {placeBeat.judgeName}
+            </span>
+            <span className="rounded-full bg-white/10 px-3 py-0.5 text-xs text-slate-300">
+              {placeBeat.isBonus
+                ? '🌟 Bonus Judge'
+                : `Nominated by ${placeBeat.nominatorName}`}
+            </span>
+            {placeBeat.isTopPick ? (
+              <span className="rounded-full bg-emerald-500/25 px-3 py-0.5 text-xs font-bold text-emerald-200">
+                ★ Top Pick
+              </span>
+            ) : null}
+          </div>
+          <blockquote className="mt-5 text-2xl font-bold italic text-white sm:text-3xl">
+            &ldquo;{placeBeat.comment}&rdquo;
+          </blockquote>
+        </div>
+      ) : null}
+
+      {placeBeat.kind === 'roboComment' ? (
+        <div className="mx-auto max-w-3xl rounded-3xl border border-amber-400/50 bg-amber-500/10 p-8 text-center shadow-lg">
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <span className="text-lg font-bold text-amber-300">
+              🤖 Judge Robo-Prawn ({placeBeat.modelId})
+            </span>
+            <span
+              className={`rounded-full px-3 py-0.5 text-xs font-bold ${
+                placeBeat.countedInResults
+                  ? 'bg-emerald-500/25 text-emerald-200'
+                  : 'bg-white/10 text-slate-200'
+              }`}
+            >
+              {placeBeat.countedInResults
+                ? 'Counted in Results'
+                : 'Not Counted in Results'}
+            </span>
+            {placeBeat.isTopPick ? (
+              <span className="rounded-full bg-emerald-500/25 px-3 py-0.5 text-xs font-bold text-emerald-200">
+                ★ AI Top Pick
+              </span>
+            ) : null}
+          </div>
+          <blockquote className="mt-5 text-2xl font-bold italic text-white sm:text-3xl">
+            &ldquo;{placeBeat.comment}&rdquo;
+          </blockquote>
+        </div>
+      ) : null}
+
+      {placeBeat.kind === 'scores' ? (
+        <div className="space-y-5">
+          {placeBeat.settledByTiebreak ? (
+            <div className="rounded-2xl border border-amber-400 bg-amber-500/20 px-5 py-3 text-center text-base font-bold text-amber-200">
+              ⚖️ Decided by Tie-break!
+            </div>
+          ) : null}
+
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
+            {placeBeat.judgeTotals.map((jt, idx) => (
+              <div
+                key={jt.judgeId}
+                style={{ animationDelay: `${idx * 90}ms` }}
+                className="rounded-2xl border border-white/15 bg-white/5 p-4 text-center shadow-md"
+              >
+                <p className="truncate text-xs font-bold text-slate-300">
+                  {jt.isAiJudge ? '🤖 Robo-Prawn' : jt.judgeName}
+                </p>
+                <p className="mt-1 font-mono text-2xl font-bold text-amber-300">
+                  {jt.total !== null ? jt.total.toFixed(2) : '—'}
+                </p>
+                {jt.isTopPick ? (
+                  <span className="mt-1 inline-block rounded-full bg-emerald-500/25 px-2.5 py-0.5 text-[10px] font-bold text-emerald-200">
+                    ★ Top Pick
+                  </span>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
+      {placeBeat.kind === 'unmask' ? (
+        <div className="flex flex-col items-center justify-center space-y-5 py-6 text-center">
+          {placeBeat.isPodium && clip?.status === 'ready' && clip.signed_url ? (
+            <div className="w-full max-w-4xl overflow-hidden rounded-3xl border-2 border-amber-400 bg-black shadow-2xl">
+              <video
+                src={clip.signed_url}
+                controls
+                autoPlay
+                playsInline
+                className="aspect-video w-full object-contain"
+              />
+            </div>
+          ) : (
+            <div className="flex flex-col items-center space-y-4">
+              {placeEntry.media[0]?.signed_url &&
+              placeEntry.media[0].kind === 'photo' ? (
+                <div className="h-44 w-44 overflow-hidden rounded-3xl border-2 border-amber-400 bg-slate-950 shadow-xl">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={placeEntry.media[0].signed_url}
+                    alt={`Prawn ${placeBeat.prawnLabel}`}
+                    className="h-full w-full object-cover"
+                  />
+                </div>
+              ) : null}
+              <p className="text-sm font-bold tracking-widest text-amber-300 uppercase">
+                Prawn {placeBeat.prawnLabel} Unmasked!
+              </p>
+              <h3 className="text-4xl font-bold text-white sm:text-6xl">
+                {placeBeat.peelerName}
+              </h3>
+              {placeBeat.pastWinFlair.badgeText ? (
+                <span className="rounded-full border border-amber-300/60 bg-amber-400/20 px-4 py-1.5 text-sm font-bold text-amber-200">
+                  {placeBeat.pastWinFlair.badgeText}
+                </span>
+              ) : null}
+            </div>
+          )}
+        </div>
+      ) : null}
+
+      {placeBeat.kind === 'nameCard' ? (
+        <div className="flex flex-col items-center justify-center space-y-4 rounded-3xl border-2 border-amber-400 bg-gradient-to-br from-amber-500/25 via-slate-900 to-amber-500/20 p-8 text-center shadow-2xl">
+          <p className="text-sm font-bold tracking-widest text-amber-300 uppercase">
+            {placeBeat.ordinalPlace} Place Podium Honour
+          </p>
+          <h3 className="text-4xl font-bold text-white sm:text-6xl">
+            {placeBeat.peelerName}
+          </h3>
+          <p className="text-lg font-semibold text-amber-200">
+            Prawn {placeBeat.prawnLabel}
+            {placeBeat.finalScore !== null
+              ? ` · Final Score ${placeBeat.finalScore.toFixed(2)}`
+              : ''}
+          </p>
+          {placeBeat.pastWinFlair.badgeText ? (
+            <span className="rounded-full border border-amber-300/60 bg-amber-400/20 px-4 py-1.5 text-sm font-bold text-amber-200">
+              {placeBeat.pastWinFlair.badgeText}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  )
+}

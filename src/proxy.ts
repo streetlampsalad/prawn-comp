@@ -9,7 +9,11 @@ export function resolveHostRouteDecision(params: {
 }): { action: 'allow' } | { action: 'redirect'; destination: string } {
   const { pathname, userEmail, configuredHostEmail } = params
 
-  const isHostArea = pathname === '/host' || pathname.startsWith('/host/')
+  const isHostArea =
+    pathname === '/host' ||
+    pathname.startsWith('/host/') ||
+    pathname === '/reveal' ||
+    pathname.startsWith('/reveal/')
   const isLoginRoute = pathname === '/login'
 
   const authenticatedAsHost = isHostEmail(userEmail, configuredHostEmail)

@@ -19,6 +19,7 @@ import {
   addPrawnAction,
   clearHostTiebreakOrderAction,
   closeCompetitionAction,
+  createOrUpdateRevealAction,
   deleteCompetitionAction,
   deleteCriterionAction,
   deleteJudgeAction,
@@ -78,6 +79,12 @@ import {
   type PrawnCommentRecord,
   type ScoreRecord,
 } from '@/lib/competition/domain'
+import {
+  canCreateReveal,
+  type RevealClipRecord,
+  type RevealLineRecord,
+  type RevealRecord,
+} from '@/lib/competition/reveal'
 
 const MAX_VIDEO_BYTES = 50 * 1024 * 1024 // 50 MB
 
@@ -163,6 +170,9 @@ export function CompetitionDetailClient({
   aiVerdictScores = [],
   aiVerdictComments = [],
   pastWins = [],
+  reveal = null,
+  revealLines = [],
+  revealClips = [],
   siteOrigin,
   geminiApiKeyConfigured = false,
 }: {
@@ -177,6 +187,9 @@ export function CompetitionDetailClient({
   aiVerdictScores?: AiVerdictScore[]
   aiVerdictComments?: AiVerdictComment[]
   pastWins?: PeelerPastWin[]
+  reveal?: RevealRecord | null
+  revealLines?: RevealLineRecord[]
+  revealClips?: RevealClipRecord[]
   siteOrigin: string
   geminiApiKeyConfigured?: boolean
 }) {
@@ -356,6 +369,12 @@ export function CompetitionDetailClient({
     competitionYear: competition.year,
     rankedPrawns: results.rankedPrawns,
     pastWins,
+  })
+
+  const revealEligibility = canCreateReveal({
+    stage: competition.stage,
+    hasUnsettledSharedPlace: results.hasUnsettledSharedPlace,
+    rankedPrawnCount: results.rankedPrawns.length,
   })
 
   function isActionPending(key: string): boolean {
@@ -754,6 +773,36 @@ export function CompetitionDetailClient({
           event: '*',
           schema: 'public',
           table: 'ai_verdict_comments',
+          filter: `competition_id=eq.${competition.id}`,
+        },
+        triggerRefresh
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'reveals',
+          filter: `competition_id=eq.${competition.id}`,
+        },
+        triggerRefresh
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'reveal_lines',
+          filter: `competition_id=eq.${competition.id}`,
+        },
+        triggerRefresh
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'reveal_clips',
           filter: `competition_id=eq.${competition.id}`,
         },
         triggerRefresh
@@ -2430,6 +2479,99 @@ export function CompetitionDetailClient({
                       </button>
                     </>
                   )}
+                </div>
+              ) : null}
+
+              {/* Issue #58: The Reveal card (Closed competitions) */}
+              {isClosed ? (
+                <div className="space-y-3 rounded-xl border border-amber-400/80 bg-gradient-to-br from-slate-900 via-slate-900 to-amber-950 p-4 text-xs text-white shadow-sm">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-sm font-bold text-amber-300">
+                          🎬 The Reveal (TV Presentation)
+                        </h3>
+                        {reveal ? (
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                              reveal.status === 'ready'
+                                ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/40'
+                                : reveal.status === 'generating'
+                                  ? 'bg-amber-500/20 text-amber-200 border border-amber-400/40'
+                                  : 'bg-rose-500/20 text-rose-200 border border-rose-400/40'
+                            }`}
+                          >
+                            {reveal.status === 'ready'
+                              ? 'Ready ✓'
+                              : reveal.status === 'generating'
+                                ? 'Generating…'
+                                : 'Attention needed'}
+                          </span>
+                        ) : null}
+                      </div>
+                      <p className="mt-1 text-slate-300">
+                        Gather everyone around the TV for a suspenseful last-to-first countdown of Prawns, Judge comments, Olympic-style scores, Hall of Fame champions, and the big Peeler unmasking.
+                      </p>
+                      {reveal ? (
+                        <p className="mt-1 text-[11px] text-slate-400">
+                          {revealLines.length} script beat{revealLines.length === 1 ? '' : 's'}
+                          {revealClips.length > 0
+                            ? ` · ${revealClips.filter((c) => c.status === 'ready').length}/${revealClips.length} Podium Clips ready`
+                            : ''}
+                        </p>
+                      ) : null}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {!revealEligibility.allowed ? (
+                        <span className="rounded-lg border border-amber-400/50 bg-amber-500/15 px-3 py-1.5 font-semibold text-amber-200">
+                          ⚠️ {revealEligibility.reason}
+                        </span>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            disabled={isPending}
+                            onClick={() => {
+                              const fd = new FormData()
+                              fd.set('competition_id', competition.id)
+                              runAction(
+                                'create-reveal',
+                                () => createOrUpdateRevealAction(fd),
+                                reveal
+                                  ? '🎬 Reveal refreshed!'
+                                  : '🎬 Reveal created! Ready to launch on the TV.'
+                              )
+                            }}
+                            className="rounded-xl bg-amber-500 px-3.5 py-2 text-xs font-bold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+                          >
+                            {isActionPending('create-reveal')
+                              ? 'Preparing…'
+                              : reveal
+                                ? '🔄 Refresh Reveal Plan'
+                                : '🎬 Create Reveal'}
+                          </button>
+
+                          {reveal ? (
+                            <>
+                              <Link
+                                href={`/reveal/${competition.id}?preview=1`}
+                                className="rounded-xl border border-amber-400/50 bg-white/10 px-3.5 py-2 text-xs font-semibold text-amber-100 hover:bg-white/20"
+                              >
+                                Preview &amp; Edit
+                              </Link>
+                              <Link
+                                href={`/reveal/${competition.id}`}
+                                className="rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400"
+                              >
+                                📺 Play Reveal on TV ↗
+                              </Link>
+                            </>
+                          ) : null}
+                        </>
+                      )}
+                    </div>
+                  </div>
                 </div>
               ) : null}
             </div>

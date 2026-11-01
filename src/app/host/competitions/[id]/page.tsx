@@ -22,6 +22,11 @@ import {
   type PrawnMedia,
   type ScoreRecord,
 } from '@/lib/competition/domain'
+import type {
+  RevealClipRecord,
+  RevealLineRecord,
+  RevealRecord,
+} from '@/lib/competition/reveal'
 
 async function CompetitionDetailData({
   paramsPromise,
@@ -51,6 +56,9 @@ async function CompetitionDetailData({
     { data: aiVerdictsData },
     { data: aiVerdictScoresData },
     { data: aiVerdictCommentsData },
+    { data: revealData },
+    { data: revealLinesData },
+    { data: revealClipsData },
   ] = await Promise.all([
     supabase
       .from('competitions')
@@ -97,7 +105,7 @@ async function CompetitionDetailData({
       .eq('competition_id', id),
     supabase
       .from('prawn_comments')
-      .select('judge_id, prawn_id, comment')
+      .select('judge_id, prawn_id, comment, hidden_in_reveal')
       .eq('competition_id', id),
     supabase
       .from('ai_verdicts')
@@ -114,6 +122,24 @@ async function CompetitionDetailData({
       .from('ai_verdict_comments')
       .select('id, verdict_id, competition_id, prawn_id, comment')
       .eq('competition_id', id),
+    supabase
+      .from('reveals')
+      .select('id, competition_id, status, plan_fingerprint, error_message, created_at, updated_at')
+      .eq('competition_id', id)
+      .maybeSingle(),
+    supabase
+      .from('reveal_lines')
+      .select(
+        'id, reveal_id, beat_key, text, edited_by_host, source_fingerprint, model_id, audio_path, audio_status, audio_error'
+      )
+      .eq('competition_id', id),
+    supabase
+      .from('reveal_clips')
+      .select(
+        'id, reveal_id, place, prawn_id, target_seconds, status, model_id, gemini_interaction_id, storage_path, error_message, raw_error_code, raw_error_status, raw_error_message, attempt_count, source_fingerprint'
+      )
+      .eq('competition_id', id)
+      .order('place', { ascending: false }),
   ])
 
   if (!compData) {
@@ -191,6 +217,9 @@ async function CompetitionDetailData({
       aiVerdictScores={(aiVerdictScoresData ?? []) as AiVerdictScore[]}
       aiVerdictComments={(aiVerdictCommentsData ?? []) as AiVerdictComment[]}
       pastWins={allPastWins}
+      reveal={(revealData ?? null) as RevealRecord | null}
+      revealLines={(revealLinesData ?? []) as RevealLineRecord[]}
+      revealClips={(revealClipsData ?? []) as RevealClipRecord[]}
       siteOrigin={siteOrigin}
       geminiApiKeyConfigured={hasGeminiApiKey()}
     />
