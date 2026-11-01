@@ -1592,6 +1592,65 @@ export function sortPastWinsAscending<T extends { year: number }>(
   return [...wins].sort((a, b) => a.year - b.year)
 }
 
+export type ChampionPastWinStatus =
+  | { kind: 'hidden' }
+  | {
+      kind: 'can_record'
+      winnerPeelerId: string
+      winnerPeelerName: string
+      year: number
+    }
+  | {
+      kind: 'already_recorded_for_winner'
+      winnerPeelerId: string
+      winnerPeelerName: string
+      year: number
+    }
+
+/**
+ * Resolves the state of the one-tap "Record [winner] as [year] champion" button
+ * for a Closed competition (Issue #57).
+ */
+export function resolveChampionPastWinStatus(params: {
+  stage: CompetitionStage
+  competitionYear: number
+  rankedPrawns: readonly RankedPrawnRow[]
+  pastWins: readonly { id?: string; peeler_id: string; year: number }[]
+}): ChampionPastWinStatus {
+  if (params.stage !== 'closed') {
+    return { kind: 'hidden' }
+  }
+
+  const firstPlaceRows = params.rankedPrawns.filter((r) => r.place === 1)
+  if (firstPlaceRows.length !== 1) {
+    return { kind: 'hidden' }
+  }
+
+  const winner = firstPlaceRows[0]
+  if (winner.sharedPlace || winner.finalScore === null) {
+    return { kind: 'hidden' }
+  }
+
+  const existingForYear = params.pastWins.find(
+    (w) => w.year === params.competitionYear
+  )
+  if (existingForYear && existingForYear.peeler_id === winner.peelerId) {
+    return {
+      kind: 'already_recorded_for_winner',
+      winnerPeelerId: winner.peelerId,
+      winnerPeelerName: winner.peelerName,
+      year: params.competitionYear,
+    }
+  }
+
+  return {
+    kind: 'can_record',
+    winnerPeelerId: winner.peelerId,
+    winnerPeelerName: winner.peelerName,
+    year: params.competitionYear,
+  }
+}
+
 // ============================================================================
 // Issue #46: AI Judge model picker — per-model latest failure warning
 // ============================================================================

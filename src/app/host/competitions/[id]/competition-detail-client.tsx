@@ -15,6 +15,7 @@ import { createClient } from '@/lib/supabase/client'
 import {
   addCriterionAction,
   addJudgeAction,
+  addPeelerPastWinAction,
   addPrawnAction,
   clearHostTiebreakOrderAction,
   closeCompetitionAction,
@@ -60,6 +61,7 @@ import {
   generateAnonymousStoragePath,
   generateWelcomeBannerStoragePath,
   getAvailablePrawnLabels,
+  resolveChampionPastWinStatus,
   resolveModelFailureWarnings,
   selectDefaultJudgeModel,
   suggestNextFreeLabel,
@@ -71,6 +73,7 @@ import {
   type Judge,
   type JudgeCapableModel,
   type Peeler,
+  type PeelerPastWin,
   type Prawn,
   type PrawnCommentRecord,
   type ScoreRecord,
@@ -159,6 +162,7 @@ export function CompetitionDetailClient({
   aiVerdicts = [],
   aiVerdictScores = [],
   aiVerdictComments = [],
+  pastWins = [],
   siteOrigin,
   geminiApiKeyConfigured = false,
 }: {
@@ -172,6 +176,7 @@ export function CompetitionDetailClient({
   aiVerdicts?: AiVerdict[]
   aiVerdictScores?: AiVerdictScore[]
   aiVerdictComments?: AiVerdictComment[]
+  pastWins?: PeelerPastWin[]
   siteOrigin: string
   geminiApiKeyConfigured?: boolean
 }) {
@@ -345,6 +350,13 @@ export function CompetitionDetailClient({
 
   const prawnIds = prawns.map((p) => p.id)
   const criterionIds = criteria.map((c) => c.id)
+
+  const championPastWinStatus = resolveChampionPastWinStatus({
+    stage: competition.stage,
+    competitionYear: competition.year,
+    rankedPrawns: results.rankedPrawns,
+    pastWins,
+  })
 
   function isActionPending(key: string): boolean {
     return isPending && pendingKey === key
@@ -2380,6 +2392,46 @@ export function CompetitionDetailClient({
                   </tbody>
                 </table>
               </div>
+
+              {/* Issue #57: One-tap Record competition winner as a Past Win */}
+              {championPastWinStatus.kind !== 'hidden' ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300/80 bg-amber-50/70 px-3.5 py-2.5 text-xs">
+                  {championPastWinStatus.kind === 'already_recorded_for_winner' ? (
+                    <span className="font-bold text-emerald-900">
+                      🏆 Recorded {championPastWinStatus.winnerPeelerName} as{' '}
+                      {championPastWinStatus.year} champion
+                    </span>
+                  ) : (
+                    <>
+                      <span className="text-slate-700">
+                        Record 1st place (
+                        <strong>{championPastWinStatus.winnerPeelerName}</strong>
+                        ) in the family Past Wins history:
+                      </span>
+                      <button
+                        type="button"
+                        disabled={isPending}
+                        onClick={() => {
+                          const fd = new FormData()
+                          fd.set('peeler_id', championPastWinStatus.winnerPeelerId)
+                          fd.set('year', String(championPastWinStatus.year))
+                          fd.set('competition_id', competition.id)
+                          runAction(
+                            'record-champion-past-win',
+                            () => addPeelerPastWinAction(fd),
+                            `Recorded ${championPastWinStatus.winnerPeelerName} as ${championPastWinStatus.year} champion.`
+                          )
+                        }}
+                        className="rounded-xl bg-amber-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-amber-500 disabled:opacity-50"
+                      >
+                        {isActionPending('record-champion-past-win')
+                          ? 'Recording…'
+                          : `🏆 Record ${championPastWinStatus.winnerPeelerName} as ${championPastWinStatus.year} champion`}
+                      </button>
+                    </>
+                  )}
+                </div>
+              ) : null}
             </div>
           )}
         </section>

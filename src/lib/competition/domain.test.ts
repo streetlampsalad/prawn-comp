@@ -1219,6 +1219,99 @@ describe('Peeler Past Wins validation and formatting (Issue #42)', () => {
     ])
     expect(sorted.map((w) => w.year)).toEqual([2019, 2021, 2023])
   })
+
+  it('resolves one-tap champion Past Win status for a Closed competition (Issue #57)', async () => {
+    const { resolveChampionPastWinStatus } = await import('./domain')
+
+    const winnerRow = {
+      place: 1,
+      sharedPlace: false,
+      settledByTiebreak: false,
+      prawnId: 'p1',
+      label: 'A',
+      peelerId: 'pe-kate',
+      peelerName: 'Kate',
+      disqualified: false,
+      finalScore: 34.5,
+      topPickCount: 3,
+      judgeTotals: {},
+    }
+
+    // 1. Not Closed -> hidden
+    expect(
+      resolveChampionPastWinStatus({
+        stage: 'judging',
+        competitionYear: 2026,
+        rankedPrawns: [winnerRow],
+        pastWins: [],
+      })
+    ).toEqual({ kind: 'hidden' })
+
+    // 2. Closed, but 1st place is a Shared Place -> hidden
+    expect(
+      resolveChampionPastWinStatus({
+        stage: 'closed',
+        competitionYear: 2026,
+        rankedPrawns: [{ ...winnerRow, sharedPlace: true }],
+        pastWins: [],
+      })
+    ).toEqual({ kind: 'hidden' })
+
+    // 3. Closed, but 1st place has no Final Score -> hidden
+    expect(
+      resolveChampionPastWinStatus({
+        stage: 'closed',
+        competitionYear: 2026,
+        rankedPrawns: [{ ...winnerRow, finalScore: null }],
+        pastWins: [],
+      })
+    ).toEqual({ kind: 'hidden' })
+
+    // 4. Closed, unambiguous 1st place, year not yet recorded -> can_record
+    expect(
+      resolveChampionPastWinStatus({
+        stage: 'closed',
+        competitionYear: 2026,
+        rankedPrawns: [winnerRow],
+        pastWins: [{ id: 'w1', peeler_id: 'pe-kate', year: 2023 }],
+      })
+    ).toEqual({
+      kind: 'can_record',
+      winnerPeelerId: 'pe-kate',
+      winnerPeelerName: 'Kate',
+      year: 2026,
+    })
+
+    // 5. Closed, already recorded for the winning Peeler -> already_recorded_for_winner
+    expect(
+      resolveChampionPastWinStatus({
+        stage: 'closed',
+        competitionYear: 2026,
+        rankedPrawns: [winnerRow],
+        pastWins: [{ id: 'w2', peeler_id: 'pe-kate', year: 2026 }],
+      })
+    ).toEqual({
+      kind: 'already_recorded_for_winner',
+      winnerPeelerId: 'pe-kate',
+      winnerPeelerName: 'Kate',
+      year: 2026,
+    })
+
+    // 6. Closed, already recorded for a different Peeler -> can_record (server action surfaces conflict error on click)
+    expect(
+      resolveChampionPastWinStatus({
+        stage: 'closed',
+        competitionYear: 2026,
+        rankedPrawns: [winnerRow],
+        pastWins: [{ id: 'w3', peeler_id: 'pe-tom', year: 2026 }],
+      })
+    ).toEqual({
+      kind: 'can_record',
+      winnerPeelerId: 'pe-kate',
+      winnerPeelerName: 'Kate',
+      year: 2026,
+    })
+  })
 })
 
 describe('AI Judge model picker failure warnings (Issue #46)', () => {

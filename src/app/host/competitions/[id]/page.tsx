@@ -7,18 +7,20 @@ import { createClient } from '@/lib/supabase/server'
 import { resolveSiteOrigin } from '@/lib/site-url'
 import { hasGeminiApiKey } from '@/lib/gemini/adapter'
 import { CompetitionDetailClient } from './competition-detail-client'
-import type {
-  AiVerdict,
-  AiVerdictComment,
-  AiVerdictScore,
-  Competition,
-  Criterion,
-  Judge,
-  Peeler,
-  Prawn,
-  PrawnCommentRecord,
-  PrawnMedia,
-  ScoreRecord,
+import {
+  sortPastWinsAscending,
+  type AiVerdict,
+  type AiVerdictComment,
+  type AiVerdictScore,
+  type Competition,
+  type Criterion,
+  type Judge,
+  type Peeler,
+  type PeelerPastWin,
+  type Prawn,
+  type PrawnCommentRecord,
+  type PrawnMedia,
+  type ScoreRecord,
 } from '@/lib/competition/domain'
 
 async function CompetitionDetailData({
@@ -39,6 +41,7 @@ async function CompetitionDetailData({
   const [
     { data: compData },
     { data: peelersData },
+    { data: pastWinsData },
     { data: criteriaData },
     { data: prawnsData },
     { data: mediaData },
@@ -57,6 +60,10 @@ async function CompetitionDetailData({
       .eq('id', id)
       .single(),
     supabase.from('peelers').select('id, name').order('name', { ascending: true }),
+    supabase
+      .from('peeler_past_wins')
+      .select('id, peeler_id, year, created_at')
+      .order('year', { ascending: true }),
     supabase
       .from('criteria')
       .select('id, competition_id, name, description, weight, sort_order')
@@ -113,7 +120,13 @@ async function CompetitionDetailData({
     notFound()
   }
 
-  const peelers = (peelersData ?? []) as Peeler[]
+  const allPastWins = sortPastWinsAscending(
+    (pastWinsData ?? []) as PeelerPastWin[]
+  )
+  const peelers: Peeler[] = ((peelersData ?? []) as Peeler[]).map((peeler) => ({
+    ...peeler,
+    past_wins: allPastWins.filter((w) => w.peeler_id === peeler.id),
+  }))
   const peelerNameById = new Map(peelers.map((p) => [p.id, p.name]))
 
   // Generate expiring signed URLs (1 hour) for all media + welcome banner in this Competition
@@ -177,6 +190,7 @@ async function CompetitionDetailData({
       aiVerdicts={(aiVerdictsData ?? []) as AiVerdict[]}
       aiVerdictScores={(aiVerdictScoresData ?? []) as AiVerdictScore[]}
       aiVerdictComments={(aiVerdictCommentsData ?? []) as AiVerdictComment[]}
+      pastWins={allPastWins}
       siteOrigin={siteOrigin}
       geminiApiKeyConfigured={hasGeminiApiKey()}
     />

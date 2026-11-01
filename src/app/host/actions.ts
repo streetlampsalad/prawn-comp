@@ -123,6 +123,7 @@ export async function addPeelerPastWinAction(formData: FormData) {
   const supabase = await requireHostClient()
   const peelerId = String(formData.get('peeler_id') ?? '').trim()
   const yearRaw = String(formData.get('year') ?? '').trim()
+  const competitionId = String(formData.get('competition_id') ?? '').trim()
 
   if (!peelerId) {
     return { ok: false, error: 'Peeler ID is required.' }
@@ -191,6 +192,9 @@ export async function addPeelerPastWinAction(formData: FormData) {
   }
 
   revalidatePath('/host')
+  if (competitionId) {
+    revalidatePath(`/host/competitions/${competitionId}`)
+  }
   return { ok: true }
 }
 
