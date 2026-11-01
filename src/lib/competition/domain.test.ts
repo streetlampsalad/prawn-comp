@@ -429,6 +429,7 @@ describe('calculateCompetitionResults (Issues #13, #17)', () => {
       prawnId: 'p1',
       place: 1,
       sharedPlace: true,
+      settledByTiebreak: false,
       finalScore: 17,
       topPickCount: 1,
     })
@@ -436,6 +437,7 @@ describe('calculateCompetitionResults (Issues #13, #17)', () => {
       prawnId: 'p2',
       place: 1,
       sharedPlace: true,
+      settledByTiebreak: false,
       finalScore: 17,
       topPickCount: 1,
     })
@@ -443,9 +445,139 @@ describe('calculateCompetitionResults (Issues #13, #17)', () => {
       prawnId: 'p3',
       place: 3,
       sharedPlace: false,
+      settledByTiebreak: false,
       finalScore: 17,
       topPickCount: 0,
     })
+    expect(res.hasUnsettledSharedPlace).toBe(true)
+  })
+
+  it('settles a Shared Place when every prawn in the tied group has a distinct tiebreak_position, keeps partial/duplicate ties shared, and ignores stale tiebreak_position on non-tied prawns (Issue #56)', () => {
+    const judges = [
+      {
+        id: 'j1',
+        name: 'Nominated 1',
+        nominator_peeler_id: 'pe1',
+        submitted_at: '2026-10-17T12:00:00Z',
+        excluded: false,
+        entered_by_host: false,
+        top_pick_prawn_id: 'p1',
+      },
+      {
+        id: 'j2',
+        name: 'Bonus 1',
+        nominator_peeler_id: null,
+        submitted_at: '2026-10-17T12:05:00Z',
+        excluded: false,
+        entered_by_host: true,
+        top_pick_prawn_id: 'p2',
+      },
+    ]
+
+    // p1 and p2 both score 17.0 with 1 Top Pick (tied at 1st/2nd).
+    // p3 scores 15.0 with 0 Top Picks (alone at 3rd).
+    const scores = [
+      { judge_id: 'j1', prawn_id: 'p1', criterion_id: 'c1', value: 9 },
+      { judge_id: 'j1', prawn_id: 'p1', criterion_id: 'c2', value: 9 },
+      { judge_id: 'j1', prawn_id: 'p2', criterion_id: 'c1', value: 8 },
+      { judge_id: 'j1', prawn_id: 'p2', criterion_id: 'c2', value: 8 },
+      { judge_id: 'j1', prawn_id: 'p3', criterion_id: 'c1', value: 8 },
+      { judge_id: 'j1', prawn_id: 'p3', criterion_id: 'c2', value: 7 },
+
+      { judge_id: 'j2', prawn_id: 'p1', criterion_id: 'c1', value: 8 },
+      { judge_id: 'j2', prawn_id: 'p1', criterion_id: 'c2', value: 8 },
+      { judge_id: 'j2', prawn_id: 'p2', criterion_id: 'c1', value: 9 },
+      { judge_id: 'j2', prawn_id: 'p2', criterion_id: 'c2', value: 9 },
+      { judge_id: 'j2', prawn_id: 'p3', criterion_id: 'c1', value: 8 },
+      { judge_id: 'j2', prawn_id: 'p3', criterion_id: 'c2', value: 7 },
+    ]
+
+    // 1. Fully settled tie: p2 has tiebreak_position=1, p1 has tiebreak_position=2.
+    // p3 has a stale tiebreak_position=1 from an earlier tie, which must be ignored because p3 is not in a tied group.
+    const settled = calculateCompetitionResults({
+      prawns: [
+        { id: 'p1', label: 'A', peeler_id: 'pe1', peeler_name: 'Mum', disqualified: false, tiebreak_position: 2 },
+        { id: 'p2', label: 'B', peeler_id: 'pe2', peeler_name: 'Dad', disqualified: false, tiebreak_position: 1 },
+        { id: 'p3', label: 'C', peeler_id: 'pe3', peeler_name: 'Jack', disqualified: false, tiebreak_position: 1 },
+      ],
+      criteria,
+      judges,
+      scores,
+    })
+
+    expect(settled.hasUnsettledSharedPlace).toBe(false)
+    expect(settled.rankedPrawns.map((r) => ({
+      prawnId: r.prawnId,
+      place: r.place,
+      sharedPlace: r.sharedPlace,
+      settledByTiebreak: r.settledByTiebreak,
+    }))).toEqual([
+      { prawnId: 'p2', place: 1, sharedPlace: false, settledByTiebreak: true },
+      { prawnId: 'p1', place: 2, sharedPlace: false, settledByTiebreak: true },
+      { prawnId: 'p3', place: 3, sharedPlace: false, settledByTiebreak: false },
+    ])
+
+    // 2. Partially set tie-break (p2 has 1, p1 is null) -> group remains a Shared Place
+    const partial = calculateCompetitionResults({
+      prawns: [
+        { id: 'p1', label: 'A', peeler_id: 'pe1', peeler_name: 'Mum', disqualified: false, tiebreak_position: null },
+        { id: 'p2', label: 'B', peeler_id: 'pe2', peeler_name: 'Dad', disqualified: false, tiebreak_position: 1 },
+        { id: 'p3', label: 'C', peeler_id: 'pe3', peeler_name: 'Jack', disqualified: false, tiebreak_position: null },
+      ],
+      criteria,
+      judges,
+      scores,
+    })
+
+    expect(partial.hasUnsettledSharedPlace).toBe(true)
+    expect(partial.rankedPrawns[0]).toMatchObject({
+      place: 1,
+      sharedPlace: true,
+      settledByTiebreak: false,
+    })
+    expect(partial.rankedPrawns[1]).toMatchObject({
+      place: 1,
+      sharedPlace: true,
+      settledByTiebreak: false,
+    })
+
+    // 3. Duplicate tiebreak_position within the tied group -> remains a Shared Place
+    const duplicate = calculateCompetitionResults({
+      prawns: [
+        { id: 'p1', label: 'A', peeler_id: 'pe1', peeler_name: 'Mum', disqualified: false, tiebreak_position: 1 },
+        { id: 'p2', label: 'B', peeler_id: 'pe2', peeler_name: 'Dad', disqualified: false, tiebreak_position: 1 },
+        { id: 'p3', label: 'C', peeler_id: 'pe3', peeler_name: 'Jack', disqualified: false, tiebreak_position: null },
+      ],
+      criteria,
+      judges,
+      scores,
+    })
+
+    expect(duplicate.hasUnsettledSharedPlace).toBe(true)
+    expect(duplicate.rankedPrawns[0].sharedPlace).toBe(true)
+    expect(duplicate.rankedPrawns[1].sharedPlace).toBe(true)
+    expect(duplicate.tieGroups).toEqual([
+      {
+        startPlace: 1,
+        endPlace: 2,
+        settled: false,
+        rows: [
+          expect.objectContaining({ prawnId: 'p1' }),
+          expect.objectContaining({ prawnId: 'p2' }),
+        ],
+      },
+    ])
+    expect(settled.tieGroups).toEqual([
+      {
+        startPlace: 1,
+        endPlace: 2,
+        settled: true,
+        rows: [
+          expect.objectContaining({ prawnId: 'p2' }),
+          expect.objectContaining({ prawnId: 'p1' }),
+        ],
+      },
+    ])
   })
 })
 

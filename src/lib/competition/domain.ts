@@ -99,6 +99,7 @@ export interface Prawn {
   peeler_name?: string
   label: string | null
   disqualified: boolean
+  tiebreak_position?: number | null
   media: PrawnMedia[]
 }
 
@@ -620,6 +621,8 @@ export function evaluateJudgeScorecardReview(params: {
 export interface RankedPrawnRow {
   place: number
   sharedPlace: boolean
+  settledByTiebreak: boolean
+  tiebreakPosition?: number | null
   prawnId: string
   label: string
   peelerId: string
@@ -641,6 +644,13 @@ export interface CountedAiVerdictInput {
   }[]
 }
 
+export interface TieGroupSummary {
+  startPlace: number
+  endPlace: number
+  settled: boolean
+  rows: RankedPrawnRow[]
+}
+
 export interface CompetitionResultsSummary {
   countedJudges: {
     id: string
@@ -655,6 +665,8 @@ export interface CompetitionResultsSummary {
   }[]
   rankedPrawns: RankedPrawnRow[]
   disqualifiedPrawns: RankedPrawnRow[]
+  hasUnsettledSharedPlace: boolean
+  tieGroups: TieGroupSummary[]
 }
 
 /**
@@ -674,6 +686,7 @@ export function calculateCompetitionResults(params: {
     peeler_id: string
     peeler_name: string
     disqualified: boolean
+    tiebreak_position?: number | null
   }[]
   criteria: { id: string; weight: number }[]
   judges: {
@@ -805,6 +818,8 @@ export function calculateCompetitionResults(params: {
     return {
       place: 0,
       sharedPlace: false,
+      settledByTiebreak: false,
+      tiebreakPosition: p.tiebreak_position ?? null,
       prawnId: p.id,
       label: p.label ?? '?',
       peelerId: p.peeler_id,
@@ -830,27 +845,69 @@ export function calculateCompetitionResults(params: {
     if (b.topPickCount !== a.topPickCount) {
       return b.topPickCount - a.topPickCount
     }
+    const tbA =
+      typeof a.tiebreakPosition === 'number' ? a.tiebreakPosition : Infinity
+    const tbB =
+      typeof b.tiebreakPosition === 'number' ? b.tiebreakPosition : Infinity
+    if (tbA !== tbB) {
+      return tbA - tbB
+    }
     return a.label.localeCompare(b.label)
   })
 
-  for (let i = 0; i < activeRows.length; i++) {
-    if (i === 0) {
-      activeRows[i].place = 1
-    } else {
-      const prev = activeRows[i - 1]
-      const cur = activeRows[i]
-      if (
-        cur.finalScore === prev.finalScore &&
-        cur.topPickCount === prev.topPickCount
-      ) {
-        cur.place = prev.place
-        cur.sharedPlace = true
-        prev.sharedPlace = true
-      } else {
-        cur.place = i + 1
-      }
+  // Group consecutive active rows tied on both finalScore and topPickCount
+  const tieGroups: TieGroupSummary[] = []
+  let idx = 0
+  while (idx < activeRows.length) {
+    let groupEnd = idx + 1
+    while (
+      groupEnd < activeRows.length &&
+      activeRows[groupEnd].finalScore === activeRows[idx].finalScore &&
+      activeRows[groupEnd].topPickCount === activeRows[idx].topPickCount
+    ) {
+      groupEnd++
     }
+
+    const groupSize = groupEnd - idx
+    if (groupSize === 1) {
+      activeRows[idx].place = idx + 1
+      activeRows[idx].sharedPlace = false
+      activeRows[idx].settledByTiebreak = false
+    } else {
+      const groupSlice = activeRows.slice(idx, groupEnd)
+      const positions = groupSlice.map((r) => r.tiebreakPosition)
+      const allHaveNumericPosition = positions.every(
+        (pos): pos is number => typeof pos === 'number' && Number.isFinite(pos)
+      )
+      const allDistinct =
+        allHaveNumericPosition && new Set(positions).size === groupSize
+
+      if (allDistinct) {
+        for (let k = idx; k < groupEnd; k++) {
+          activeRows[k].place = k + 1
+          activeRows[k].sharedPlace = false
+          activeRows[k].settledByTiebreak = true
+        }
+      } else {
+        for (let k = idx; k < groupEnd; k++) {
+          activeRows[k].place = idx + 1
+          activeRows[k].sharedPlace = true
+          activeRows[k].settledByTiebreak = false
+        }
+      }
+
+      tieGroups.push({
+        startPlace: idx + 1,
+        endPlace: groupEnd,
+        settled: allDistinct,
+        rows: activeRows.slice(idx, groupEnd),
+      })
+    }
+
+    idx = groupEnd
   }
+
+  const hasUnsettledSharedPlace = activeRows.some((r) => r.sharedPlace)
 
   return {
     countedJudges: countedJudges.map(
@@ -865,6 +922,8 @@ export function calculateCompetitionResults(params: {
     excludedJudges,
     rankedPrawns: activeRows,
     disqualifiedPrawns: disqualifiedRows,
+    hasUnsettledSharedPlace,
+    tieGroups,
   }
 }
 

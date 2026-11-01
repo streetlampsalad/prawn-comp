@@ -65,7 +65,7 @@ async function CompetitionDetailData({
       .order('created_at', { ascending: true }),
     supabase
       .from('prawns')
-      .select('id, competition_id, peeler_id, label, disqualified, created_at')
+      .select('id, competition_id, peeler_id, label, disqualified, tiebreak_position, created_at')
       .eq('competition_id', id)
       .order('label', { ascending: true })
       .order('created_at', { ascending: true }),
@@ -149,6 +149,7 @@ async function CompetitionDetailData({
     peeler_name: peelerNameById.get(p.peeler_id) ?? 'Peeler',
     label: p.label,
     disqualified: Boolean(p.disqualified),
+    tiebreak_position: p.tiebreak_position ?? null,
     media: allMediaRows
       .filter((m) => m.prawn_id === p.id)
       .map((m) => ({

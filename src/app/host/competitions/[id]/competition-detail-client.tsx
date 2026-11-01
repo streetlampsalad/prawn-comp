@@ -16,6 +16,7 @@ import {
   addCriterionAction,
   addJudgeAction,
   addPrawnAction,
+  clearHostTiebreakOrderAction,
   closeCompetitionAction,
   deleteCompetitionAction,
   deleteCriterionAction,
@@ -35,6 +36,7 @@ import {
   revertToSetupAction,
   saveAiJudgeModelSelectionAction,
   setActiveAiVerdictAction,
+  setHostTiebreakOrderAction,
   startAiVerdictAction,
   startJudgingAction,
   toggleAiJudgeCountInResultsAction,
@@ -308,6 +310,7 @@ export function CompetitionDetailClient({
       peeler_id: p.peeler_id,
       peeler_name: p.peeler_name ?? 'Peeler',
       disqualified: p.disqualified,
+      tiebreak_position: p.tiebreak_position ?? null,
     })),
     criteria: criteria.map((c) => ({ id: c.id, weight: Number(c.weight) })),
     judges: judges.map((j) => ({
@@ -1857,6 +1860,180 @@ export function CompetitionDetailClient({
                 ) : null}
               </div>
 
+              {/* Issue #56: Host Tie-break controls for Shared Places */}
+              {results.tieGroups.length > 0 ? (
+                <div className="space-y-2.5 rounded-xl border border-amber-300/80 bg-amber-50/60 p-3.5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="font-bold text-amber-950">
+                        ⚖️ Host Tie-break ({results.hasUnsettledSharedPlace ? 'Action needed before Reveal' : 'All ties settled'})
+                      </h3>
+                      <p className="text-[11px] text-amber-900/80">
+                        {isClosed
+                          ? 'Prawns tied on both Final Score and Top Picks share a place until you set their Host Tie-break order (e.g. coin toss or peel-off).'
+                          : 'Close the Competition to set a Host Tie-break order for any Shared Place.'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    {results.tieGroups.map((group) => {
+                      const groupPrawnIds = group.rows.map((r) => r.prawnId)
+                      const groupKey = `tiebreak-${group.startPlace}`
+                      return (
+                        <div
+                          key={groupKey}
+                          className="rounded-lg border border-amber-200 bg-white p-3"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-bold text-slate-900">
+                                Places {group.startPlace}–{group.endPlace}
+                              </span>
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                                  group.settled
+                                    ? 'bg-emerald-100 text-emerald-900'
+                                    : 'bg-amber-100 text-amber-900'
+                                }`}
+                              >
+                                {group.settled ? 'Settled by Host Tie-break' : 'Unsettled Shared Place'}
+                              </span>
+                            </div>
+
+                            {isClosed ? (
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {!group.settled ? (
+                                  <button
+                                    type="button"
+                                    disabled={isPending}
+                                    onClick={() =>
+                                      runAction(
+                                        `${groupKey}-confirm`,
+                                        () =>
+                                          setHostTiebreakOrderAction({
+                                            competitionId: competition.id,
+                                            orderedPrawnIds: groupPrawnIds,
+                                          }),
+                                        'Host Tie-break order saved.'
+                                      )
+                                    }
+                                    className="rounded-lg bg-amber-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-amber-500 disabled:opacity-50"
+                                  >
+                                    {isActionPending(`${groupKey}-confirm`)
+                                      ? 'Saving…'
+                                      : 'Confirm This Order'}
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={isPending}
+                                    onClick={() =>
+                                      runAction(
+                                        `${groupKey}-clear`,
+                                        () =>
+                                          clearHostTiebreakOrderAction({
+                                            competitionId: competition.id,
+                                            prawnIds: groupPrawnIds,
+                                          }),
+                                        'Host Tie-break cleared.'
+                                      )
+                                    }
+                                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                                  >
+                                    {isActionPending(`${groupKey}-clear`)
+                                      ? 'Clearing…'
+                                      : 'Clear Tie-break'}
+                                  </button>
+                                )}
+                              </div>
+                            ) : null}
+                          </div>
+
+                          <div className="mt-2 space-y-1.5">
+                            {group.rows.map((r, idxInGroup) => {
+                              const targetPlace = group.startPlace + idxInGroup
+                              return (
+                                <div
+                                  key={r.prawnId}
+                                  className="flex items-center justify-between gap-2 rounded-md bg-slate-50 px-2.5 py-1.5"
+                                >
+                                  <div className="flex items-center gap-2">
+                                    <span className="inline-flex h-5 w-6 items-center justify-center rounded-md bg-amber-100 text-[11px] font-bold text-amber-950">
+                                      {group.settled ? `#${targetPlace}` : `=${group.startPlace}`}
+                                    </span>
+                                    <span className="font-semibold text-slate-900">
+                                      Prawn {r.label}
+                                    </span>
+                                    <span className="text-emerald-900">
+                                      ({r.peelerName})
+                                    </span>
+                                  </div>
+
+                                  {isClosed ? (
+                                    <div className="flex items-center gap-1">
+                                      <button
+                                        type="button"
+                                        disabled={isPending || idxInGroup === 0}
+                                        onClick={() => {
+                                          const nextOrder = [...groupPrawnIds]
+                                          const swap = nextOrder[idxInGroup - 1]
+                                          nextOrder[idxInGroup - 1] = nextOrder[idxInGroup]
+                                          nextOrder[idxInGroup] = swap
+                                          runAction(
+                                            `${groupKey}-up-${r.prawnId}`,
+                                            () =>
+                                              setHostTiebreakOrderAction({
+                                                competitionId: competition.id,
+                                                orderedPrawnIds: nextOrder,
+                                              }),
+                                            'Host Tie-break order updated.'
+                                          )
+                                        }}
+                                        aria-label={`Move Prawn ${r.label} up in tie-break`}
+                                        className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+                                      >
+                                        ↑ Higher
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={
+                                          isPending ||
+                                          idxInGroup === group.rows.length - 1
+                                        }
+                                        onClick={() => {
+                                          const nextOrder = [...groupPrawnIds]
+                                          const swap = nextOrder[idxInGroup + 1]
+                                          nextOrder[idxInGroup + 1] = nextOrder[idxInGroup]
+                                          nextOrder[idxInGroup] = swap
+                                          runAction(
+                                            `${groupKey}-down-${r.prawnId}`,
+                                            () =>
+                                              setHostTiebreakOrderAction({
+                                                competitionId: competition.id,
+                                                orderedPrawnIds: nextOrder,
+                                              }),
+                                            'Host Tie-break order updated.'
+                                          )
+                                        }}
+                                        aria-label={`Move Prawn ${r.label} down in tie-break`}
+                                        className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+                                      >
+                                        ↓ Lower
+                                      </button>
+                                    </div>
+                                  ) : null}
+                                </div>
+                              )
+                            })}
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              ) : null}
+
               <p className="text-[11px] text-slate-500">
                 Tap any Prawn row to expand each Judge&apos;s Judge Total, 1–10 Criterion Scores, comment, and the 🤖 AI Judge section.
               </p>
@@ -1946,11 +2123,23 @@ export function CompetitionDetailClient({
                                 isDq ? 'text-rose-700' : 'text-slate-900'
                               }`}
                             >
-                              {isDq
-                                ? 'DQ'
-                                : row.sharedPlace
-                                  ? `=${row.place}`
-                                  : row.place}
+                              <div className="flex flex-wrap items-center gap-1">
+                                <span>
+                                  {isDq
+                                    ? 'DQ'
+                                    : row.sharedPlace
+                                      ? `=${row.place}`
+                                      : row.place}
+                                </span>
+                                {!isDq && row.settledByTiebreak ? (
+                                  <span
+                                    title="Settled by Host Tie-break"
+                                    className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900"
+                                  >
+                                    ⚖️ Tie-break
+                                  </span>
+                                ) : null}
+                              </div>
                             </td>
                             <td className="px-2.5 py-2.5 font-semibold text-slate-900 sm:px-3">
                               <button

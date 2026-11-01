@@ -1702,3 +1702,103 @@ export async function toggleAiJudgeCountInResultsAction(formData: FormData) {
   revalidatePath(`/host/competitions/${competitionId}`)
   return { ok: true }
 }
+
+// ============================================================================
+// Issue #56: Host Tie-break — settle Shared Places in the Ranking
+// ============================================================================
+
+export async function setHostTiebreakOrderAction(params: {
+  competitionId: string
+  orderedPrawnIds: string[]
+}) {
+  const supabase = await requireHostClient()
+  const competitionId = params.competitionId.trim()
+  const orderedPrawnIds = params.orderedPrawnIds.map((id) => id.trim()).filter(Boolean)
+
+  if (!competitionId || orderedPrawnIds.length < 2) {
+    return {
+      ok: false,
+      error: 'At least two tied prawns are required to set a Host Tie-break.',
+    }
+  }
+  if (new Set(orderedPrawnIds).size !== orderedPrawnIds.length) {
+    return {
+      ok: false,
+      error: 'Duplicate prawn IDs in tie-break order.',
+    }
+  }
+
+  const { data: comp } = await supabase
+    .from('competitions')
+    .select('stage')
+    .eq('id', competitionId)
+    .single()
+
+  if (!comp) {
+    return { ok: false, error: 'Competition not found.' }
+  }
+  if (comp.stage !== 'closed') {
+    return {
+      ok: false,
+      error: 'Host Tie-breaks can only be set when the Competition is Closed.',
+    }
+  }
+
+  for (let i = 0; i < orderedPrawnIds.length; i++) {
+    const { error } = await supabase
+      .from('prawns')
+      .update({ tiebreak_position: i + 1 })
+      .eq('id', orderedPrawnIds[i])
+      .eq('competition_id', competitionId)
+
+    if (error) {
+      return { ok: false, error: error.message }
+    }
+  }
+
+  revalidatePath(`/host/competitions/${competitionId}`)
+  return { ok: true }
+}
+
+export async function clearHostTiebreakOrderAction(params: {
+  competitionId: string
+  prawnIds: string[]
+}) {
+  const supabase = await requireHostClient()
+  const competitionId = params.competitionId.trim()
+  const prawnIds = params.prawnIds.map((id) => id.trim()).filter(Boolean)
+
+  if (!competitionId || prawnIds.length === 0) {
+    return { ok: false, error: 'Missing Competition or prawn IDs.' }
+  }
+
+  const { data: comp } = await supabase
+    .from('competitions')
+    .select('stage')
+    .eq('id', competitionId)
+    .single()
+
+  if (!comp) {
+    return { ok: false, error: 'Competition not found.' }
+  }
+  if (comp.stage !== 'closed') {
+    return {
+      ok: false,
+      error: 'Host Tie-breaks can only be changed when the Competition is Closed.',
+    }
+  }
+
+  const { error } = await supabase
+    .from('prawns')
+    .update({ tiebreak_position: null })
+    .in('id', prawnIds)
+    .eq('competition_id', competitionId)
+
+  if (error) {
+    return { ok: false, error: error.message }
+  }
+
+  revalidatePath(`/host/competitions/${competitionId}`)
+  return { ok: true }
+}
+
