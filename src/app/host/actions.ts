@@ -24,6 +24,7 @@ import {
   canCreateReveal,
   evaluateRevealStaleness,
   generatePeelerPortraitStoragePath,
+  generateRevealCartoonSnapshotPath,
   type RevealClipRecord,
   type RevealLineRecord,
   type RevealRecord,
@@ -2011,6 +2012,7 @@ async function loadCompetitionRevealPlanForHost(
     { data: aiVerdictsData },
     { data: aiVerdictScoresData },
     { data: aiVerdictCommentsData },
+    { data: cartoonSnapshotFiles },
   ] = await Promise.all([
     supabase
       .from('competitions')
@@ -2068,6 +2070,9 @@ async function loadCompetitionRevealPlanForHost(
       .from('ai_verdict_comments')
       .select('verdict_id, prawn_id, comment')
       .eq('competition_id', competitionId),
+    supabase.storage
+      .from('reveal-media')
+      .list(`${competitionId}/cartoons`),
   ])
 
   if (!comp) {
@@ -2077,6 +2082,16 @@ async function loadCompetitionRevealPlanForHost(
   const peelerNameById = new Map(
     (peelersData ?? []).map((p) => [p.id, p.name])
   )
+  const snapshotCartoonPathByPeelerId = new Map<string, string>()
+  for (const file of cartoonSnapshotFiles ?? []) {
+    if (file.name && file.name.endsWith('.png')) {
+      const peelerId = file.name.slice(0, -4)
+      snapshotCartoonPathByPeelerId.set(
+        peelerId,
+        generateRevealCartoonSnapshotPath({ competitionId, peelerId })
+      )
+    }
+  }
 
   const activeAiVerdictRow =
     (aiVerdictsData ?? []).find(
@@ -2103,6 +2118,8 @@ async function loadCompetitionRevealPlanForHost(
     label: p.label,
     peeler_id: p.peeler_id,
     peeler_name: peelerNameById.get(p.peeler_id) ?? 'Peeler',
+    peeler_cartoon_path:
+      snapshotCartoonPathByPeelerId.get(p.peeler_id) ?? null,
     disqualified: Boolean(p.disqualified),
     tiebreak_position: p.tiebreak_position ?? null,
     media: allMediaRows.filter((m) => m.prawn_id === p.id),
@@ -2213,6 +2230,16 @@ export async function createOrUpdateRevealAction(formData: FormData) {
     return { ok: false, error: 'Missing Competition ID.' }
   }
 
+  const {
+    hasGeminiApiKey,
+    runRevealClipsBatchJob,
+    runRevealScriptGenerationJob,
+    runRevealTtsBatchJob,
+    snapshotPeelerCartoonsForReveal,
+  } = await import('@/lib/gemini/adapter')
+
+  await snapshotPeelerCartoonsForReveal({ supabase, competitionId })
+
   let loaded: Awaited<ReturnType<typeof loadCompetitionRevealPlanForHost>>
   try {
     loaded = await loadCompetitionRevealPlanForHost(supabase, competitionId)
@@ -2235,12 +2262,6 @@ export async function createOrUpdateRevealAction(formData: FormData) {
   }
 
   const nowIso = new Date().toISOString()
-  const {
-    hasGeminiApiKey,
-    runRevealClipsBatchJob,
-    runRevealScriptGenerationJob,
-    runRevealTtsBatchJob,
-  } = await import('@/lib/gemini/adapter')
   const shouldGenerateAiScript = hasGeminiApiKey()
 
   const { data: revealRow, error: revealErr } = await supabase
@@ -2673,15 +2694,21 @@ export async function regenerateSingleRevealClipAction(params: {
     }
   }
 
-  const { hasGeminiApiKey, generateSinglePodiumClipJob } = await import(
-    '@/lib/gemini/adapter'
-  )
+  const {
+    hasGeminiApiKey,
+    generateSinglePodiumClipJob,
+    snapshotPeelerCartoonsForReveal,
+  } = await import('@/lib/gemini/adapter')
 
   if (!hasGeminiApiKey()) {
     return {
       ok: false,
       error: 'No Gemini API key is configured on the server.',
     }
+  }
+
+  if (!resumeExisting) {
+    await snapshotPeelerCartoonsForReveal({ supabase, competitionId })
   }
 
   let loaded: Awaited<ReturnType<typeof loadCompetitionRevealPlanForHost>>
@@ -2776,6 +2803,16 @@ export async function regenerateStaleRevealPartsAction(params: {
     return { ok: false, error: 'Missing Competition ID.' }
   }
 
+  const {
+    hasGeminiApiKey,
+    runRevealClipsBatchJob,
+    runRevealScriptGenerationJob,
+    runRevealTtsBatchJob,
+    snapshotPeelerCartoonsForReveal,
+  } = await import('@/lib/gemini/adapter')
+
+  await snapshotPeelerCartoonsForReveal({ supabase, competitionId })
+
   let loaded: Awaited<ReturnType<typeof loadCompetitionRevealPlanForHost>>
   try {
     loaded = await loadCompetitionRevealPlanForHost(supabase, competitionId)
@@ -2833,12 +2870,6 @@ export async function regenerateStaleRevealPartsAction(params: {
     hasUnsettledSharedPlace: results.hasUnsettledSharedPlace,
   })
 
-  const {
-    hasGeminiApiKey,
-    runRevealClipsBatchJob,
-    runRevealScriptGenerationJob,
-    runRevealTtsBatchJob,
-  } = await import('@/lib/gemini/adapter')
   const shouldGenerateAi = hasGeminiApiKey()
   const nowIso = new Date().toISOString()
 
@@ -2997,6 +3028,16 @@ export async function regenerateEntireRevealAction(params: {
     return { ok: false, error: 'Missing Competition ID.' }
   }
 
+  const {
+    hasGeminiApiKey,
+    runRevealClipsBatchJob,
+    runRevealScriptGenerationJob,
+    runRevealTtsBatchJob,
+    snapshotPeelerCartoonsForReveal,
+  } = await import('@/lib/gemini/adapter')
+
+  await snapshotPeelerCartoonsForReveal({ supabase, competitionId })
+
   let loaded: Awaited<ReturnType<typeof loadCompetitionRevealPlanForHost>>
   try {
     loaded = await loadCompetitionRevealPlanForHost(supabase, competitionId)
@@ -3018,12 +3059,6 @@ export async function regenerateEntireRevealAction(params: {
     }
   }
 
-  const {
-    hasGeminiApiKey,
-    runRevealClipsBatchJob,
-    runRevealScriptGenerationJob,
-    runRevealTtsBatchJob,
-  } = await import('@/lib/gemini/adapter')
   const shouldGenerateAi = hasGeminiApiKey()
   const nowIso = new Date().toISOString()
 

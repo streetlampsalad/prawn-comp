@@ -17,6 +17,7 @@ import {
   buildRevealTtsRequest,
   computeDeterministicHash,
   generatePeelerCartoonStoragePath,
+  generateRevealCartoonSnapshotPath,
   generateRevealClipStoragePath,
   generateRevealTtsStoragePath,
   parseRevealScriptResponse,
@@ -1391,6 +1392,15 @@ export async function generateSinglePodiumClipJob(params: {
       | null
       | undefined = undefined
 
+    let cartoonImagePart:
+      | {
+          type: 'image'
+          data: string
+          mime_type: string
+        }
+      | null
+      | undefined = undefined
+
     const loadReferenceImageIfNeeded = async () => {
       if (refImagePart !== undefined) return refImagePart
       refImagePart = null
@@ -1414,6 +1424,28 @@ export async function generateSinglePodiumClipJob(params: {
         }
       }
       return refImagePart
+    }
+
+    const loadCartoonImageIfNeeded = async () => {
+      if (cartoonImagePart !== undefined) return cartoonImagePart
+      cartoonImagePart = null
+      const cartoonPath = placeEntry.peelerCartoonStoragePath?.trim()
+      if (cartoonPath) {
+        const { data: blobData, error: dlErr } = await supabase.storage
+          .from('reveal-media')
+          .download(cartoonPath)
+        if (!dlErr && blobData) {
+          const arrBuf = await blobData.arrayBuffer()
+          if (arrBuf.byteLength > 0) {
+            cartoonImagePart = {
+              type: 'image',
+              data: Buffer.from(arrBuf).toString('base64'),
+              mime_type: 'image/png',
+            }
+          }
+        }
+      }
+      return cartoonImagePart
     }
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1460,14 +1492,33 @@ export async function generateSinglePodiumClipJob(params: {
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             const inputParts: any[] = []
             if (turn.turnIndex === 0) {
-              const imgPart = await loadReferenceImageIfNeeded()
+              const [imgPart, cartoonPart] = await Promise.all([
+                loadReferenceImageIfNeeded(),
+                loadCartoonImageIfNeeded(),
+              ])
+              if (!cartoonPart) {
+                // Fall back to the non-cartoon prompt if no Cartoon Portrait is available
+                turnPromptText =
+                  buildPodiumClipPrompts(placeEntry, competitionYear, {
+                    hasCartoonPortrait: false,
+                  }).turns[0]?.prompt ?? turnPromptText
+              }
               if (imgPart) {
                 inputParts.push(imgPart)
+                if (cartoonPart) {
+                  inputParts.push(cartoonPart)
+                }
               } else {
-                turnPromptText = turnPromptText.replace(
-                  /\s*in <IMAGE_REF_0>/g,
-                  ''
-                )
+                turnPromptText = turnPromptText
+                  .replace(/\s*in <IMAGE_REF_0>/g, '')
+                  .replace(/\s*from <IMAGE_REF_0>/g, '')
+                if (cartoonPart) {
+                  inputParts.push(cartoonPart)
+                  turnPromptText = turnPromptText.replace(
+                    /<IMAGE_REF_1>/g,
+                    '<IMAGE_REF_0>'
+                  )
+                }
               }
             }
             inputParts.push({
@@ -1888,6 +1939,85 @@ export async function generatePeelerCartoonPortraitJob(params: {
     return { ok: false, error: plain }
   }
 }
+
+export async function snapshotPeelerCartoonsForReveal(params: {
+  supabase: SupabaseClient
+  competitionId: string
+}): Promise<Map<string, string>> {
+  const { supabase, competitionId } = params
+  const snapshotByPeelerId = new Map<string, string>()
+
+  const [{ data: prawnsData }, { data: peelersData }, { data: existingFiles }] =
+    await Promise.all([
+      supabase
+        .from('prawns')
+        .select('peeler_id')
+        .eq('competition_id', competitionId),
+      supabase
+        .from('peelers')
+        .select('id, cartoon_portrait_path, cartoon_status'),
+      supabase.storage
+        .from('reveal-media')
+        .list(`${competitionId}/cartoons`),
+    ])
+
+  const competitionPeelerIds = new Set(
+    (prawnsData ?? []).map((p) => p.peeler_id)
+  )
+  const readyCartoonByPeelerId = new Map<string, string>()
+  for (const peeler of peelersData ?? []) {
+    if (
+      competitionPeelerIds.has(peeler.id) &&
+      peeler.cartoon_status === 'ready' &&
+      peeler.cartoon_portrait_path
+    ) {
+      readyCartoonByPeelerId.set(peeler.id, peeler.cartoon_portrait_path)
+    }
+  }
+
+  // Remove any stale snapshot files for peelers who no longer have a Cartoon Portrait
+  const pathsToRemove: string[] = []
+  for (const file of existingFiles ?? []) {
+    if (!file.name || !file.name.endsWith('.png')) continue
+    const peelerId = file.name.slice(0, -4)
+    if (!readyCartoonByPeelerId.has(peelerId)) {
+      pathsToRemove.push(`${competitionId}/cartoons/${file.name}`)
+    }
+  }
+  if (pathsToRemove.length > 0) {
+    await supabase.storage.from('reveal-media').remove(pathsToRemove)
+  }
+
+  // Copy each ready Cartoon Portrait from peeler-portraits into reveal-media
+  await Promise.all(
+    Array.from(readyCartoonByPeelerId.entries()).map(
+      async ([peelerId, sourcePath]) => {
+        const { data: blobData, error: dlErr } = await supabase.storage
+          .from('peeler-portraits')
+          .download(sourcePath)
+        if (dlErr || !blobData) return
+        const arrBuf = await blobData.arrayBuffer()
+        if (arrBuf.byteLength === 0) return
+        const snapshotPath = generateRevealCartoonSnapshotPath({
+          competitionId,
+          peelerId,
+        })
+        const { error: upErr } = await supabase.storage
+          .from('reveal-media')
+          .upload(snapshotPath, Buffer.from(arrBuf), {
+            contentType: 'image/png',
+            upsert: true,
+          })
+        if (!upErr) {
+          snapshotByPeelerId.set(peelerId, snapshotPath)
+        }
+      }
+    )
+  )
+
+  return snapshotByPeelerId
+}
+
 
 
 

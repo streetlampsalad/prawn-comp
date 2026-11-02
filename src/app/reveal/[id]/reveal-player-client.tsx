@@ -1194,6 +1194,16 @@ export function RevealPlayerClient({
                 <ConfettiShower />
                 {currentBeat.segment.winner ? (
                   <div className="rounded-3xl border-2 border-amber-400 bg-gradient-to-r from-amber-500/25 via-amber-400/15 to-amber-500/25 p-6 text-center shadow-xl">
+                    {currentBeat.segment.winner.peelerCartoonUrl ? (
+                      <div className="mx-auto mb-3 h-28 w-28 overflow-hidden rounded-full border-2 border-amber-400 bg-slate-950 shadow-lg">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={currentBeat.segment.winner.peelerCartoonUrl}
+                          alt={`${currentBeat.segment.winner.peelerName} Cartoon Portrait`}
+                          className="h-full w-full object-cover"
+                        />
+                      </div>
+                    ) : null}
                     <p className="text-xs font-bold tracking-widest text-amber-300 uppercase">
                       👑 {competition.year} Prawn Peeling Champion 👑
                     </p>
@@ -2276,14 +2286,29 @@ function PlaceBeatView({
                 </button>
               ) : (
                 <div className="animate-in fade-in duration-500 absolute inset-0 flex flex-col items-center justify-center space-y-3 bg-gradient-to-t from-slate-950/95 via-slate-950/80 to-slate-950/65 p-6 text-center backdrop-blur-[2px]">
-                  {placeBeat.bestPhoto?.signed_url ? (
-                    <div className="h-32 w-32 overflow-hidden rounded-2xl border-2 border-amber-400 bg-slate-950 shadow-xl sm:h-40 sm:w-40">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={placeBeat.bestPhoto.signed_url}
-                        alt={`Prawn ${placeBeat.prawnLabel}`}
-                        className="h-full w-full object-cover"
-                      />
+                  {placeBeat.bestPhoto?.signed_url ||
+                  placeBeat.peelerCartoonUrl ? (
+                    <div className="flex items-center justify-center gap-4">
+                      {placeBeat.peelerCartoonUrl ? (
+                        <div className="h-32 w-32 overflow-hidden rounded-full border-2 border-amber-400 bg-slate-950 shadow-xl sm:h-40 sm:w-40">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={placeBeat.peelerCartoonUrl}
+                            alt={`${placeBeat.peelerName} Cartoon Portrait`}
+                            className="h-full w-full object-cover"
+                          />
+                        </div>
+                      ) : null}
+                      {placeBeat.bestPhoto?.signed_url ? (
+                        <div className="h-32 w-32 overflow-hidden rounded-2xl border-2 border-amber-400 bg-slate-950 shadow-xl sm:h-40 sm:w-40">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={placeBeat.bestPhoto.signed_url}
+                            alt={`Prawn ${placeBeat.prawnLabel}`}
+                            className="h-full w-full object-cover"
+                          />
+                        </div>
+                      ) : null}
                     </div>
                   ) : null}
                   <p className="text-xs font-bold tracking-widest text-amber-300 uppercase sm:text-sm">
@@ -2308,14 +2333,28 @@ function PlaceBeatView({
             </div>
           ) : (
             <div className="flex flex-col items-center space-y-4">
-              {placeBeat.bestPhoto?.signed_url ? (
-                <div className="h-52 w-52 overflow-hidden rounded-3xl border-2 border-amber-400 bg-slate-950 shadow-xl">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={placeBeat.bestPhoto.signed_url}
-                    alt={`Prawn ${placeBeat.prawnLabel}`}
-                    className="h-full w-full object-cover"
-                  />
+              {placeBeat.bestPhoto?.signed_url || placeBeat.peelerCartoonUrl ? (
+                <div className="flex flex-wrap items-center justify-center gap-5">
+                  {placeBeat.peelerCartoonUrl ? (
+                    <div className="h-44 w-44 overflow-hidden rounded-full border-2 border-amber-400 bg-slate-950 shadow-xl sm:h-52 sm:w-52">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={placeBeat.peelerCartoonUrl}
+                        alt={`${placeBeat.peelerName} Cartoon Portrait`}
+                        className="h-full w-full object-cover"
+                      />
+                    </div>
+                  ) : null}
+                  {placeBeat.bestPhoto?.signed_url ? (
+                    <div className="h-44 w-44 overflow-hidden rounded-3xl border-2 border-amber-400 bg-slate-950 shadow-xl sm:h-52 sm:w-52">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={placeBeat.bestPhoto.signed_url}
+                        alt={`Prawn ${placeBeat.prawnLabel}`}
+                        className="h-full w-full object-cover"
+                      />
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
               <p className="text-sm font-bold tracking-widest text-amber-300 uppercase">

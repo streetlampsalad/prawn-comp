@@ -24,6 +24,7 @@ import {
 import {
   buildRevealPlan,
   canCreateReveal,
+  generateRevealCartoonSnapshotPath,
   isRevealClipStuckGenerating,
   type RevealClipRecord,
   type RevealLineRecord,
@@ -73,6 +74,7 @@ async function RevealPageData({
     { data: revealData },
     { data: revealLinesData },
     { data: revealClipsData },
+    { data: cartoonSnapshotFiles },
   ] = await Promise.all([
     supabase
       .from('competitions')
@@ -154,6 +156,9 @@ async function RevealPageData({
       )
       .eq('competition_id', id)
       .order('place', { ascending: false }),
+    supabase.storage
+      .from('reveal-media')
+      .list(`${id}/cartoons`),
   ])
 
   if (!compData) {
@@ -168,6 +173,16 @@ async function RevealPageData({
     past_wins: allPastWins.filter((w) => w.peeler_id === peeler.id),
   }))
   const peelerNameById = new Map(peelers.map((p) => [p.id, p.name]))
+  const snapshotCartoonPathByPeelerId = new Map<string, string>()
+  for (const file of cartoonSnapshotFiles ?? []) {
+    if (file.name && file.name.endsWith('.png')) {
+      const peelerId = file.name.slice(0, -4)
+      snapshotCartoonPathByPeelerId.set(
+        peelerId,
+        generateRevealCartoonSnapshotPath({ competitionId: id, peelerId })
+      )
+    }
+  }
 
   // Sign URLs for prawn-media + welcome banner
   const allMediaRows = (mediaData ?? []) as PrawnMedia[]
@@ -188,12 +203,13 @@ async function RevealPageData({
     }
   }
 
-  // Sign URLs for reveal-media (TTS audio & Podium Clips)
+  // Sign URLs for reveal-media (TTS audio, Podium Clips, & snapshot Cartoon Portraits)
   const rawLines = (revealLinesData ?? []) as RevealLineRecord[]
   const rawClips = (revealClipsData ?? []) as RevealClipRecord[]
   const revealMediaPaths = [
     ...rawLines.map((l) => l.audio_path ?? ''),
     ...rawClips.map((c) => c.storage_path ?? ''),
+    ...Array.from(snapshotCartoonPathByPeelerId.values()),
   ].filter(Boolean)
 
   const signedRevealMediaUrls = new Map<string, string>()
@@ -319,7 +335,16 @@ async function RevealPageData({
       aiJudgeCountInResults: Boolean(competition.ai_judge_count_in_results),
     },
     results,
-    prawns,
+    prawns: prawns.map((p) => {
+      const cartoonPath = snapshotCartoonPathByPeelerId.get(p.peeler_id) ?? null
+      return {
+        ...p,
+        peeler_cartoon_path: cartoonPath,
+        peeler_cartoon_url: cartoonPath
+          ? (signedRevealMediaUrls.get(cartoonPath) ?? null)
+          : null,
+      }
+    }),
     judges,
     comments,
     activeAiVerdict: activeAiVerdict

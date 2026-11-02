@@ -12,6 +12,7 @@ import {
   evaluateRevealStaleness,
   generatePeelerCartoonStoragePath,
   generatePeelerPortraitStoragePath,
+  generateRevealCartoonSnapshotPath,
   generateRevealClipStoragePath,
   generateRevealTtsStoragePath,
   isRevealClipStuckGenerating,
@@ -1604,5 +1605,135 @@ describe('buildRevealPlan (Issue #58)', () => {
     expect(req.aspectRatio).toBe('1:1')
     expect(req.prompt).toMatch(/cartoon/i)
     expect(req.prompt).toMatch(/family-friendly|stylized/i)
+  })
+
+  it('includes Peeler Cartoon Portraits only on unmask/finale, leaves fingerprints unchanged, and adds <IMAGE_REF_1> to Podium Clip prompts when present (Issue #70)', () => {
+    expect(
+      generateRevealCartoonSnapshotPath({
+        competitionId: 'comp-2026',
+        peelerId: 'peeler-1',
+      })
+    ).toBe('comp-2026/cartoons/peeler-1.png')
+
+    const results = calculateCompetitionResults({
+      prawns: fivePrawns,
+      criteria,
+      judges: baseJudges,
+      scores: baseScores,
+      countedAiVerdict: null,
+    })
+
+    const planWithoutCartoons = buildRevealPlan({
+      competition: {
+        id: 'comp-2026',
+        name: '2026 Bares Family Prawn Peeling Competition',
+        year: 2026,
+        welcomeBannerUrl: null,
+        aiJudgeCountInResults: false,
+      },
+      results,
+      prawns: fivePrawns,
+      judges: baseJudges,
+      comments: baseComments,
+      activeAiVerdict: null,
+      pastWins,
+      referencePrawns: [],
+      referenceBucketPublicUrlBase: '',
+    })
+
+    const planWithCartoons = buildRevealPlan({
+      competition: {
+        id: 'comp-2026',
+        name: '2026 Bares Family Prawn Peeling Competition',
+        year: 2026,
+        welcomeBannerUrl: null,
+        aiJudgeCountInResults: false,
+      },
+      results,
+      prawns: fivePrawns.map((p) =>
+        p.peeler_id === 'pe1'
+          ? {
+              ...p,
+              peeler_cartoon_url: 'https://example.com/cartoon-peeler-1.png',
+              peeler_cartoon_path: 'comp-2026/cartoons/pe1.png',
+            }
+          : p
+      ),
+      judges: baseJudges,
+      comments: baseComments,
+      activeAiVerdict: null,
+      pastWins,
+      referencePrawns: [],
+      referenceBucketPublicUrlBase: '',
+    })
+
+    // 1. Fingerprints must be completely unchanged by Portrait / Cartoon Portrait changes
+    expect(planWithCartoons.planFingerprint).toBe(
+      planWithoutCartoons.planFingerprint
+    )
+    expect(
+      planWithCartoons.flatBeats.map((b) => b.sourceFingerprint)
+    ).toEqual(planWithoutCartoons.flatBeats.map((b) => b.sourceFingerprint))
+
+    const podiumWith = planWithCartoons.segments.find(
+      (s) => s.kind === 'podium'
+    )!
+    const podiumWithout = planWithoutCartoons.segments.find(
+      (s) => s.kind === 'podium'
+    )!
+    expect(podiumWith.kind).toBe('podium')
+    expect(podiumWithout.kind).toBe('podium')
+    if (podiumWith.kind === 'podium' && podiumWithout.kind === 'podium') {
+      expect(podiumWith.places.map((p) => p.clipSourceFingerprint)).toEqual(
+        podiumWithout.places.map((p) => p.clipSourceFingerprint)
+      )
+
+      const firstPlaceWith = podiumWith.places.find((p) => p.place === 1)!
+      const firstPlaceWithout = podiumWithout.places.find((p) => p.place === 1)!
+
+      expect(firstPlaceWith.peelerCartoonUrl).toBe(
+        'https://example.com/cartoon-peeler-1.png'
+      )
+      expect(firstPlaceWith.peelerCartoonStoragePath).toBe(
+        'comp-2026/cartoons/pe1.png'
+      )
+      expect(firstPlaceWithout.peelerCartoonUrl).toBeNull()
+
+      // 2. Pre-unmask beats never carry peelerCartoonUrl; unmask beat carries it
+      for (const beat of firstPlaceWith.beats) {
+        if (beat.kind === 'unmask') {
+          expect(beat.peelerCartoonUrl).toBe(
+            'https://example.com/cartoon-peeler-1.png'
+          )
+        } else {
+          expect('peelerCartoonUrl' in beat).toBe(false)
+        }
+      }
+
+      // 3. Podium Clip prompts: unchanged when absent, includes <IMAGE_REF_1> cartoon reference when present
+      const promptsWithout = buildPodiumClipPrompts(firstPlaceWithout, 2026)
+      const promptsWith = buildPodiumClipPrompts(firstPlaceWith, 2026)
+
+      expect(promptsWithout.turns[0].prompt).toContain('<IMAGE_REF_0>')
+      expect(promptsWithout.turns[0].prompt).not.toContain('<IMAGE_REF_1>')
+      expect(promptsWithout.turns[0].prompt).toContain(
+        'Do not show any human faces or people; the prawn in <IMAGE_REF_0> is the sole hero character.'
+      )
+
+      expect(promptsWith.turns[0].prompt).toContain('<IMAGE_REF_0>')
+      expect(promptsWith.turns[0].prompt).toContain('<IMAGE_REF_1>')
+      expect(promptsWith.turns[0].prompt).toMatch(
+        /no real people.*only.*cartoon character from <IMAGE_REF_1>/i
+      )
+    }
+
+    const finaleWith = planWithCartoons.segments.find(
+      (s) => s.kind === 'finale'
+    )!
+    if (finaleWith.kind === 'finale') {
+      expect(finaleWith.winner?.peelerCartoonUrl).toBe(
+        'https://example.com/cartoon-peeler-1.png'
+      )
+    }
   })
 })
