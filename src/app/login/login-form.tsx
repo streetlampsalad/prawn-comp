@@ -18,7 +18,7 @@ export function LoginForm({ initialError }: { initialError?: string }) {
     state.status === 'error'
       ? state.message
       : initialError === 'unauthorized'
-        ? 'Access denied. Only the Host email can access the dashboard.'
+        ? 'Access denied. Only an authorized Host email can access the dashboard.'
         : initialError === 'invalid_link'
           ? 'That magic link is invalid or has expired. Please request a new one.'
           : null
@@ -33,7 +33,7 @@ export function LoginForm({ initialError }: { initialError?: string }) {
           Host Sign In
         </h1>
         <p className="mt-1 text-sm text-slate-600">
-          Step 1 of 2: Enter the Host email address to receive a one-tap sign-in link.
+          Step 1 of 2: Enter an authorized Host email address to receive a one-tap sign-in link.
         </p>
       </div>
 

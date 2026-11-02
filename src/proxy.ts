@@ -71,7 +71,7 @@ export async function proxy(request: NextRequest) {
   const decision = resolveHostRouteDecision({
     pathname: request.nextUrl.pathname,
     userEmail: user?.email,
-    configuredHostEmail: process.env.HOST_EMAIL,
+    configuredHostEmail: process.env.HOST_EMAILS ?? process.env.HOST_EMAIL,
   })
 
   if (decision.action === 'redirect') {

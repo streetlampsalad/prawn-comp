@@ -1,10 +1,22 @@
 import { describe, expect, it } from 'vitest'
-import { isHostEmail, normalizeEmail } from '@/lib/auth/host'
+import { isHostEmail, normalizeEmail, parseHostEmails } from '@/lib/auth/host'
 import { resolveHostRouteDecision } from '@/proxy'
 
 describe('Host email allowlist verification', () => {
   it('normalizes whitespace and case', () => {
     expect(normalizeEmail('  JackBares@Gmail.com ')).toBe('jackbares@gmail.com')
+  })
+
+  it('parses multiple configured host emails from comma, semicolon, and whitespace lists', () => {
+    expect(parseHostEmails('jackbares@gmail.com')).toEqual(['jackbares@gmail.com'])
+    expect(
+      parseHostEmails('jackbares@gmail.com, jack.bares@bunnings.com.au')
+    ).toEqual(['jackbares@gmail.com', 'jack.bares@bunnings.com.au'])
+    expect(
+      parseHostEmails('  JackBares@gmail.com ; JACK.BARES@bunnings.com.au  ')
+    ).toEqual(['jackbares@gmail.com', 'jack.bares@bunnings.com.au'])
+    expect(parseHostEmails('')).toEqual([])
+    expect(parseHostEmails(undefined)).toEqual([])
   })
 
   it('accepts only the configured Host email regardless of case', () => {
@@ -14,10 +26,18 @@ describe('Host email allowlist verification', () => {
     expect(isHostEmail('', 'jackbares@gmail.com')).toBe(false)
     expect(isHostEmail('jackbares@gmail.com', '')).toBe(false)
   })
+
+  it('accepts any valid email when multiple host emails are configured', () => {
+    const multiple = 'jackbares@gmail.com, jack.bares@bunnings.com.au'
+    expect(isHostEmail('jackbares@gmail.com', multiple)).toBe(true)
+    expect(isHostEmail('jack.bares@bunnings.com.au', multiple)).toBe(true)
+    expect(isHostEmail('Jack.Bares@Bunnings.com.au', multiple)).toBe(true)
+    expect(isHostEmail('other@example.com', multiple)).toBe(false)
+  })
 })
 
 describe('Host route protection decisions', () => {
-  const configuredHostEmail = 'jackbares@gmail.com'
+  const configuredHostEmail = 'jackbares@gmail.com, jack.bares@bunnings.com.au'
 
   it('redirects unauthenticated visitors away from /host to /login', () => {
     expect(
@@ -39,11 +59,19 @@ describe('Host route protection decisions', () => {
     ).toEqual({ action: 'redirect', destination: '/login?error=unauthorized' })
   })
 
-  it('allows the authenticated Host into /host', () => {
+  it('allows any configured authenticated Host into /host', () => {
     expect(
       resolveHostRouteDecision({
         pathname: '/host',
         userEmail: 'jackbares@gmail.com',
+        configuredHostEmail,
+      })
+    ).toEqual({ action: 'allow' })
+
+    expect(
+      resolveHostRouteDecision({
+        pathname: '/host',
+        userEmail: 'jack.bares@bunnings.com.au',
         configuredHostEmail,
       })
     ).toEqual({ action: 'allow' })
@@ -69,17 +97,17 @@ describe('Host route protection decisions', () => {
     expect(
       resolveHostRouteDecision({
         pathname: '/reveal/comp-2026',
-        userEmail: 'jackbares@gmail.com',
+        userEmail: 'jack.bares@bunnings.com.au',
         configuredHostEmail,
       })
     ).toEqual({ action: 'allow' })
   })
 
-  it('redirects the authenticated Host from /login to /host', () => {
+  it('redirects an authenticated Host from /login to /host', () => {
     expect(
       resolveHostRouteDecision({
         pathname: '/login',
-        userEmail: 'jackbares@gmail.com',
+        userEmail: 'jack.bares@bunnings.com.au',
         configuredHostEmail,
       })
     ).toEqual({ action: 'redirect', destination: '/host' })

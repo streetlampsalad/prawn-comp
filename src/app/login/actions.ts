@@ -29,7 +29,7 @@ export async function requestMagicLink(
   if (!isHostEmail(email)) {
     return {
       status: 'error',
-      message: 'Access denied. Only the registered Host email can sign in.',
+      message: 'Access denied. Only registered Host emails can sign in.',
       submittedEmail: email,
     }
   }
