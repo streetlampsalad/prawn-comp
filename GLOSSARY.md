@@ -14,6 +14,14 @@ _Avoid_: Admin, organiser, owner
 A family member who may take part across many competitions; in any competition they enter, they peel exactly one prawn and nominate exactly one judge.
 _Avoid_: Participant, contestant, competitor, entrant
 
+**Portrait**:
+An optional photo of a peeler, kept across competitions, that only the AI uses to draw a cartoon likeness of them; never shown to judges.
+_Avoid_: Avatar, profile picture, headshot
+
+**Cartoon Portrait**:
+The AI-drawn cartoon likeness of a peeler made from their portrait, approved by the host and reused in every reveal.
+_Avoid_: Caricature, avatar, cartoon
+
 **Past Win**:
 A year a peeler is recorded by the host as having won the competition; every year has at most one winner. Past wins are shown in the Reveal but never to judges.
 _Avoid_: Title, trophy, championship, victory
@@ -61,12 +69,16 @@ A single peeled prawn entered into a competition by one peeler, presented to jud
 _Avoid_: Entry, submission, item
 
 **Prawn Label**:
-The anonymous letter a prawn is shown under (e.g. "Prawn C"), chosen by the host to match the letter written on its plate; identical for every judge within a competition.
+The anonymous letter a prawn is shown under (e.g. "Prawn C"), chosen by the host to match the letter written on its plate; identical for every judge within a competition. Peelers know each other's letters, so in the reveal it stays hidden until the prawn is unmasked.
 _Avoid_: Prawn number, code, alias
 
 **Welcome Banner**:
 An optional image for a competition that greets judges when they open their invite link.
 _Avoid_: Cover, hero, header image
+
+**Location**:
+Where a competition is held: a nickname used throughout the reveal, plus an address used only to look up facts about it.
+_Avoid_: Venue, address, place
 
 **Starter Set**:
 The default criteria and rules a new competition begins with, unless it copies them from a previous competition instead.
@@ -170,9 +182,25 @@ _Avoid_: Ceremony, presentation, slideshow
 The AI-written, host-editable lines the announcer says throughout the reveal; a light-hearted roast of the prawns, never of the peelers.
 _Avoid_: Commentary, narration, copy
 
+**Unmask**:
+The moment in the reveal when a place's prawn label, peeler, prawn photos and cartoon portrait are shown together for the first time.
+_Avoid_: Reveal (for a single place), name drop
+
 **Podium Clip**:
-A short AI-generated video that unmasks one of the top three prawns in the reveal, starring the prawn itself, with its peeler's name on screen.
+A short AI-generated video that unmasks one of the top three prawns in the reveal, starring the prawn itself and its peeler's cartoon portrait, with the peeler's name on screen.
 _Avoid_: Winner video, finale video, AI video
+
+**Opening Clip**:
+A short AI-generated, sports-broadcast-style video that opens the reveal, over which the announcer introduces the competition.
+_Avoid_: Intro video, trailer
+
+**Moment**:
+Something that happened on competition day, noted by the host as optional text and/or one photo or video, for the reveal to commentate on; never shown to judges.
+_Avoid_: Context, metadata, note, highlight
+
+**Location Briefing**:
+A short, host-editable summary of facts about where and when a competition was held (such as the weather) that the reveal script draws on.
+_Avoid_: Location info, weather report
 
 **Hall of Fame**:
 The part of the reveal that celebrates past champions from their past wins.

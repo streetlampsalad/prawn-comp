@@ -10,6 +10,6 @@ The family watches the **Reveal** together on the lounge-room TV. It has to be s
 
 ## Consequences
 
-- Each Podium Clip stars the prawn (its photo as a reference image), with the Peeler's name as on-screen text. No photos of people are stored or sent to the AI.
+- Each Podium Clip stars the prawn (its photo as a reference image), with the Peeler's name as on-screen text. No photos of people are stored or sent to the AI. _(Replaced by [ADR 0005](./0005-peeler-likenesses-and-moment-photos.md).)_
 - Any Podium Clip that fails or is missing falls back to the standard web animation for that place, so the Reveal can always be played.
 - Video and voice generation run as resumable background steps, following the AI Verdict job pattern. These models may need a paid Gemini tier, unlike the free-tier AI Judge in ADR 0002.

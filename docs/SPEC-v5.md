@@ -1,5 +1,7 @@
 # Prawn Peeling Judging — Spec (v5): The Reveal
 
+> Amended by [SPEC-v6.md](./SPEC-v6.md) (hidden letters, single podium unmask, Portraits, Location, Moments) and [ADR 0005](./adr/0005-peeler-likenesses-and-moment-photos.md).
+
 Builds on [SPEC-v4.md](./SPEC-v4.md). Terms in **bold** are defined in [GLOSSARY.md](../GLOSSARY.md). Decisions: [ADR 0002](./adr/0002-gemini-ai-judge.md) (Gemini), [ADR 0003](./adr/0003-ai-judge-reference-prawns.md) (Reference Prawns), [ADR 0004](./adr/0004-reveal-web-with-podium-clips.md) (Reveal as a web presentation with Podium Clips). Where this spec contradicts earlier specs, this spec wins. In particular:
 
 - **Past Wins** are now shown in the Reveal. This reverses the SPEC-v3 out-of-scope item. They are still never shown to Judges or sent to the AI Judge.
