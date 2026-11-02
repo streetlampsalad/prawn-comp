@@ -9,10 +9,12 @@ import {
   type RawGeminiModel,
 } from '@/lib/competition/domain'
 import {
+  OPENING_CLIP_MAX_CARTOON_REFS,
   PEELER_CARTOON_PORTRAIT_MODEL_ID,
   REVEAL_PODIUM_CLIP_MODEL_ID,
   buildGoogleWeatherLookupUrls,
   buildLocationBriefingPrompt,
+  buildOpeningClipPrompts,
   buildPeelerCartoonPortraitPrompt,
   buildPodiumClipPrompts,
   buildRevealScriptPrompt,
@@ -22,6 +24,7 @@ import {
   generatePeelerCartoonStoragePath,
   generateRevealCartoonSnapshotPath,
   generateRevealClipStoragePath,
+  generateRevealOpeningClipStoragePath,
   generateRevealTtsStoragePath,
   parseRevealScriptResponse,
   planNextRevealClipStep,
@@ -1777,8 +1780,25 @@ export async function runRevealClipsBatchJob(params: {
     return true
   })
 
-  await Promise.all(
-    placesToGenerate.map((placeEntry) =>
+  const shouldIncludeOpening = requestedSet ? requestedSet.has(0) : true
+  let generateOpening = false
+  if (shouldIncludeOpening) {
+    if (requestedSet) {
+      generateOpening = true
+    } else {
+      const existingOpening = clipMap.get(0)
+      if (
+        !existingOpening ||
+        existingOpening.status !== 'ready' ||
+        !existingOpening.storage_path
+      ) {
+        generateOpening = true
+      }
+    }
+  }
+
+  await Promise.all([
+    ...placesToGenerate.map((placeEntry) =>
       generateSinglePodiumClipJob({
         supabase,
         revealId,
@@ -1787,10 +1807,418 @@ export async function runRevealClipsBatchJob(params: {
         placeEntry,
         resumeExisting,
       })
-    )
-  )
+    ),
+    ...(generateOpening
+      ? [
+          generateOpeningClipJob({
+            supabase,
+            revealId,
+            competitionId,
+            plan,
+            resumeExisting,
+          }),
+        ]
+      : []),
+  ])
 
   return { ok: true }
+}
+
+// ============================================================================
+// Issue #73: Opening Clip Generation (Omni Flash 10-20s sports-broadcast intro)
+// ============================================================================
+
+export async function generateOpeningClipJob(params: {
+  supabase: SupabaseClient
+  revealId: string
+  competitionId: string
+  plan: RevealPlan
+  resumeExisting?: boolean
+  timeBudgetMs?: number
+}): Promise<{
+  ok: boolean
+  status?: 'generating' | 'ready' | 'failed'
+  storagePath?: string
+  error?: string
+}> {
+  const {
+    supabase,
+    revealId,
+    competitionId,
+    plan,
+    resumeExisting = true,
+    timeBudgetMs = 150_000,
+  } = params
+
+  if (!hasGeminiApiKey()) {
+    return {
+      ok: false,
+      status: 'failed',
+      error: 'No Gemini API key is configured on the server.',
+    }
+  }
+
+  const [{ data: compRow }, { data: revealRow }, { data: cartoonFiles }, { data: existingRow }] =
+    await Promise.all([
+      supabase
+        .from('competitions')
+        .select('location_nickname')
+        .eq('id', competitionId)
+        .maybeSingle(),
+      supabase
+        .from('reveals')
+        .select('location_briefing')
+        .eq('id', revealId)
+        .maybeSingle(),
+      supabase.storage
+        .from('reveal-media')
+        .list(`${competitionId}/cartoons`),
+      supabase
+        .from('reveal_clips')
+        .select(
+          'id, status, completed_turns, last_completed_interaction_id, gemini_interaction_id, source_fingerprint, storage_path'
+        )
+        .eq('reveal_id', revealId)
+        .eq('place', 0)
+        .maybeSingle(),
+    ])
+
+  const cartoonSnapshotPaths = (cartoonFiles ?? [])
+    .filter((f) => Boolean(f.name && f.name.endsWith('.png')))
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map((f) => `${competitionId}/cartoons/${f.name}`)
+
+  const includeLineup =
+    cartoonSnapshotPaths.length >= 1 &&
+    cartoonSnapshotPaths.length <= OPENING_CLIP_MAX_CARTOON_REFS
+
+  const promptPlan = buildOpeningClipPrompts({
+    competitionDisplayName: plan.competitionDisplayName,
+    year: plan.competitionYear,
+    locationNickname: compRow?.location_nickname ?? null,
+    locationBriefing: revealRow?.location_briefing ?? null,
+    cartoonCount: includeLineup ? cartoonSnapshotPaths.length : 0,
+    targetSeconds: 20,
+  })
+
+  const sourceFp = computeDeterministicHash({
+    kind: 'opening',
+    competitionId,
+    year: plan.competitionYear,
+    displayName: plan.competitionDisplayName,
+  })
+
+  const canResume = Boolean(
+    resumeExisting &&
+      existingRow &&
+      existingRow.source_fingerprint === sourceFp
+  )
+
+  let completedTurns = canResume
+    ? Math.max(0, Number(existingRow?.completed_turns ?? 0))
+    : 0
+  let lastCompletedInteractionId = canResume
+    ? existingRow?.last_completed_interaction_id?.trim() || null
+    : null
+  let inFlightInteractionId = canResume
+    ? existingRow?.gemini_interaction_id?.trim() || null
+    : null
+
+  await supabase.from('reveal_clips').upsert(
+    {
+      reveal_id: revealId,
+      competition_id: competitionId,
+      kind: 'opening',
+      place: 0,
+      prawn_id: null,
+      target_seconds: promptPlan.targetSeconds,
+      status: 'generating',
+      model_id: REVEAL_PODIUM_CLIP_MODEL_ID,
+      completed_turns: completedTurns,
+      last_completed_interaction_id: lastCompletedInteractionId,
+      gemini_interaction_id: inFlightInteractionId,
+      error_message: null,
+      raw_error_code: null,
+      raw_error_status: null,
+      raw_error_message: null,
+      source_fingerprint: sourceFp,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: 'reveal_id,place' }
+  )
+
+  try {
+    const ai = getGeminiClient()
+    const runStartedAt = Date.now()
+
+    const loadCartoonLineupPartsIfNeeded = async () => {
+      if (!includeLineup) return []
+      const parts: Array<{ type: 'image'; data: string; mime_type: string }> =
+        []
+      for (const path of cartoonSnapshotPaths) {
+        const { data: blobData, error: dlErr } = await supabase.storage
+          .from('reveal-media')
+          .download(path)
+        if (!dlErr && blobData) {
+          const arrBuf = await blobData.arrayBuffer()
+          if (arrBuf.byteLength > 0) {
+            parts.push({
+              type: 'image',
+              data: Buffer.from(arrBuf).toString('base64'),
+              mime_type: 'image/png',
+            })
+          }
+        }
+      }
+      return parts
+    }
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    let finalInteraction: any = null
+
+    while (true) {
+      const step = planNextRevealClipStep({
+        promptPlan,
+        completedTurns,
+        lastCompletedInteractionId,
+        inFlightInteractionId,
+      })
+
+      if (step.kind === 'finalize') {
+        if (!finalInteraction && step.finalInteractionId) {
+          finalInteraction = await ai.interactions.get(step.finalInteractionId)
+        }
+        break
+      }
+
+      if (Date.now() - runStartedAt >= timeBudgetMs) {
+        return { ok: true, status: 'generating' }
+      }
+
+      const turn = step.turn
+      for (let attempt = 1; ; attempt++) {
+        await supabase
+          .from('reveal_clips')
+          .update({
+            attempt_count: attempt,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('reveal_id', revealId)
+          .eq('place', 0)
+
+        try {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          let interaction: any = null
+
+          if (step.kind === 'poll_turn' && attempt === 1) {
+            interaction = await ai.interactions.get(step.interactionId)
+          } else {
+            let turnPromptText = turn.prompt
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            const inputParts: any[] = []
+            if (turn.turnIndex === 0) {
+              const lineupParts = await loadCartoonLineupPartsIfNeeded()
+              if (
+                lineupParts.length >= 1 &&
+                lineupParts.length <= OPENING_CLIP_MAX_CARTOON_REFS
+              ) {
+                for (const p of lineupParts) {
+                  inputParts.push(p)
+                }
+                if (lineupParts.length !== cartoonSnapshotPaths.length) {
+                  turnPromptText =
+                    buildOpeningClipPrompts({
+                      competitionDisplayName: plan.competitionDisplayName,
+                      year: plan.competitionYear,
+                      locationNickname: compRow?.location_nickname ?? null,
+                      locationBriefing: revealRow?.location_briefing ?? null,
+                      cartoonCount: lineupParts.length,
+                      targetSeconds: 20,
+                    }).turns[0]?.prompt ?? turnPromptText
+                }
+              } else {
+                turnPromptText =
+                  buildOpeningClipPrompts({
+                    competitionDisplayName: plan.competitionDisplayName,
+                    year: plan.competitionYear,
+                    locationNickname: compRow?.location_nickname ?? null,
+                    locationBriefing: revealRow?.location_briefing ?? null,
+                    cartoonCount: 0,
+                    targetSeconds: 20,
+                  }).turns[0]?.prompt ?? turnPromptText
+              }
+            }
+            inputParts.push({
+              type: 'text',
+              text: turnPromptText,
+            })
+
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            const reqPayload: any = {
+              model: promptPlan.model,
+              input: inputParts,
+              response_format: {
+                type: 'video',
+                aspect_ratio: promptPlan.aspectRatio,
+                resolution: promptPlan.resolution,
+                duration: `${turn.durationSeconds}s`,
+              },
+            }
+            const prevId =
+              turn.turnIndex > 0 ? lastCompletedInteractionId : null
+            if (prevId) {
+              reqPayload.previous_interaction_id = prevId
+            }
+
+            interaction = await ai.interactions.create(reqPayload)
+            if (interaction.id) {
+              inFlightInteractionId = interaction.id
+              await supabase
+                .from('reveal_clips')
+                .update({
+                  gemini_interaction_id: interaction.id,
+                  updated_at: new Date().toISOString(),
+                })
+                .eq('reveal_id', revealId)
+                .eq('place', 0)
+            }
+          }
+
+          while (
+            interaction.id &&
+            (interaction.status === 'in_progress' ||
+              interaction.status === 'queued') &&
+            Date.now() - runStartedAt < timeBudgetMs
+          ) {
+            await new Promise((r) => setTimeout(r, 2500))
+            interaction = await ai.interactions.get(interaction.id)
+            await supabase
+              .from('reveal_clips')
+              .update({
+                updated_at: new Date().toISOString(),
+              })
+              .eq('reveal_id', revealId)
+              .eq('place', 0)
+          }
+
+          if (
+            interaction.status === 'in_progress' ||
+            interaction.status === 'queued'
+          ) {
+            return { ok: true, status: 'generating' }
+          }
+
+          if (interaction.status === 'completed') {
+            completedTurns = step.turnIndex + 1
+            lastCompletedInteractionId = interaction.id ?? null
+            inFlightInteractionId = interaction.id ?? null
+            finalInteraction = interaction
+            await supabase
+              .from('reveal_clips')
+              .update({
+                completed_turns: completedTurns,
+                last_completed_interaction_id: lastCompletedInteractionId,
+                gemini_interaction_id: inFlightInteractionId,
+                updated_at: new Date().toISOString(),
+              })
+              .eq('reveal_id', revealId)
+              .eq('place', 0)
+            break
+          }
+
+          inFlightInteractionId = null
+          const classified = classifyGeminiError(interaction)
+          const decision = evaluateGeminiRetryPolicy({
+            category: classified.category,
+            attemptNumber: attempt,
+          })
+          if (
+            decision.shouldRetry &&
+            Date.now() - runStartedAt + decision.delayMs < timeBudgetMs
+          ) {
+            await new Promise((r) => setTimeout(r, decision.delayMs))
+            continue
+          }
+          throw interaction
+        } catch (attemptErr) {
+          inFlightInteractionId = null
+          const classified = classifyGeminiError(attemptErr)
+          const decision = evaluateGeminiRetryPolicy({
+            category: classified.category,
+            attemptNumber: attempt,
+          })
+          if (
+            decision.shouldRetry &&
+            Date.now() - runStartedAt + decision.delayMs < timeBudgetMs
+          ) {
+            await new Promise((r) => setTimeout(r, decision.delayMs))
+            continue
+          }
+          throw attemptErr
+        }
+      }
+    }
+
+    const videoBuffer = await extractVideoBufferFromInteraction({
+      interaction: finalInteraction,
+    })
+
+    if (!videoBuffer || videoBuffer.byteLength === 0) {
+      throw new Error(
+        'Gemini Omni Flash completed without returning video bytes for the Opening Clip.'
+      )
+    }
+
+    const storagePath = generateRevealOpeningClipStoragePath({
+      competitionId,
+      sourceFingerprint: sourceFp,
+    })
+
+    const { error: uploadErr } = await supabase.storage
+      .from('reveal-media')
+      .upload(storagePath, videoBuffer, {
+        contentType: 'video/mp4',
+        upsert: true,
+      })
+
+    if (uploadErr) {
+      throw new Error(uploadErr.message)
+    }
+
+    await supabase
+      .from('reveal_clips')
+      .update({
+        status: 'ready',
+        model_id: REVEAL_PODIUM_CLIP_MODEL_ID,
+        completed_turns: promptPlan.turns.length,
+        storage_path: storagePath,
+        error_message: null,
+        raw_error_code: null,
+        raw_error_status: null,
+        raw_error_message: null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('reveal_id', revealId)
+      .eq('place', 0)
+
+    return { ok: true, status: 'ready', storagePath }
+  } catch (err) {
+    const classified = classifyGeminiError(err)
+    const plain = formatGeminiErrorPlainly(classified)
+    await supabase
+      .from('reveal_clips')
+      .update({
+        status: 'failed',
+        error_message: plain,
+        raw_error_code: classified.rawCode,
+        raw_error_status: classified.rawStatus,
+        raw_error_message: classified.rawMessage,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('reveal_id', revealId)
+      .eq('place', 0)
+    return { ok: false, status: 'failed', error: plain }
+  }
 }
 
 // ============================================================================

@@ -993,82 +993,116 @@ export function RevealPlayerClient({
 
             {/* Segment-Specific Visual Stage */}
             {currentBeat.segment.kind === 'intro' ? (
-              <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-                <div className="space-y-4 lg:col-span-5">
-                  {currentBeat.segment.welcomeBannerUrl ? (
-                    <div className="overflow-hidden rounded-2xl border border-amber-400/30 bg-slate-950">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={currentBeat.segment.welcomeBannerUrl}
-                        alt={currentBeat.segment.competitionDisplayName}
-                        className="max-h-64 w-full object-contain"
-                      />
+              <div className="space-y-6">
+                {currentBeat.segment.openingClipUrl ? (
+                  <div className="relative overflow-hidden rounded-3xl border-2 border-amber-400/50 bg-slate-950 shadow-2xl">
+                    <video
+                      key={`opening-clip-${arrivalSeq}`}
+                      src={currentBeat.segment.openingClipUrl}
+                      autoPlay
+                      playsInline
+                      muted={isMuted}
+                      controls={false}
+                      className="aspect-video max-h-[55vh] w-full object-cover"
+                    />
+                    <div className="pointer-events-none absolute top-3 left-3 flex flex-wrap items-center gap-2">
+                      <span className="rounded-full bg-slate-950/80 px-3 py-1 text-xs font-bold text-amber-300 backdrop-blur-xs">
+                        🎬 Opening Broadcast · {currentBeat.segment.competitionDisplayName}
+                      </span>
+                      {currentBeat.segment.locationNickname ? (
+                        <span className="rounded-full bg-amber-500/90 px-3 py-1 text-xs font-bold text-slate-950">
+                          📍 {currentBeat.segment.locationNickname}
+                        </span>
+                      ) : null}
                     </div>
-                  ) : null}
-                  <div className="rounded-2xl border border-white/10 bg-white/5 p-5">
-                    <p className="text-xs font-bold tracking-wider text-amber-300 uppercase">
-                      The Field
-                    </p>
-                    <p className="mt-1 text-3xl font-bold text-white">
-                      {currentBeat.segment.prawnCount} Prawns Entered
-                    </p>
-                    <p className="mt-1 text-sm text-slate-300">
-                      {currentBeat.segment.judgesRollCall.length} Counted Human Judge
-                      {currentBeat.segment.judgesRollCall.length === 1 ? '' : 's'}
-                      {currentBeat.segment.aiJudgeSummary
-                        ? ` + 🤖 Judge Robo-Prawn (${
-                            currentBeat.segment.aiJudgeSummary.countedInResults
-                              ? 'Counted in Results'
-                              : 'Guest Commentary'
-                          })`
-                        : ''}
-                    </p>
                   </div>
+                ) : null}
 
-                  {currentBeat.segment.aiJudgeSummary?.overallCommentary ? (
-                    <div className="rounded-2xl border border-amber-400/30 bg-amber-500/10 p-5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-bold text-amber-300 uppercase">
-                          🤖 Judge Robo-Prawn ({currentBeat.segment.aiJudgeSummary.modelId})
-                        </span>
-                        <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-semibold text-amber-200">
-                          {currentBeat.segment.aiJudgeSummary.countedInResults
-                            ? 'Counted in Results'
-                            : 'Not Counted in Results'}
-                        </span>
+                <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+                  <div className="space-y-4 lg:col-span-5">
+                    {!currentBeat.segment.openingClipUrl &&
+                    currentBeat.segment.welcomeBannerUrl ? (
+                      <div className="overflow-hidden rounded-2xl border border-amber-400/30 bg-slate-950">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={currentBeat.segment.welcomeBannerUrl}
+                          alt={currentBeat.segment.competitionDisplayName}
+                          className="max-h-64 w-full object-contain"
+                        />
                       </div>
-                      <p className="mt-2 text-sm italic text-slate-100">
-                        &ldquo;{currentBeat.segment.aiJudgeSummary.overallCommentary}&rdquo;
+                    ) : null}
+                    <div className="rounded-2xl border border-white/10 bg-white/5 p-5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-xs font-bold tracking-wider text-amber-300 uppercase">
+                          The Field
+                        </p>
+                        {currentBeat.segment.locationNickname ? (
+                          <span className="rounded-full border border-amber-400/40 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-bold text-amber-200">
+                            📍 {currentBeat.segment.locationNickname}
+                          </span>
+                        ) : null}
+                      </div>
+                      <p className="mt-1 text-3xl font-bold text-white">
+                        {currentBeat.segment.prawnCount} Prawns Entered
+                      </p>
+                      <p className="mt-1 text-sm text-slate-300">
+                        {currentBeat.segment.judgesRollCall.length} Counted Human Judge
+                        {currentBeat.segment.judgesRollCall.length === 1 ? '' : 's'}
+                        {currentBeat.segment.aiJudgeSummary
+                          ? ` + 🤖 Judge Robo-Prawn (${
+                              currentBeat.segment.aiJudgeSummary.countedInResults
+                                ? 'Counted in Results'
+                                : 'Guest Commentary'
+                            })`
+                          : ''}
                       </p>
                     </div>
-                  ) : null}
-                </div>
 
-                <div className="space-y-3 lg:col-span-7">
-                  <h2 className="text-sm font-bold tracking-wider text-amber-300 uppercase">
-                    Judges Roll Call
-                  </h2>
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    {currentBeat.segment.judgesRollCall.map((j) => (
-                      <div
-                        key={j.id}
-                        className="flex items-center justify-between gap-3 rounded-2xl border border-white/10 bg-white/5 px-4 py-3"
-                      >
-                        <div>
-                          <p className="text-base font-bold text-white">
-                            {j.name}
-                          </p>
-                          <p className="text-xs text-slate-300">
-                            {j.isBonus
-                              ? '🌟 Bonus Judge'
-                              : `Nominated by ${j.nominatorName}`}
-                          </p>
+                    {currentBeat.segment.aiJudgeSummary?.overallCommentary ? (
+                      <div className="rounded-2xl border border-amber-400/30 bg-amber-500/10 p-5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-amber-300 uppercase">
+                            🤖 Judge Robo-Prawn ({currentBeat.segment.aiJudgeSummary.modelId})
+                          </span>
+                          <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-semibold text-amber-200">
+                            {currentBeat.segment.aiJudgeSummary.countedInResults
+                              ? 'Counted in Results'
+                              : 'Not Counted in Results'}
+                          </span>
                         </div>
-                        <span className="text-2xl" aria-hidden="true">
-                          ⚖️
-                        </span>
+                        <p className="mt-2 text-sm italic text-slate-100">
+                          &ldquo;{currentBeat.segment.aiJudgeSummary.overallCommentary}&rdquo;
+                        </p>
                       </div>
-                    ))}
+                    ) : null}
+                  </div>
+
+                  <div className="space-y-3 lg:col-span-7">
+                    <h2 className="text-sm font-bold tracking-wider text-amber-300 uppercase">
+                      Judges Roll Call
+                    </h2>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      {currentBeat.segment.judgesRollCall.map((j) => (
+                        <div
+                          key={j.id}
+                          className="flex items-center justify-between gap-3 rounded-2xl border border-white/10 bg-white/5 px-4 py-3"
+                        >
+                          <div>
+                            <p className="text-base font-bold text-white">
+                              {j.name}
+                            </p>
+                            <p className="text-xs text-slate-300">
+                              {j.isBonus
+                                ? '🌟 Bonus Judge'
+                                : `Nominated by ${j.nominatorName}`}
+                            </p>
+                          </div>
+                          <span className="text-2xl" aria-hidden="true">
+                            ⚖️
+                          </span>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -1935,7 +1969,7 @@ export function RevealPlayerClient({
             </div>
           ) : null}
 
-          {/* Podium Clips Status & Single-Clip Regeneration (Issue #61) */}
+          {/* Opening & Podium Clips Status & Single-Clip Regeneration (Issues #61, #73) */}
           {(() => {
             const podiumSeg = plan.segments.find((s) => s.kind === 'podium')
             if (
@@ -1945,15 +1979,113 @@ export function RevealPlayerClient({
             ) {
               return null
             }
+            const openingClip = clipByPlace.get(0)
+            const openingStatus = openingClip?.status ?? 'pending'
+            const openingTotalTurns = Math.max(
+              1,
+              Math.round((openingClip?.target_seconds ?? 20) / 10)
+            )
+            const openingCompletedTurns = Math.min(
+              openingTotalTurns,
+              Math.max(0, Number(openingClip?.completed_turns ?? 0))
+            )
+            const openingIsStuck = isRevealClipStuckGenerating({
+              status: openingClip?.status,
+              updatedAt: openingClip?.updated_at,
+            })
             return (
               <div className="mt-4 space-y-2 rounded-2xl border border-amber-400/30 bg-slate-900/80 p-4">
                 <h3 className="text-xs font-bold text-amber-300">
-                  🎬 Podium Clips (Gemini Omni Flash)
+                  🎬 Opening &amp; Podium Clips (Gemini Omni Flash)
                 </h3>
                 <p className="text-[11px] text-slate-400">
-                  1080p AI celebration videos for the Podium unmask beats. Falls back automatically to the web unmask animation if a clip is still generating or fails.
+                  1080p AI broadcast intro and Podium unmask videos. Falls back automatically to the web view if a clip is still generating or fails.
                 </p>
                 <div className="space-y-2">
+                  {/* Opening Clip (place = 0, kind = 'opening') */}
+                  <div className="rounded-xl border border-white/10 bg-slate-950/80 p-2.5 text-[11px]">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <span className="font-bold text-amber-200">
+                          Opening Clip ({openingClip?.target_seconds ?? 20}s)
+                        </span>{' '}
+                        <span className="text-slate-300">
+                          · Intro Broadcast
+                        </span>
+                      </div>
+                      {openingStatus === 'ready' ? (
+                        <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-200">
+                          🎬 Ready
+                        </span>
+                      ) : openingStatus === 'generating' && openingIsStuck ? (
+                        <span className="rounded-full bg-amber-500/25 px-2 py-0.5 text-[10px] font-bold text-amber-200">
+                          ⏸️ Paused ({openingCompletedTurns}/{openingTotalTurns} turns)
+                        </span>
+                      ) : openingStatus === 'generating' ? (
+                        <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-200">
+                          ⏳ Generating ({openingCompletedTurns}/{openingTotalTurns} turns)…
+                        </span>
+                      ) : openingStatus === 'failed' ? (
+                        <span className="rounded-full bg-rose-500/20 px-2 py-0.5 text-[10px] font-bold text-rose-200">
+                          ⚠️ Failed (Web Fallback Active)
+                        </span>
+                      ) : (
+                        <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-bold text-slate-300">
+                          Pending
+                        </span>
+                      )}
+                    </div>
+                    {openingClip?.error_message ? (
+                      <p className="mt-1 text-[10px] text-rose-300">
+                        {openingClip.error_message}
+                      </p>
+                    ) : null}
+                    <div className="mt-2 flex justify-end gap-1.5">
+                      <button
+                        type="button"
+                        disabled={
+                          isPending ||
+                          (openingStatus === 'generating' && !openingIsStuck)
+                        }
+                        onClick={() => {
+                          setActionError(null)
+                          setActionMessage(null)
+                          startTransition(async () => {
+                            const res = await regenerateSingleRevealClipAction({
+                              competitionId: competition.id,
+                              place: 0,
+                              resumeExisting:
+                                openingStatus === 'generating' &&
+                                openingIsStuck,
+                            })
+                            if (!res.ok) {
+                              setActionError(
+                                res.error ??
+                                  'Failed to start Opening Clip generation.'
+                              )
+                            } else {
+                              setActionMessage(
+                                openingStatus === 'generating' && openingIsStuck
+                                  ? 'Resumed Opening Clip in the background.'
+                                  : 'Started generating Opening Clip in the background.'
+                              )
+                              router.refresh()
+                            }
+                          })
+                        }}
+                        className="rounded-lg border border-amber-400/50 bg-amber-500/15 px-2.5 py-1 text-[10px] font-bold text-amber-200 hover:bg-amber-500/25 disabled:opacity-40"
+                      >
+                        {openingStatus === 'generating' && openingIsStuck
+                          ? '▶️ Resume Clip'
+                          : openingStatus === 'generating'
+                            ? 'Generating Clip…'
+                            : openingStatus === 'ready'
+                              ? '🔄 Regenerate Clip'
+                              : '🎬 Generate / Retry Clip'}
+                      </button>
+                    </div>
+                  </div>
+
                   {podiumSeg.places.map((p) => {
                     const clip = clipByPlace.get(p.place)
                     const status = clip?.status ?? 'pending'

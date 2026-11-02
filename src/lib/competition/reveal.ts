@@ -11,6 +11,7 @@ import { formatOrdinal, type DerivedReferencePrawn } from '@/lib/gemini/calibrat
 export type RevealStatus = 'generating' | 'ready' | 'failed'
 export type RevealAudioStatus = 'pending' | 'ready' | 'failed'
 export type RevealClipStatus = 'pending' | 'generating' | 'ready' | 'failed'
+export type RevealClipKind = 'podium' | 'opening'
 export type RevealBriefingStatus = 'none' | 'generating' | 'ready' | 'failed'
 
 export interface RevealRecord {
@@ -42,8 +43,9 @@ export interface RevealLineRecord {
 export interface RevealClipRecord {
   id: string
   reveal_id: string
+  kind?: RevealClipKind
   place: number
-  prawn_id: string
+  prawn_id: string | null
   target_seconds: number
   status: RevealClipStatus
   model_id: string | null
@@ -189,6 +191,8 @@ export type RevealSegment =
       competitionDisplayName: string
       year: number
       welcomeBannerUrl: string | null
+      locationNickname: string | null
+      openingClipUrl: string | null
       prawnCount: number
       judgesRollCall: RevealJudgeRollCallItem[]
       aiJudgeSummary: {
@@ -428,6 +432,9 @@ export function buildRevealPlan(params: {
     year: number
     welcomeBannerUrl: string | null
     aiJudgeCountInResults: boolean
+    locationNickname?: string | null
+    openingClipStatus?: RevealClipStatus | string | null
+    openingClipUrl?: string | null
   }
   results: CompetitionResultsSummary
   prawns: readonly {
@@ -812,6 +819,12 @@ export function buildRevealPlan(params: {
     aiOverallCommentary: params.activeAiVerdict?.overall_commentary ?? null,
     aiCounted: params.competition.aiJudgeCountInResults,
   })
+  const openingClipReadyUrl =
+    params.competition.openingClipStatus === 'ready' &&
+    params.competition.openingClipUrl?.trim()
+      ? params.competition.openingClipUrl.trim()
+      : null
+
   segments.push({
     kind: 'intro',
     beatKey: 'intro',
@@ -821,6 +834,8 @@ export function buildRevealPlan(params: {
     competitionDisplayName,
     year: params.competition.year,
     welcomeBannerUrl: params.competition.welcomeBannerUrl,
+    locationNickname: params.competition.locationNickname?.trim() || null,
+    openingClipUrl: openingClipReadyUrl,
     prawnCount: params.prawns.length,
     judgesRollCall,
     aiJudgeSummary: params.activeAiVerdict
@@ -2096,6 +2111,88 @@ export function buildLocationBriefingPrompt(params: {
     prompt: lines.join('\n'),
   }
 }
+
+// ============================================================================
+// Issue #73: Opening Clip (Omni Flash 10-20s sports-broadcast intro)
+// ============================================================================
+
+export const OPENING_CLIP_MAX_CARTOON_REFS = 4
+
+export function generateRevealOpeningClipStoragePath(params: {
+  competitionId: string
+  sourceFingerprint: string
+}): string {
+  const safeFp = (params.sourceFingerprint || 'default').replace(
+    /[^a-zA-Z0-9_-]/g,
+    ''
+  )
+  return `${params.competitionId}/clips/opening-${safeFp}.mp4`
+}
+
+export function buildOpeningClipPrompts(params: {
+  competitionDisplayName: string
+  year: number
+  locationNickname?: string | null
+  locationBriefing?: string | null
+  cartoonCount: number
+  targetSeconds?: 10 | 20
+}): PodiumClipPromptPlan {
+  const targetSeconds = params.targetSeconds === 10 ? 10 : 20
+  const turnCount = targetSeconds === 10 ? 1 : 2
+  const nickname = params.locationNickname?.trim() || null
+  const briefing = params.locationBriefing?.trim() || null
+  const includeLineup =
+    params.cartoonCount >= 1 &&
+    params.cartoonCount <= OPENING_CLIP_MAX_CARTOON_REFS
+
+  const bannerText = nickname
+    ? `"${params.competitionDisplayName}" and "${nickname}"`
+    : `"${params.competitionDisplayName}"`
+
+  const weatherClause = briefing
+    ? ` Match the competition-day atmosphere and weather: ${briefing}`
+    : ''
+
+  const imageRefTags = includeLineup
+    ? Array.from({ length: params.cartoonCount }, (_, i) => `<IMAGE_REF_${i}>`).join(', ')
+    : ''
+
+  const lineupClause = includeLineup
+    ? ` Feature a celebratory side-by-side contender line-up of the stylized cartoon Peelers from ${imageRefTags} standing on equal footing with no hint of placings, medals, or trophies.`
+    : ` Do not show any human faces or people; focus on the grand championship arena, banners, and golden prawn emblem.`
+
+  const turns: PodiumClipTurn[] = [
+    {
+      turnIndex: 0,
+      durationSeconds: 10,
+      prompt: `High-energy television sports-broadcast opening title sequence inside a packed championship arena with sweeping stadium spotlights, fireworks, and giant illuminated banners displaying ${bannerText}.${weatherClause}${lineupClause} Upbeat, triumphant sports-broadcast theme music and roaring crowd excitement. No real people and no spoken dialogue.`,
+    },
+  ]
+
+  if (turnCount >= 2) {
+    turns.push({
+      turnIndex: 1,
+      durationSeconds: 10,
+      prompt: includeLineup
+        ? `Extend this video. The camera sweeps across the illuminated arena banners reading ${bannerText} as confetti and stadium spotlights frame the contender line-up of cartoon Peelers on equal footing with no hint of placings. Triumphant broadcast fanfare swells with crowd cheers. No real people and no spoken dialogue.`
+        : `Extend this video. The camera sweeps toward the center-stage championship prawn crest under the illuminated arena banners reading ${bannerText} with golden pyrotechnics, confetti, and triumphant broadcast fanfare. Do not show any human faces and include no spoken dialogue.`,
+    })
+  }
+
+  return {
+    place: 0,
+    ordinalPlace: 'Opening',
+    prawnId: '',
+    prawnLabel: '',
+    peelerName: params.competitionDisplayName,
+    targetSeconds: turns.length * 10,
+    model: REVEAL_PODIUM_CLIP_MODEL_ID,
+    aspectRatio: '16:9',
+    resolution: '1080p',
+    turns,
+  }
+}
+
 
 
 

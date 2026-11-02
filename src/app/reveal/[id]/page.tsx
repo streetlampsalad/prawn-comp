@@ -154,7 +154,7 @@ async function RevealPageData({
     supabase
       .from('reveal_clips')
       .select(
-        'id, reveal_id, place, prawn_id, target_seconds, status, model_id, completed_turns, last_completed_interaction_id, gemini_interaction_id, storage_path, error_message, raw_error_code, raw_error_status, raw_error_message, attempt_count, source_fingerprint, updated_at'
+        'id, reveal_id, kind, place, prawn_id, target_seconds, status, model_id, completed_turns, last_completed_interaction_id, gemini_interaction_id, storage_path, error_message, raw_error_code, raw_error_status, raw_error_message, attempt_count, source_fingerprint, updated_at'
       )
       .eq('competition_id', id)
       .order('place', { ascending: false }),
@@ -328,6 +328,15 @@ async function RevealPageData({
     ? `${supabaseUrl}/storage/v1/object/public/reference-prawns`
     : ''
 
+  const revealClips: RevealClipRecord[] = rawClips.map((c) => ({
+    ...c,
+    signed_url: c.storage_path
+      ? signedRevealMediaUrls.get(c.storage_path) ?? null
+      : null,
+  }))
+  const openingClip =
+    revealClips.find((c) => c.kind === 'opening' || c.place === 0) ?? null
+
   const plan = buildRevealPlan({
     competition: {
       id: competition.id,
@@ -335,6 +344,9 @@ async function RevealPageData({
       year: competition.year,
       welcomeBannerUrl,
       aiJudgeCountInResults: Boolean(competition.ai_judge_count_in_results),
+      locationNickname: competition.location_nickname ?? null,
+      openingClipStatus: openingClip?.status ?? null,
+      openingClipUrl: openingClip?.signed_url ?? null,
     },
     results,
     prawns: prawns.map((p) => {
@@ -388,13 +400,6 @@ async function RevealPageData({
     ...l,
     audio_signed_url: l.audio_path
       ? signedRevealMediaUrls.get(l.audio_path) ?? null
-      : null,
-  }))
-
-  const revealClips: RevealClipRecord[] = rawClips.map((c) => ({
-    ...c,
-    signed_url: c.storage_path
-      ? signedRevealMediaUrls.get(c.storage_path) ?? null
       : null,
   }))
 

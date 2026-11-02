@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { calculateCompetitionResults } from './domain'
 import {
+  OPENING_CLIP_MAX_CARTOON_REFS,
   buildGoogleWeatherLookupUrls,
   buildLocationBriefingPrompt,
+  buildOpeningClipPrompts,
   buildPeelerCartoonPortraitPrompt,
   buildPodiumClipPrompts,
   buildRevealPlan,
@@ -17,6 +19,7 @@ import {
   generatePeelerPortraitStoragePath,
   generateRevealCartoonSnapshotPath,
   generateRevealClipStoragePath,
+  generateRevealOpeningClipStoragePath,
   generateRevealTtsStoragePath,
   isRevealClipStuckGenerating,
   maskPrawnLabelsInComment,
@@ -1844,6 +1847,131 @@ describe('buildRevealPlan (Issue #58)', () => {
     // Persona and system instruction remain intact
     expect(scriptWithLocation.systemInstruction).toContain(
       'PG family-roast Announcer'
+    )
+  })
+
+  it('builds Opening Clip prompts (with competition name, Location nickname, and Cartoon Portrait line-up up to N=4) and attaches the Opening Clip to Intro only when ready (Issue #73)', () => {
+    expect(OPENING_CLIP_MAX_CARTOON_REFS).toBe(4)
+
+    expect(
+      generateRevealOpeningClipStoragePath({
+        competitionId: 'comp-2026',
+        sourceFingerprint: 'abc123def456',
+      })
+    ).toBe('comp-2026/clips/opening-abc123def456.mp4')
+
+    // 1. Opening Clip prompt with Location nickname + 3 Cartoon Portraits (<= N=4) includes <IMAGE_REF_0>..<IMAGE_REF_2> and never the street address
+    const withThreeCartoons = buildOpeningClipPrompts({
+      competitionDisplayName:
+        '2026 Bares Family Prawn Peeling Competition',
+      year: 2026,
+      locationNickname: "Nan's backyard",
+      locationBriefing: "Sunny 28°C afternoon at Nan's backyard.",
+      cartoonCount: 3,
+      targetSeconds: 20,
+    })
+    expect(withThreeCartoons.place).toBe(0)
+    expect(withThreeCartoons.targetSeconds).toBe(20)
+    expect(withThreeCartoons.aspectRatio).toBe('16:9')
+    expect(withThreeCartoons.resolution).toBe('1080p')
+    expect(withThreeCartoons.turns).toHaveLength(2)
+    expect(withThreeCartoons.turns[0].prompt).toContain(
+      '2026 Bares Family Prawn Peeling Competition'
+    )
+    expect(withThreeCartoons.turns[0].prompt).toContain("Nan's backyard")
+    expect(withThreeCartoons.turns[0].prompt).not.toContain('42 Wallaby Way')
+    expect(withThreeCartoons.turns[0].prompt).toContain('<IMAGE_REF_0>')
+    expect(withThreeCartoons.turns[0].prompt).toContain('<IMAGE_REF_1>')
+    expect(withThreeCartoons.turns[0].prompt).toContain('<IMAGE_REF_2>')
+    expect(withThreeCartoons.turns[0].prompt).not.toContain('<IMAGE_REF_3>')
+    expect(withThreeCartoons.turns[0].prompt).toMatch(/no spoken dialogue/i)
+    expect(withThreeCartoons.turns[0].prompt).toMatch(
+      /no hint of placings|equal footing/i
+    )
+
+    // 2. Above N=4 (e.g. 5 cartoons), the Peeler line-up is left out completely
+    const withFiveCartoons = buildOpeningClipPrompts({
+      competitionDisplayName:
+        '2026 Bares Family Prawn Peeling Competition',
+      year: 2026,
+      locationNickname: "Nan's backyard",
+      cartoonCount: 5,
+      targetSeconds: 10,
+    })
+    expect(withFiveCartoons.turns).toHaveLength(1)
+    expect(withFiveCartoons.turns[0].prompt).not.toContain('<IMAGE_REF_0>')
+    expect(withFiveCartoons.turns[0].prompt).toContain("Nan's backyard")
+
+    // 3. Plan builder: intro carries openingClipUrl ONLY when the opening clip is 'ready' with a signed_url, and leaves fingerprints unchanged
+    const results = calculateCompetitionResults({
+      prawns: fivePrawns,
+      criteria,
+      judges: baseJudges,
+      scores: baseScores,
+      countedAiVerdict: null,
+    })
+
+    const planGenerating = buildRevealPlan({
+      competition: {
+        id: 'comp-2026',
+        name: '2026 Bares Family Prawn Peeling Competition',
+        year: 2026,
+        welcomeBannerUrl: null,
+        aiJudgeCountInResults: false,
+        locationNickname: "Nan's backyard",
+        openingClipStatus: 'generating',
+        openingClipUrl: 'https://example.com/opening.mp4',
+      },
+      results,
+      prawns: fivePrawns,
+      judges: baseJudges,
+      comments: baseComments,
+      activeAiVerdict: null,
+      pastWins,
+      referencePrawns: [],
+      referenceBucketPublicUrlBase: '',
+    })
+
+    const introGenerating = planGenerating.segments.find(
+      (s) => s.kind === 'intro'
+    )!
+    expect(introGenerating.kind).toBe('intro')
+    if (introGenerating.kind === 'intro') {
+      expect(introGenerating.openingClipUrl).toBeNull()
+      expect(introGenerating.locationNickname).toBe("Nan's backyard")
+    }
+
+    const planReady = buildRevealPlan({
+      competition: {
+        id: 'comp-2026',
+        name: '2026 Bares Family Prawn Peeling Competition',
+        year: 2026,
+        welcomeBannerUrl: null,
+        aiJudgeCountInResults: false,
+        locationNickname: "Nan's backyard",
+        openingClipStatus: 'ready',
+        openingClipUrl: 'https://example.com/opening.mp4',
+      },
+      results,
+      prawns: fivePrawns,
+      judges: baseJudges,
+      comments: baseComments,
+      activeAiVerdict: null,
+      pastWins,
+      referencePrawns: [],
+      referenceBucketPublicUrlBase: '',
+    })
+
+    const introReady = planReady.segments.find((s) => s.kind === 'intro')!
+    expect(introReady.kind).toBe('intro')
+    if (introReady.kind === 'intro') {
+      expect(introReady.openingClipUrl).toBe('https://example.com/opening.mp4')
+    }
+
+    // Fingerprints are completely unchanged by Opening Clip or Location Nickname
+    expect(planReady.planFingerprint).toBe(planGenerating.planFingerprint)
+    expect(planReady.flatBeats.map((b) => b.sourceFingerprint)).toEqual(
+      planGenerating.flatBeats.map((b) => b.sourceFingerprint)
     )
   })
 })
