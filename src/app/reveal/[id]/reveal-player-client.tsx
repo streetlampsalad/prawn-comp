@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useReducer,
   useRef,
   useState,
   useTransition,
@@ -11,7 +12,6 @@ import {
 import { flushSync } from 'react-dom'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { createClient } from '@/lib/supabase/client'
 import {
   addPeelerPastWinAction,
   regenerateEntireRevealAction,
@@ -30,8 +30,13 @@ import type {
   PrawnCommentRecord,
 } from '@/lib/competition/domain'
 import {
+  createInitialPlaybackArrivalState,
+  evaluateRevealGenerationInProgress,
   evaluateRevealStaleness,
+  reducePlaybackArrival,
   resolveBeatSoundEffect,
+  type PlaybackArrivalAction,
+  type PlaybackArrivalState,
   type RevealClipRecord,
   type RevealFlatBeat,
   type RevealLineRecord,
@@ -257,8 +262,14 @@ export function RevealPlayerClient({
   const router = useRouter()
   const stageContainerRef = useRef<HTMLDivElement | null>(null)
   const announcerAudioRef = useRef<HTMLAudioElement | null>(null)
-  const [hasBegun, setHasBegun] = useState(initialPreviewOpen)
-  const [beatIndex, setBeatIndex] = useState(0)
+  const totalBeats = plan.flatBeats.length
+  const [arrivalState, dispatchArrival] = useReducer(
+    (state: PlaybackArrivalState, action: PlaybackArrivalAction) =>
+      reducePlaybackArrival(state, action, totalBeats),
+    initialPreviewOpen,
+    createInitialPlaybackArrivalState
+  )
+  const { hasBegun, beatIndex, arrivalSeq } = arrivalState
   const [isMuted, setIsMuted] = useState(false)
   const [jumpModalOpen, setJumpModalOpen] = useState(false)
   const [stalePlayConfirmOpen, setStalePlayConfirmOpen] = useState(false)
@@ -275,6 +286,16 @@ export function RevealPlayerClient({
   const [actionMessage, setActionMessage] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [isPending, startTransition] = useTransition()
+
+  const generationInProgress = useMemo(
+    () =>
+      evaluateRevealGenerationInProgress({
+        reveal,
+        revealLines,
+        revealClips,
+      }),
+    [reveal, revealLines, revealClips]
+  )
 
   const staleness = useMemo(
     () =>
@@ -307,39 +328,77 @@ export function RevealPlayerClient({
     return map
   }, [revealClips])
 
-  // Preload all image URLs and ready announcer audio URLs used in the Reveal before starting
-  useEffect(() => {
-    const imgUrls = new Set<string>()
+  // Keyed by storage paths so preloading runs once per asset path, never re-downloading on prop re-renders
+  const preloadAssetEntries = useMemo(() => {
+    const imgByPath = new Map<string, string>()
+    if (competition.welcome_banner_path && competition.welcome_banner_url) {
+      imgByPath.set(
+        `banner:${competition.welcome_banner_path}`,
+        competition.welcome_banner_url
+      )
+    }
     for (const seg of plan.segments) {
-      if (seg.kind === 'intro' && seg.welcomeBannerUrl) {
-        imgUrls.add(seg.welcomeBannerUrl)
-      } else if (seg.kind === 'hallOfFame') {
+      if (seg.kind === 'hallOfFame') {
         for (const ch of seg.champions) {
-          if (ch.referenceImageUrl) imgUrls.add(ch.referenceImageUrl)
+          if (ch.referenceImageUrl) {
+            imgByPath.set(`ref:${ch.year}`, ch.referenceImageUrl)
+          }
         }
       } else if (seg.kind === 'hallOfShame') {
         for (const dq of seg.disqualifiedPrawns) {
           for (const m of dq.media) {
-            if (m.kind === 'photo' && m.signed_url) imgUrls.add(m.signed_url)
+            if (m.kind === 'photo' && m.signed_url) {
+              imgByPath.set(`media:${m.storage_path || m.id}`, m.signed_url)
+            }
           }
         }
       } else if (seg.kind === 'countdown' || seg.kind === 'podium') {
         for (const pl of seg.places) {
           for (const m of pl.media) {
-            if (m.kind === 'photo' && m.signed_url) imgUrls.add(m.signed_url)
+            if (m.kind === 'photo' && m.signed_url) {
+              imgByPath.set(`media:${m.storage_path || m.id}`, m.signed_url)
+            }
           }
         }
       }
     }
 
-    const audioUrls: string[] = []
+    const audioByPath = new Map<string, string>()
     for (const line of revealLines) {
-      if (line.audio_status === 'ready' && line.audio_signed_url) {
-        audioUrls.push(line.audio_signed_url)
+      if (
+        line.audio_status === 'ready' &&
+        line.audio_path &&
+        line.audio_signed_url
+      ) {
+        audioByPath.set(`tts:${line.audio_path}`, line.audio_signed_url)
       }
     }
 
-    const urlList = Array.from(imgUrls)
+    const pathKey = [
+      ...Array.from(imgByPath.keys()).sort(),
+      ...Array.from(audioByPath.keys()).sort(),
+    ].join('|')
+
+    return {
+      pathKey,
+      imgUrls: Array.from(imgByPath.values()),
+      audioUrls: Array.from(audioByPath.values()),
+    }
+  }, [
+    competition.welcome_banner_path,
+    competition.welcome_banner_url,
+    plan.segments,
+    revealLines,
+  ])
+
+  const preloadAssetRef = useRef(preloadAssetEntries)
+  useEffect(() => {
+    preloadAssetRef.current = preloadAssetEntries
+  })
+
+  // Preload all image URLs and ready announcer audio URLs once per distinct set of storage paths
+  useEffect(() => {
+    const { imgUrls: urlList, audioUrls } = preloadAssetRef.current
     const totalAssets = urlList.length + audioUrls.length
     if (totalAssets === 0) {
       const zeroTimer = setTimeout(() => {
@@ -394,9 +453,8 @@ export function RevealPlayerClient({
       cancelled = true
       clearTimeout(fallbackTimer)
     }
-  }, [plan, revealLines])
+  }, [preloadAssetEntries.pathKey])
 
-  const totalBeats = plan.flatBeats.length
   const safeBeatIndex = Math.max(0, Math.min(beatIndex, totalBeats - 1))
   const currentBeat: RevealFlatBeat | undefined = plan.flatBeats[safeBeatIndex]
   const currentBeatKey = currentBeat?.beatKey ?? ''
@@ -414,7 +472,35 @@ export function RevealPlayerClient({
     setEditingOverride({ beatKey: currentBeatKey, text })
   }
 
-  // Play announcer voice (TTS) and sound effects when entering a beat
+  const latestArrivalContextRef = useRef({
+    hasBegun,
+    isMuted,
+    currentBeat,
+    totalRankedPrawns: plan.totalRankedPrawns,
+    audioStatus: currentLineRecord?.audio_status,
+    audioSignedUrl: currentLineRecord?.audio_signed_url,
+  })
+  useEffect(() => {
+    latestArrivalContextRef.current = {
+      hasBegun,
+      isMuted,
+      currentBeat,
+      totalRankedPrawns: plan.totalRankedPrawns,
+      audioStatus: currentLineRecord?.audio_status,
+      audioSignedUrl: currentLineRecord?.audio_signed_url,
+    }
+  })
+
+  // Stop playing audio immediately when muted
+  useEffect(() => {
+    if (isMuted && announcerAudioRef.current) {
+      announcerAudioRef.current.pause()
+      announcerAudioRef.current.currentTime = 0
+      announcerAudioRef.current = null
+    }
+  }, [isMuted])
+
+  // Play announcer voice (TTS) and sound effects ONLY when arriving on a beat (arrivalSeq changes)
   useEffect(() => {
     if (announcerAudioRef.current) {
       announcerAudioRef.current.pause()
@@ -422,17 +508,21 @@ export function RevealPlayerClient({
       announcerAudioRef.current = null
     }
 
-    if (!hasBegun || !currentBeat || isMuted) return
+    const ctx = latestArrivalContextRef.current
+    if (arrivalSeq <= 0 || !ctx.hasBegun || !ctx.currentBeat || ctx.isMuted) {
+      return
+    }
 
-    const sfxKind = resolveBeatSoundEffect(currentBeat, plan.totalRankedPrawns)
+    const sfxKind = resolveBeatSoundEffect(
+      ctx.currentBeat,
+      ctx.totalRankedPrawns
+    )
     if (sfxKind) {
       playRevealSoundEffect(sfxKind)
     }
 
     const audioUrl =
-      currentLineRecord?.audio_status === 'ready'
-        ? currentLineRecord.audio_signed_url
-        : null
+      ctx.audioStatus === 'ready' ? ctx.audioSignedUrl : null
     if (audioUrl && typeof window !== 'undefined') {
       try {
         const audio = new Audio(audioUrl)
@@ -451,102 +541,39 @@ export function RevealPlayerClient({
         announcerAudioRef.current = null
       }
     }
-  }, [
-    hasBegun,
-    currentBeatKey,
-    isMuted,
-    currentBeat,
-    plan.totalRankedPrawns,
-    currentLineRecord?.audio_status,
-    currentLineRecord?.audio_signed_url,
-  ])
+  }, [arrivalSeq])
 
-  // Subscribe to realtime updates on reveals, reveal_lines, reveal_clips, prawn_comments
-  useEffect(() => {
-    const supabase = createClient()
-    let debounceTimer: ReturnType<typeof setTimeout> | null = null
-    const triggerRefresh = () => {
-      if (debounceTimer) clearTimeout(debounceTimer)
-      debounceTimer = setTimeout(() => {
-        router.refresh()
-      }, 250)
-    }
-
-    const channel = supabase
-      .channel(`reveal-player-${competition.id}`)
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'reveals',
-          filter: `competition_id=eq.${competition.id}`,
-        },
-        triggerRefresh
-      )
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'reveal_lines',
-          filter: `competition_id=eq.${competition.id}`,
-        },
-        triggerRefresh
-      )
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'reveal_clips',
-          filter: `competition_id=eq.${competition.id}`,
-        },
-        triggerRefresh
-      )
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'prawn_comments',
-          filter: `competition_id=eq.${competition.id}`,
-        },
-        triggerRefresh
-      )
-      .subscribe()
-
-    return () => {
-      if (debounceTimer) clearTimeout(debounceTimer)
-      void supabase.removeChannel(channel)
-    }
-  }, [competition.id, router])
+  const beginReveal = useCallback(() => {
+    runWithViewTransition(() => {
+      dispatchArrival({ type: 'BEGIN' })
+    })
+  }, [])
 
   const goNext = useCallback(() => {
     if (safeBeatIndex >= totalBeats - 1) return
     runWithViewTransition(() => {
-      setBeatIndex((prev) => Math.min(totalBeats - 1, prev + 1))
+      dispatchArrival({ type: 'NEXT' })
     })
   }, [safeBeatIndex, totalBeats])
 
   const goPrev = useCallback(() => {
     if (safeBeatIndex <= 0) return
     runWithViewTransition(() => {
-      setBeatIndex((prev) => Math.max(0, prev - 1))
+      dispatchArrival({ type: 'PREV' })
     })
   }, [safeBeatIndex])
 
-  const goToBeat = useCallback(
-    (idx: number) => {
-      const clamped = Math.max(0, Math.min(idx, totalBeats - 1))
-      runWithViewTransition(() => {
-        setBeatIndex(clamped)
-        setHasBegun(true)
-        setJumpModalOpen(false)
-      })
-    },
-    [totalBeats]
-  )
+  const replayCurrentLine = useCallback(() => {
+    if (!hasBegun) return
+    dispatchArrival({ type: 'REPLAY' })
+  }, [hasBegun])
+
+  const goToBeat = useCallback((idx: number) => {
+    runWithViewTransition(() => {
+      dispatchArrival({ type: 'JUMP', beatIndex: idx })
+      setJumpModalOpen(false)
+    })
+  }, [])
 
   const toggleFullscreen = useCallback(async () => {
     if (typeof document === 'undefined') return
@@ -582,7 +609,7 @@ export function RevealPlayerClient({
       ) {
         e.preventDefault()
         if (!hasBegun) {
-          runWithViewTransition(() => setHasBegun(true))
+          beginReveal()
         } else {
           goNext()
         }
@@ -591,6 +618,9 @@ export function RevealPlayerClient({
         if (hasBegun) {
           goPrev()
         }
+      } else if (e.key === 'r' || e.key === 'R') {
+        e.preventDefault()
+        replayCurrentLine()
       } else if (e.key === 'f' || e.key === 'F') {
         e.preventDefault()
         void toggleFullscreen()
@@ -610,7 +640,7 @@ export function RevealPlayerClient({
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [hasBegun, goNext, goPrev, toggleFullscreen])
+  }, [hasBegun, beginReveal, goNext, goPrev, replayCurrentLine, toggleFullscreen])
 
   // Distinct segment jump targets
   const segmentJumpTargets = useMemo(() => {
@@ -680,6 +710,33 @@ export function RevealPlayerClient({
         </div>
 
         <div className="flex items-center gap-2">
+          {generationInProgress.inProgress ? (
+            <div className="flex items-center gap-2 rounded-lg border border-amber-400/50 bg-amber-500/20 px-2.5 py-1 text-xs font-semibold text-amber-200">
+              <span>
+                ⏳ Still generating
+                {generationInProgress.pendingVoicesCount > 0 ||
+                generationInProgress.pendingClipsCount > 0
+                  ? ` (${generationInProgress.pendingVoicesCount} voice${generationInProgress.pendingVoicesCount === 1 ? '' : 's'}, ${generationInProgress.pendingClipsCount} clip${generationInProgress.pendingClipsCount === 1 ? '' : 's'})`
+                  : ''}
+              </span>
+              <button
+                type="button"
+                onClick={() => router.refresh()}
+                className="rounded bg-amber-400 px-2 py-0.5 text-[11px] font-bold text-slate-950 hover:bg-amber-300"
+              >
+                🔄 Reload
+              </button>
+            </div>
+          ) : null}
+          {hasBegun ? (
+            <button
+              type="button"
+              onClick={replayCurrentLine}
+              className="rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-white/10"
+            >
+              🔁 Replay Line (R)
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={() => setIsMuted((prev) => !prev)}
@@ -824,6 +881,33 @@ export function RevealPlayerClient({
               </div>
             ) : null}
 
+            {generationInProgress.inProgress ? (
+              <div className="mt-5 flex w-full max-w-2xl flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-400/50 bg-amber-500/15 p-4 text-left text-xs text-amber-100">
+                <div>
+                  <p className="font-bold text-amber-200">
+                    ⏳ Still generating in the background
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-amber-200/80">
+                    {generationInProgress.scriptGenerating
+                      ? 'Reveal Script is still generating. '
+                      : ''}
+                    {generationInProgress.pendingVoicesCount} voice
+                    {generationInProgress.pendingVoicesCount === 1 ? '' : 's'} and{' '}
+                    {generationInProgress.pendingClipsCount} clip
+                    {generationInProgress.pendingClipsCount === 1 ? '' : 's'} remaining.
+                    Click Reload when ready to pick up newly finished assets.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => router.refresh()}
+                  className="rounded-xl bg-amber-400 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-amber-300"
+                >
+                  🔄 Reload
+                </button>
+              </div>
+            ) : null}
+
             <div className="mt-8 flex flex-wrap items-center justify-center gap-4">
               <button
                 type="button"
@@ -832,10 +916,7 @@ export function RevealPlayerClient({
                     setStalePlayConfirmOpen(true)
                     return
                   }
-                  runWithViewTransition(() => {
-                    setBeatIndex(0)
-                    setHasBegun(true)
-                  })
+                  beginReveal()
                 }}
                 className="rounded-2xl bg-gradient-to-r from-amber-500 to-amber-400 px-8 py-4 text-lg font-bold text-slate-950 shadow-lg transition hover:from-amber-400 hover:to-amber-300"
               >
@@ -1061,6 +1142,7 @@ export function RevealPlayerClient({
                 placeEntry={currentBeat.placeEntry}
                 placeBeat={currentBeat.placeBeat}
                 clip={clipByPlace.get(currentBeat.placeEntry.place) ?? null}
+                isMuted={isMuted}
               />
             ) : null}
 
@@ -1232,7 +1314,7 @@ export function RevealPlayerClient({
             disabled={hasBegun && safeBeatIndex >= totalBeats - 1}
             onClick={() => {
               if (!hasBegun) {
-                runWithViewTransition(() => setHasBegun(true))
+                beginReveal()
               } else {
                 goNext()
               }
@@ -1254,6 +1336,9 @@ export function RevealPlayerClient({
           </span>
           <span>
             <kbd className="rounded bg-white/10 px-1.5 py-0.5">←</kbd> Back
+          </span>
+          <span>
+            <kbd className="rounded bg-white/10 px-1.5 py-0.5">R</kbd> Replay
           </span>
           <span>
             <kbd className="rounded bg-white/10 px-1.5 py-0.5">G</kbd> Jump
@@ -1383,10 +1468,7 @@ export function RevealPlayerClient({
                 type="button"
                 onClick={() => {
                   setStalePlayConfirmOpen(false)
-                  runWithViewTransition(() => {
-                    setBeatIndex(0)
-                    setHasBegun(true)
-                  })
+                  beginReveal()
                 }}
                 className="rounded-xl border border-white/20 bg-white/10 px-4 py-2 text-xs font-bold text-white hover:bg-white/20"
               >
@@ -1911,11 +1993,20 @@ function PlaceBeatView({
   placeEntry,
   placeBeat,
   clip,
+  isMuted = false,
 }: {
   placeEntry: NonNullable<RevealFlatBeat['placeEntry']>
   placeBeat: NonNullable<RevealFlatBeat['placeBeat']>
   clip: RevealClipRecord | null
+  isMuted?: boolean
 }) {
+  const [lockedClipUrl, setLockedClipUrl] = useState<string | null>(() =>
+    clip?.status === 'ready' && clip.signed_url ? clip.signed_url : null
+  )
+  if (!lockedClipUrl && clip?.status === 'ready' && clip.signed_url) {
+    setLockedClipUrl(clip.signed_url)
+  }
+  const stableClipUrl = lockedClipUrl ?? clip?.signed_url ?? null
   const isUnmasked =
     placeBeat.kind === 'unmask' || placeBeat.kind === 'nameCard'
 
@@ -2114,12 +2205,13 @@ function PlaceBeatView({
 
       {placeBeat.kind === 'unmask' ? (
         <div className="flex flex-col items-center justify-center space-y-5 py-6 text-center">
-          {placeBeat.isPodium && clip?.status === 'ready' && clip.signed_url ? (
+          {placeBeat.isPodium && clip?.status === 'ready' && stableClipUrl ? (
             <div className="w-full max-w-4xl overflow-hidden rounded-3xl border-2 border-amber-400 bg-black shadow-2xl">
               <video
-                src={clip.signed_url}
+                src={stableClipUrl}
                 controls
                 autoPlay
+                muted={isMuted}
                 playsInline
                 className="aspect-video w-full object-contain"
               />

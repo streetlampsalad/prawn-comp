@@ -178,7 +178,7 @@ async function RevealPageData({
   if (prawnPathsToSign.length > 0) {
     const { data: signedList } = await supabase.storage
       .from('prawn-media')
-      .createSignedUrls(prawnPathsToSign, 7200)
+      .createSignedUrls(prawnPathsToSign, 14400)
     for (const item of signedList ?? []) {
       if (item.path && item.signedUrl) {
         signedPrawnMediaUrls.set(item.path, item.signedUrl)
@@ -198,7 +198,7 @@ async function RevealPageData({
   if (revealMediaPaths.length > 0) {
     const { data: signedRevealList } = await supabase.storage
       .from('reveal-media')
-      .createSignedUrls(revealMediaPaths, 7200)
+      .createSignedUrls(revealMediaPaths, 14400)
     for (const item of signedRevealList ?? []) {
       if (item.path && item.signedUrl) {
         signedRevealMediaUrls.set(item.path, item.signedUrl)

@@ -6,10 +6,13 @@ import {
   buildRevealScriptPrompt,
   buildRevealTtsRequest,
   canCreateReveal,
+  createInitialPlaybackArrivalState,
+  evaluateRevealGenerationInProgress,
   evaluateRevealStaleness,
   generateRevealClipStoragePath,
   generateRevealTtsStoragePath,
   parseRevealScriptResponse,
+  reducePlaybackArrival,
   resolveBeatSoundEffect,
 } from './reveal'
 import { deriveReferencePrawns } from '@/lib/gemini/calibration'
@@ -904,5 +907,177 @@ describe('buildRevealPlan (Issue #58)', () => {
     // Podium clips for 2nd and 3rd are stale, while 1st place clip is NOT stale
     expect(swappedReport.staleClipPlaces).toEqual([3, 2])
     expect(swappedReport.summaryText).toMatch(/out of date/i)
+  })
+
+  it('tracks beat playback arrivals across begin, next, prev, jump, and replay (R) while ignoring prop/plan re-renders (Issue #64)', () => {
+    const initial = createInitialPlaybackArrivalState(false)
+    expect(initial).toEqual({
+      hasBegun: false,
+      beatIndex: 0,
+      arrivalSeq: 0,
+    })
+
+    // Prop refresh or new signed URL token does not change arrivalSeq
+    const afterRefresh = reducePlaybackArrival(
+      initial,
+      { type: 'PROP_REFRESH' },
+      5
+    )
+    expect(afterRefresh).toBe(initial)
+
+    // Replay before begun does nothing
+    const replayBeforeBegun = reducePlaybackArrival(
+      initial,
+      { type: 'REPLAY' },
+      5
+    )
+    expect(replayBeforeBegun).toBe(initial)
+
+    // Begin starts at beat 0 with arrivalSeq = 1
+    const begun = reducePlaybackArrival(initial, { type: 'BEGIN' }, 5)
+    expect(begun).toEqual({
+      hasBegun: true,
+      beatIndex: 0,
+      arrivalSeq: 1,
+    })
+
+    // Prop refresh while playing does not increment arrivalSeq
+    const refreshWhilePlaying = reducePlaybackArrival(
+      begun,
+      { type: 'PROP_REFRESH' },
+      5
+    )
+    expect(refreshWhilePlaying).toBe(begun)
+
+    // Next advances beatIndex and increments arrivalSeq
+    const beat1 = reducePlaybackArrival(begun, { type: 'NEXT' }, 5)
+    expect(beat1).toEqual({
+      hasBegun: true,
+      beatIndex: 1,
+      arrivalSeq: 2,
+    })
+
+    // Prev goes back to beat 0 and increments arrivalSeq so the beat replays
+    const backTo0 = reducePlaybackArrival(beat1, { type: 'PREV' }, 5)
+    expect(backTo0).toEqual({
+      hasBegun: true,
+      beatIndex: 0,
+      arrivalSeq: 3,
+    })
+
+    // Prev at beat 0 does not increment arrivalSeq
+    const prevAtStart = reducePlaybackArrival(backTo0, { type: 'PREV' }, 5)
+    expect(prevAtStart).toBe(backTo0)
+
+    // Replay (R) keeps beatIndex and increments arrivalSeq
+    const replayed = reducePlaybackArrival(backTo0, { type: 'REPLAY' }, 5)
+    expect(replayed).toEqual({
+      hasBegun: true,
+      beatIndex: 0,
+      arrivalSeq: 4,
+    })
+
+    // Jump to beat 4 sets beatIndex = 4 and increments arrivalSeq
+    const jumped = reducePlaybackArrival(
+      replayed,
+      { type: 'JUMP', beatIndex: 4 },
+      5
+    )
+    expect(jumped).toEqual({
+      hasBegun: true,
+      beatIndex: 4,
+      arrivalSeq: 5,
+    })
+
+    // Next at last beat does not increment arrivalSeq
+    const nextAtEnd = reducePlaybackArrival(jumped, { type: 'NEXT' }, 5)
+    expect(nextAtEnd).toBe(jumped)
+  })
+
+  it('detects whether Reveal generation is still in progress for the Still Generating banner (Issue #64)', () => {
+    expect(
+      evaluateRevealGenerationInProgress({
+        reveal: {
+          id: 'rev-1',
+          competition_id: 'comp-2026',
+          status: 'ready',
+          plan_fingerprint: 'fp',
+          created_at: '',
+          updated_at: '',
+        },
+        revealLines: [
+          {
+            id: 'l1',
+            reveal_id: 'rev-1',
+            beat_key: 'intro',
+            text: 'Hi',
+            edited_by_host: false,
+            source_fingerprint: 'fp',
+            model_id: 'gemini-3.8-flash',
+            audio_path: 'intro.wav',
+            audio_status: 'ready',
+            audio_error: null,
+          },
+        ],
+        revealClips: [
+          {
+            id: 'c1',
+            reveal_id: 'rev-1',
+            place: 1,
+            prawn_id: 'p1',
+            target_seconds: 30,
+            status: 'ready',
+            model_id: 'gemini-omni-1.1-flash',
+            gemini_interaction_id: 'int-1',
+            storage_path: 'place-1.mp4',
+            error_message: null,
+            source_fingerprint: 'fp',
+          },
+        ],
+      }).inProgress
+    ).toBe(false)
+
+    const partial = evaluateRevealGenerationInProgress({
+      reveal: {
+        id: 'rev-1',
+        competition_id: 'comp-2026',
+        status: 'ready',
+        plan_fingerprint: 'fp',
+        created_at: '',
+        updated_at: '',
+      },
+      revealLines: [
+        {
+          id: 'l1',
+          reveal_id: 'rev-1',
+          beat_key: 'intro',
+          text: 'Hi',
+          edited_by_host: false,
+          source_fingerprint: 'fp',
+          model_id: 'gemini-3.8-flash',
+          audio_path: null,
+          audio_status: 'pending',
+          audio_error: null,
+        },
+      ],
+      revealClips: [
+        {
+          id: 'c1',
+          reveal_id: 'rev-1',
+          place: 1,
+          prawn_id: 'p1',
+          target_seconds: 30,
+          status: 'generating',
+          model_id: 'gemini-omni-1.1-flash',
+          gemini_interaction_id: 'int-1',
+          storage_path: null,
+          error_message: null,
+          source_fingerprint: 'fp',
+        },
+      ],
+    })
+    expect(partial.inProgress).toBe(true)
+    expect(partial.pendingVoicesCount).toBe(1)
+    expect(partial.pendingClipsCount).toBe(1)
   })
 })

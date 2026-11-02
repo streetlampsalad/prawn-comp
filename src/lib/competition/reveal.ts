@@ -1558,6 +1558,129 @@ export function evaluateRevealStaleness(params: {
   }
 }
 
+export type PlaybackArrivalState = {
+  hasBegun: boolean
+  beatIndex: number
+  arrivalSeq: number
+}
+
+export type PlaybackArrivalAction =
+  | { type: 'BEGIN' }
+  | { type: 'NEXT' }
+  | { type: 'PREV' }
+  | { type: 'JUMP'; beatIndex: number }
+  | { type: 'REPLAY' }
+  | { type: 'PROP_REFRESH' }
+
+export function createInitialPlaybackArrivalState(
+  initialHasBegun = false
+): PlaybackArrivalState {
+  return {
+    hasBegun: initialHasBegun,
+    beatIndex: 0,
+    arrivalSeq: initialHasBegun ? 1 : 0,
+  }
+}
+
+export function reducePlaybackArrival(
+  state: PlaybackArrivalState,
+  action: PlaybackArrivalAction,
+  totalBeats: number
+): PlaybackArrivalState {
+  const maxIndex = Math.max(0, totalBeats - 1)
+
+  switch (action.type) {
+    case 'PROP_REFRESH':
+      return state
+    case 'BEGIN':
+      if (state.hasBegun) return state
+      return {
+        hasBegun: true,
+        beatIndex: 0,
+        arrivalSeq: state.arrivalSeq + 1,
+      }
+    case 'NEXT': {
+      if (!state.hasBegun) {
+        return {
+          hasBegun: true,
+          beatIndex: 0,
+          arrivalSeq: state.arrivalSeq + 1,
+        }
+      }
+      if (state.beatIndex >= maxIndex) return state
+      return {
+        hasBegun: true,
+        beatIndex: state.beatIndex + 1,
+        arrivalSeq: state.arrivalSeq + 1,
+      }
+    }
+    case 'PREV': {
+      if (!state.hasBegun || state.beatIndex <= 0) return state
+      return {
+        hasBegun: true,
+        beatIndex: state.beatIndex - 1,
+        arrivalSeq: state.arrivalSeq + 1,
+      }
+    }
+    case 'JUMP': {
+      const clamped = Math.max(0, Math.min(action.beatIndex, maxIndex))
+      return {
+        hasBegun: true,
+        beatIndex: clamped,
+        arrivalSeq: state.arrivalSeq + 1,
+      }
+    }
+    case 'REPLAY': {
+      if (!state.hasBegun) return state
+      return {
+        ...state,
+        arrivalSeq: state.arrivalSeq + 1,
+      }
+    }
+    default:
+      return state
+  }
+}
+
+export type RevealGenerationInProgressReport = {
+  inProgress: boolean
+  scriptGenerating: boolean
+  pendingVoicesCount: number
+  pendingClipsCount: number
+}
+
+export function evaluateRevealGenerationInProgress(params: {
+  reveal: RevealRecord | null
+  revealLines: RevealLineRecord[]
+  revealClips: RevealClipRecord[]
+}): RevealGenerationInProgressReport {
+  const { reveal, revealLines, revealClips } = params
+  if (!reveal) {
+    return {
+      inProgress: false,
+      scriptGenerating: false,
+      pendingVoicesCount: 0,
+      pendingClipsCount: 0,
+    }
+  }
+
+  const scriptGenerating = reveal.status === 'generating'
+  const pendingVoicesCount = revealLines.filter(
+    (l) => !l.audio_status || l.audio_status === 'pending'
+  ).length
+  const pendingClipsCount = revealClips.filter(
+    (c) => c.status === 'pending' || c.status === 'generating'
+  ).length
+
+  return {
+    inProgress:
+      scriptGenerating || pendingVoicesCount > 0 || pendingClipsCount > 0,
+    scriptGenerating,
+    pendingVoicesCount,
+    pendingClipsCount,
+  }
+}
+
 
 
 
