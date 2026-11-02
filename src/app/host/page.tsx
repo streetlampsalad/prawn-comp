@@ -55,7 +55,9 @@ async function DashboardData() {
       .order('created_at', { ascending: false }),
     supabase
       .from('peelers')
-      .select('id, name, created_at')
+      .select(
+        'id, name, portrait_path, cartoon_portrait_path, cartoon_status, cartoon_error, cartoon_model_id, created_at'
+      )
       .order('name', { ascending: true }),
     supabase
       .from('peeler_past_wins')
@@ -66,8 +68,31 @@ async function DashboardData() {
 
   const competitions = (competitionsData ?? []) as Competition[]
   const allPastWins = (pastWinsData ?? []) as PeelerPastWin[]
-  const peelers = ((peelersData ?? []) as Peeler[]).map((peeler) => ({
+  const rawPeelers = (peelersData ?? []) as Peeler[]
+
+  const portraitPathsToSign = rawPeelers
+    .flatMap((p) => [p.portrait_path ?? '', p.cartoon_portrait_path ?? ''])
+    .filter(Boolean)
+  const signedPortraitUrls = new Map<string, string>()
+  if (portraitPathsToSign.length > 0) {
+    const { data: signedList } = await supabase.storage
+      .from('peeler-portraits')
+      .createSignedUrls(portraitPathsToSign, 3600)
+    for (const item of signedList ?? []) {
+      if (item.path && item.signedUrl) {
+        signedPortraitUrls.set(item.path, item.signedUrl)
+      }
+    }
+  }
+
+  const peelers = rawPeelers.map((peeler) => ({
     ...peeler,
+    portrait_url: peeler.portrait_path
+      ? (signedPortraitUrls.get(peeler.portrait_path) ?? null)
+      : null,
+    cartoon_portrait_url: peeler.cartoon_portrait_path
+      ? (signedPortraitUrls.get(peeler.cartoon_portrait_path) ?? null)
+      : null,
     past_wins: sortPastWinsAscending(
       allPastWins.filter((w) => w.peeler_id === peeler.id)
     ),

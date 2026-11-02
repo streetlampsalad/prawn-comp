@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { calculateCompetitionResults } from './domain'
 import {
+  buildPeelerCartoonPortraitPrompt,
   buildPodiumClipPrompts,
   buildRevealPlan,
   buildRevealScriptPrompt,
@@ -9,6 +10,8 @@ import {
   createInitialPlaybackArrivalState,
   evaluateRevealGenerationInProgress,
   evaluateRevealStaleness,
+  generatePeelerCartoonStoragePath,
+  generatePeelerPortraitStoragePath,
   generateRevealClipStoragePath,
   generateRevealTtsStoragePath,
   isRevealClipStuckGenerating,
@@ -1571,5 +1574,35 @@ describe('buildRevealPlan (Issue #58)', () => {
       deferAnnouncerAudioUntilVideoEnded: false,
       showNameCardImmediately: true,
     })
+  })
+
+  it('builds Peeler Portrait & Cartoon Portrait storage paths and Nano Banana 2.1 cartoon generation prompts (Issue #69)', () => {
+    expect(
+      generatePeelerPortraitStoragePath({
+        peelerId: 'peeler-123',
+        mimeType: 'image/png',
+      })
+    ).toBe('peeler-123/portrait.png')
+
+    expect(
+      generatePeelerPortraitStoragePath({
+        peelerId: 'peeler-123',
+        mimeType: 'image/jpeg',
+      })
+    ).toBe('peeler-123/portrait.jpg')
+
+    expect(
+      generatePeelerCartoonStoragePath({
+        peelerId: 'peeler-123',
+      })
+    ).toBe('peeler-123/cartoon.png')
+
+    const req = buildPeelerCartoonPortraitPrompt({
+      peelerName: 'Dave',
+    })
+    expect(req.model).toBe('gemini-nano-banana-2.1')
+    expect(req.aspectRatio).toBe('1:1')
+    expect(req.prompt).toMatch(/cartoon/i)
+    expect(req.prompt).toMatch(/family-friendly|stylized/i)
   })
 })

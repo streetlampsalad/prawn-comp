@@ -23,6 +23,7 @@ import {
   buildRevealPlan,
   canCreateReveal,
   evaluateRevealStaleness,
+  generatePeelerPortraitStoragePath,
   type RevealClipRecord,
   type RevealLineRecord,
   type RevealRecord,
@@ -116,7 +117,179 @@ export async function deletePeelerAction(formData: FormData) {
     }
   }
 
+  const { data: existingPeeler } = await supabase
+    .from('peelers')
+    .select('portrait_path, cartoon_portrait_path')
+    .eq('id', id)
+    .maybeSingle()
+
   const { error } = await supabase.from('peelers').delete().eq('id', id)
+  if (error) {
+    return { ok: false, error: error.message }
+  }
+
+  const pathsToRemove = [
+    existingPeeler?.portrait_path ?? '',
+    existingPeeler?.cartoon_portrait_path ?? '',
+  ].filter(Boolean)
+  if (pathsToRemove.length > 0) {
+    await supabase.storage.from('peeler-portraits').remove(pathsToRemove)
+  }
+
+  revalidatePath('/host')
+  return { ok: true }
+}
+
+// ============================================================================
+// Issue #69: Peeler Portrait upload/replace/remove & Cartoon Portrait generation
+// ============================================================================
+
+export async function uploadPeelerPortraitAction(formData: FormData) {
+  const supabase = await requireHostClient()
+  const peelerId = String(formData.get('peeler_id') ?? '').trim()
+  const file = formData.get('file')
+
+  if (!peelerId) {
+    return { ok: false, error: 'Peeler ID is required.' }
+  }
+  if (!(file instanceof File) || file.size === 0) {
+    return { ok: false, error: 'Please select a photo to upload.' }
+  }
+
+  const allowedMimeTypes = new Set(['image/jpeg', 'image/png', 'image/webp'])
+  if (!allowedMimeTypes.has(file.type)) {
+    return {
+      ok: false,
+      error: 'Portrait must be a JPG, PNG, or WebP photo.',
+    }
+  }
+  if (file.size > 25 * 1024 * 1024) {
+    return {
+      ok: false,
+      error: 'Portrait photo must be 25 MB or smaller.',
+    }
+  }
+
+  const { data: existingPeeler } = await supabase
+    .from('peelers')
+    .select('id, portrait_path, cartoon_portrait_path')
+    .eq('id', peelerId)
+    .maybeSingle()
+
+  if (!existingPeeler) {
+    return { ok: false, error: 'Peeler not found.' }
+  }
+
+  const storagePath = generatePeelerPortraitStoragePath({
+    peelerId,
+    mimeType: file.type,
+  })
+  const arrBuf = await file.arrayBuffer()
+  const { error: uploadErr } = await supabase.storage
+    .from('peeler-portraits')
+    .upload(storagePath, Buffer.from(arrBuf), {
+      contentType: file.type,
+      upsert: true,
+    })
+
+  if (uploadErr) {
+    return { ok: false, error: uploadErr.message }
+  }
+
+  if (
+    existingPeeler.portrait_path &&
+    existingPeeler.portrait_path !== storagePath
+  ) {
+    await supabase.storage
+      .from('peeler-portraits')
+      .remove([existingPeeler.portrait_path])
+  }
+
+  const { hasGeminiApiKey, generatePeelerCartoonPortraitJob } = await import(
+    '@/lib/gemini/adapter'
+  )
+  const canGenerateCartoon = hasGeminiApiKey()
+
+  const { error: updateErr } = await supabase
+    .from('peelers')
+    .update({
+      portrait_path: storagePath,
+      cartoon_status: canGenerateCartoon ? 'pending' : 'none',
+      cartoon_error: null,
+    })
+    .eq('id', peelerId)
+
+  if (updateErr) {
+    return { ok: false, error: updateErr.message }
+  }
+
+  if (canGenerateCartoon) {
+    await generatePeelerCartoonPortraitJob({
+      supabase,
+      peelerId,
+    })
+  }
+
+  revalidatePath('/host')
+  return { ok: true }
+}
+
+export async function regeneratePeelerCartoonPortraitAction(params: {
+  peelerId: string
+}) {
+  const supabase = await requireHostClient()
+  const peelerId = params.peelerId.trim()
+  if (!peelerId) {
+    return { ok: false, error: 'Peeler ID is required.' }
+  }
+
+  const { generatePeelerCartoonPortraitJob } = await import(
+    '@/lib/gemini/adapter'
+  )
+  const res = await generatePeelerCartoonPortraitJob({
+    supabase,
+    peelerId,
+  })
+
+  revalidatePath('/host')
+  return res
+}
+
+export async function removePeelerPortraitAction(params: {
+  peelerId: string
+}) {
+  const supabase = await requireHostClient()
+  const peelerId = params.peelerId.trim()
+  if (!peelerId) {
+    return { ok: false, error: 'Peeler ID is required.' }
+  }
+
+  const { data: existingPeeler } = await supabase
+    .from('peelers')
+    .select('portrait_path, cartoon_portrait_path')
+    .eq('id', peelerId)
+    .maybeSingle()
+
+  const pathsToRemove = [
+    existingPeeler?.portrait_path ?? '',
+    existingPeeler?.cartoon_portrait_path ?? '',
+  ].filter(Boolean)
+
+  if (pathsToRemove.length > 0) {
+    await supabase.storage.from('peeler-portraits').remove(pathsToRemove)
+  }
+
+  const { error } = await supabase
+    .from('peelers')
+    .update({
+      portrait_path: null,
+      cartoon_portrait_path: null,
+      cartoon_status: 'none',
+      cartoon_error: null,
+      cartoon_model_id: null,
+    })
+    .eq('id', peelerId)
+
   if (error) {
     return { ok: false, error: error.message }
   }

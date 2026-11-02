@@ -9,11 +9,14 @@ import {
   type RawGeminiModel,
 } from '@/lib/competition/domain'
 import {
+  PEELER_CARTOON_PORTRAIT_MODEL_ID,
   REVEAL_PODIUM_CLIP_MODEL_ID,
+  buildPeelerCartoonPortraitPrompt,
   buildPodiumClipPrompts,
   buildRevealScriptPrompt,
   buildRevealTtsRequest,
   computeDeterministicHash,
+  generatePeelerCartoonStoragePath,
   generateRevealClipStoragePath,
   generateRevealTtsStoragePath,
   parseRevealScriptResponse,
@@ -1707,6 +1710,183 @@ export async function runRevealClipsBatchJob(params: {
   )
 
   return { ok: true }
+}
+
+// ============================================================================
+// Issue #69: Peeler Cartoon Portrait Generation (Gemini Nano Banana 2.1)
+// ============================================================================
+
+function extractImageBufferFromInteraction(params: {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  interaction: any
+}): { buffer: Buffer; mimeType: string } | null {
+  const { interaction } = params
+  if (!interaction) return null
+
+  if (
+    interaction.output_image &&
+    typeof interaction.output_image.data === 'string' &&
+    interaction.output_image.data.length > 0
+  ) {
+    return {
+      buffer: Buffer.from(interaction.output_image.data, 'base64'),
+      mimeType: interaction.output_image.mime_type || 'image/png',
+    }
+  }
+
+  const steps = Array.isArray(interaction.steps) ? interaction.steps : []
+  for (let i = steps.length - 1; i >= 0; i -= 1) {
+    const step = steps[i]
+    if (!step || step.type !== 'model_output') continue
+    const content = Array.isArray(step.content) ? step.content : []
+    for (let j = content.length - 1; j >= 0; j -= 1) {
+      const part = content[j]
+      if (
+        part &&
+        part.type === 'image' &&
+        typeof part.data === 'string' &&
+        part.data.length > 0
+      ) {
+        return {
+          buffer: Buffer.from(part.data, 'base64'),
+          mimeType: part.mime_type || 'image/png',
+        }
+      }
+    }
+  }
+
+  return null
+}
+
+export async function generatePeelerCartoonPortraitJob(params: {
+  supabase: SupabaseClient
+  peelerId: string
+}): Promise<{ ok: boolean; error?: string; cartoonPath?: string }> {
+  const { supabase, peelerId } = params
+
+  if (!hasGeminiApiKey()) {
+    await supabase
+      .from('peelers')
+      .update({
+        cartoon_status: 'failed',
+        cartoon_error: 'No Gemini API key is configured on the server.',
+      })
+      .eq('id', peelerId)
+    return {
+      ok: false,
+      error: 'No Gemini API key is configured on the server.',
+    }
+  }
+
+  const { data: peelerRow } = await supabase
+    .from('peelers')
+    .select('id, name, portrait_path')
+    .eq('id', peelerId)
+    .maybeSingle()
+
+  if (!peelerRow || !peelerRow.portrait_path) {
+    return {
+      ok: false,
+      error: 'Upload a Portrait photo for this Peeler first.',
+    }
+  }
+
+  await supabase
+    .from('peelers')
+    .update({
+      cartoon_status: 'pending',
+      cartoon_error: null,
+      cartoon_model_id: PEELER_CARTOON_PORTRAIT_MODEL_ID,
+    })
+    .eq('id', peelerId)
+
+  try {
+    const { data: blobData, error: dlErr } = await supabase.storage
+      .from('peeler-portraits')
+      .download(peelerRow.portrait_path)
+
+    if (dlErr || !blobData) {
+      throw new Error(
+        dlErr?.message ?? 'Could not download Peeler Portrait photo.'
+      )
+    }
+
+    const arrBuf = await blobData.arrayBuffer()
+    if (arrBuf.byteLength === 0) {
+      throw new Error('Uploaded Peeler Portrait file is empty.')
+    }
+
+    const mimeType = peelerRow.portrait_path.endsWith('.png')
+      ? 'image/png'
+      : peelerRow.portrait_path.endsWith('.webp')
+        ? 'image/webp'
+        : 'image/jpeg'
+
+    const promptConfig = buildPeelerCartoonPortraitPrompt({
+      peelerName: peelerRow.name,
+    })
+
+    const ai = getGeminiClient()
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const interaction = await (ai.interactions as any).create({
+      model: promptConfig.model,
+      input: [
+        {
+          type: 'image',
+          data: Buffer.from(arrBuf).toString('base64'),
+          mime_type: mimeType,
+        },
+        {
+          type: 'text',
+          text: promptConfig.prompt,
+        },
+      ],
+      response_format: [{ type: 'image' }],
+    })
+
+    const extracted = extractImageBufferFromInteraction({ interaction })
+    if (!extracted || extracted.buffer.byteLength === 0) {
+      throw new Error(
+        'Gemini Nano Banana 2.1 completed without returning a Cartoon Portrait image.'
+      )
+    }
+
+    const cartoonPath = generatePeelerCartoonStoragePath({ peelerId })
+    const { error: uploadErr } = await supabase.storage
+      .from('peeler-portraits')
+      .upload(cartoonPath, extracted.buffer, {
+        contentType: extracted.mimeType || 'image/png',
+        upsert: true,
+      })
+
+    if (uploadErr) {
+      throw new Error(uploadErr.message)
+    }
+
+    await supabase
+      .from('peelers')
+      .update({
+        cartoon_portrait_path: cartoonPath,
+        cartoon_status: 'ready',
+        cartoon_error: null,
+        cartoon_model_id: PEELER_CARTOON_PORTRAIT_MODEL_ID,
+      })
+      .eq('id', peelerId)
+
+    return { ok: true, cartoonPath }
+  } catch (err) {
+    const classified = classifyGeminiError(err)
+    const plain = formatGeminiErrorPlainly(classified)
+    await supabase
+      .from('peelers')
+      .update({
+        cartoon_status: 'failed',
+        cartoon_error: plain,
+        cartoon_model_id: PEELER_CARTOON_PORTRAIT_MODEL_ID,
+      })
+      .eq('id', peelerId)
+    return { ok: false, error: plain }
+  }
 }
 
 

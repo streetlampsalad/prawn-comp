@@ -1858,6 +1858,47 @@ export function resolvePodiumUnmaskPlaybackMode(params: {
   }
 }
 
+// ============================================================================
+// Issue #69: Peeler Portraits & Cartoon Portraits (Gemini Nano Banana 2.1)
+// ============================================================================
+
+export const PEELER_CARTOON_PORTRAIT_MODEL_ID = 'gemini-nano-banana-2.1'
+
+export function generatePeelerPortraitStoragePath(params: {
+  peelerId: string
+  mimeType?: string | null
+}): string {
+  const safeId = params.peelerId.trim().replace(/[^a-zA-Z0-9_-]/g, '_')
+  const mime = (params.mimeType ?? '').toLowerCase()
+  const ext = mime.includes('png')
+    ? 'png'
+    : mime.includes('webp')
+      ? 'webp'
+      : 'jpg'
+  return `${safeId}/portrait.${ext}`
+}
+
+export function generatePeelerCartoonStoragePath(params: {
+  peelerId: string
+}): string {
+  const safeId = params.peelerId.trim().replace(/[^a-zA-Z0-9_-]/g, '_')
+  return `${safeId}/cartoon.png`
+}
+
+export function buildPeelerCartoonPortraitPrompt(params: {
+  peelerName: string
+}): {
+  model: string
+  aspectRatio: '1:1'
+  prompt: string
+} {
+  return {
+    model: PEELER_CARTOON_PORTRAIT_MODEL_ID,
+    aspectRatio: '1:1',
+    prompt: `Transform the person in the reference photo into a joyful, family-friendly, stylized 3D animated cartoon character avatar for a championship sports broadcast (${params.peelerName.trim() || 'Peeler'}). Preserve their distinctive hairstyle, hair color, glasses, facial hair, and warm smiling expression while giving them a cohesive, expressive Pixar-inspired cartoon aesthetic wearing a festive gold-trimmed prawn-peeling championship jersey. Frame as a clean 1:1 chest-up portrait against a dark navy-and-gold stadium spotlight backdrop. Do not include any text, letters, numbers, or watermarks, and do not render a photorealistic face.`,
+  }
+}
+
 
 
 

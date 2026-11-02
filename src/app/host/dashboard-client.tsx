@@ -8,8 +8,11 @@ import {
   createCompetitionAction,
   createPeelerAction,
   deletePeelerAction,
+  regeneratePeelerCartoonPortraitAction,
   removePeelerPastWinAction,
+  removePeelerPortraitAction,
   renamePeelerAction,
+  uploadPeelerPortraitAction,
 } from './actions'
 import {
   formatCompetitionDisplayName,
@@ -106,6 +109,45 @@ export function PeelersManager({ peelers }: { peelers: Peeler[] }) {
       const res = await removePeelerPastWinAction(fd)
       if (!res.ok) {
         setError(res.error ?? 'Failed to remove Past Win.')
+      }
+    })
+  }
+
+  function handleUploadPortrait(peelerId: string, file: File | null) {
+    if (!file || isPending) return
+    setError(null)
+    setPendingKey(`upload-portrait:${peelerId}`)
+    const fd = new FormData()
+    fd.set('peeler_id', peelerId)
+    fd.set('file', file)
+    startTransition(async () => {
+      const res = await uploadPeelerPortraitAction(fd)
+      if (!res.ok) {
+        setError(res.error ?? 'Failed to upload Portrait.')
+      }
+    })
+  }
+
+  function handleRegenerateCartoon(peelerId: string) {
+    if (isPending) return
+    setError(null)
+    setPendingKey(`regen-cartoon:${peelerId}`)
+    startTransition(async () => {
+      const res = await regeneratePeelerCartoonPortraitAction({ peelerId })
+      if (!res.ok) {
+        setError(res.error ?? 'Failed to regenerate Cartoon Portrait.')
+      }
+    })
+  }
+
+  function handleRemovePortrait(peelerId: string) {
+    if (isPending) return
+    setError(null)
+    setPendingKey(`remove-portrait:${peelerId}`)
+    startTransition(async () => {
+      const res = await removePeelerPortraitAction({ peelerId })
+      if (!res.ok) {
+        setError(res.error ?? 'Failed to remove Portrait.')
       }
     })
   }
@@ -242,6 +284,121 @@ export function PeelersManager({ peelers }: { peelers: Peeler[] }) {
                       </div>
                     </>
                   )}
+                </div>
+
+                {/* Portrait & Cartoon Portrait controls (Issue #69) */}
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-100 bg-slate-50/70 p-2.5">
+                  <div className="flex items-center gap-2.5">
+                    {peeler.portrait_url ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={peeler.portrait_url}
+                        alt={`${peeler.name} Portrait`}
+                        title="Original Portrait"
+                        className="h-11 w-11 rounded-lg border border-slate-300 object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-11 w-11 items-center justify-center rounded-lg border border-dashed border-slate-300 bg-white text-[10px] font-medium text-slate-400">
+                        Photo
+                      </div>
+                    )}
+
+                    {peeler.cartoon_portrait_url &&
+                    peeler.cartoon_status === 'ready' ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={peeler.cartoon_portrait_url}
+                        alt={`${peeler.name} Cartoon Portrait`}
+                        title="Generated Cartoon Portrait"
+                        className="h-11 w-11 rounded-lg border-2 border-amber-400 object-cover shadow-2xs"
+                      />
+                    ) : peeler.portrait_path ? (
+                      <div className="flex h-11 w-11 items-center justify-center rounded-lg border border-dashed border-amber-300 bg-amber-50/70 px-1 text-center text-[9px] font-semibold text-amber-800">
+                        {peeler.cartoon_status === 'pending'
+                          ? '⏳'
+                          : peeler.cartoon_status === 'failed'
+                            ? '⚠️'
+                            : '🎨'}
+                      </div>
+                    ) : null}
+
+                    <div className="min-w-0 text-xs">
+                      <p className="font-semibold text-slate-800">
+                        Portrait &amp; Cartoon Avatar
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        {peeler.cartoon_status === 'ready'
+                          ? 'Cartoon Portrait ready for the Reveal'
+                          : peeler.cartoon_status === 'pending'
+                            ? 'Generating Cartoon Portrait…'
+                            : peeler.cartoon_status === 'failed'
+                              ? (peeler.cartoon_error ??
+                                'Cartoon generation failed')
+                              : peeler.portrait_path
+                                ? 'Portrait uploaded'
+                                : 'Optional photo for Reveal videos & cards'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <label
+                      htmlFor={`portrait-upload-${peeler.id}`}
+                      className={`cursor-pointer rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-50 ${
+                        isPending ? 'pointer-events-none opacity-60' : ''
+                      }`}
+                    >
+                      {isPending &&
+                      pendingKey === `upload-portrait:${peeler.id}`
+                        ? 'Uploading & Cartooning…'
+                        : peeler.portrait_path
+                          ? 'Replace Photo'
+                          : 'Upload Photo'}
+                      <input
+                        id={`portrait-upload-${peeler.id}`}
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        disabled={isPending}
+                        onChange={(e) => {
+                          const file = e.target.files?.[0] ?? null
+                          e.currentTarget.value = ''
+                          handleUploadPortrait(peeler.id, file)
+                        }}
+                        className="sr-only"
+                      />
+                    </label>
+
+                    {peeler.portrait_path ? (
+                      <>
+                        <PendingButton
+                          type="button"
+                          pending={
+                            isPending &&
+                            pendingKey === `regen-cartoon:${peeler.id}`
+                          }
+                          disabled={isPending}
+                          pendingLabel="Generating…"
+                          onClick={() => handleRegenerateCartoon(peeler.id)}
+                          className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-60"
+                        >
+                          🎨 Regenerate Cartoon
+                        </PendingButton>
+                        <PendingButton
+                          type="button"
+                          pending={
+                            isPending &&
+                            pendingKey === `remove-portrait:${peeler.id}`
+                          }
+                          disabled={isPending}
+                          pendingLabel="Removing…"
+                          onClick={() => handleRemovePortrait(peeler.id)}
+                          className="rounded-lg border border-rose-200 bg-white px-2 py-1 text-xs font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-60"
+                        >
+                          Remove Photo
+                        </PendingButton>
+                      </>
+                    ) : null}
+                  </div>
                 </div>
 
                 {/* Past Wins controls (Issue #42) */}

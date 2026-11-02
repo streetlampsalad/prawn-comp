@@ -9,9 +9,18 @@ export interface PeelerPastWin {
   created_at?: string
 }
 
+export type PeelerCartoonStatus = 'none' | 'pending' | 'ready' | 'failed'
+
 export interface Peeler {
   id: string
   name: string
+  portrait_path?: string | null
+  portrait_url?: string | null
+  cartoon_portrait_path?: string | null
+  cartoon_portrait_url?: string | null
+  cartoon_status?: PeelerCartoonStatus
+  cartoon_error?: string | null
+  cartoon_model_id?: string | null
   created_at?: string
   past_wins?: PeelerPastWin[]
 }
