@@ -44,6 +44,8 @@ export interface RevealClipRecord {
   status: RevealClipStatus
   model_id: string | null
   gemini_interaction_id: string | null
+  completed_turns?: number | null
+  last_completed_interaction_id?: string | null
   storage_path: string | null
   error_message: string | null
   raw_error_code?: number | null
@@ -51,6 +53,7 @@ export interface RevealClipRecord {
   raw_error_message?: string | null
   attempt_count?: number
   source_fingerprint: string
+  updated_at?: string | null
   signed_url?: string | null
 }
 
@@ -1749,6 +1752,79 @@ export function resolveCompetitionLiveSubscriptionPolicy(params: {
     subscribeRevealProgress: false,
     tables: [],
   }
+}
+
+export type RevealClipStepPlan =
+  | {
+      kind: 'create_turn'
+      turnIndex: number
+      turn: PodiumClipTurn
+      previousInteractionId: string | null
+    }
+  | {
+      kind: 'poll_turn'
+      turnIndex: number
+      turn: PodiumClipTurn
+      interactionId: string
+    }
+  | {
+      kind: 'finalize'
+      finalInteractionId: string
+    }
+
+export function planNextRevealClipStep(params: {
+  promptPlan: PodiumClipPromptPlan
+  completedTurns: number | null | undefined
+  lastCompletedInteractionId: string | null | undefined
+  inFlightInteractionId: string | null | undefined
+}): RevealClipStepPlan {
+  const { promptPlan } = params
+  const completedTurns = Math.max(0, Number(params.completedTurns ?? 0))
+  const lastCompleted = params.lastCompletedInteractionId?.trim() || null
+  const inFlight = params.inFlightInteractionId?.trim() || null
+  const totalTurns = promptPlan.turns.length
+
+  if (completedTurns >= totalTurns) {
+    const finalId = lastCompleted ?? inFlight ?? ''
+    return {
+      kind: 'finalize',
+      finalInteractionId: finalId,
+    }
+  }
+
+  const currentTurn = promptPlan.turns[completedTurns]
+  if (inFlight && inFlight !== lastCompleted) {
+    return {
+      kind: 'poll_turn',
+      turnIndex: completedTurns,
+      turn: currentTurn,
+      interactionId: inFlight,
+    }
+  }
+
+  return {
+    kind: 'create_turn',
+    turnIndex: completedTurns,
+    turn: currentTurn,
+    previousInteractionId: completedTurns > 0 ? lastCompleted : null,
+  }
+}
+
+export const REVEAL_CLIP_STUCK_THRESHOLD_MS = 20_000
+
+export function isRevealClipStuckGenerating(params: {
+  status: RevealClipStatus | string | null | undefined
+  updatedAt: string | null | undefined
+  nowMs?: number
+  staleThresholdMs?: number
+}): boolean {
+  if (params.status !== 'generating') return false
+  if (!params.updatedAt) return true
+  const updatedMs = Date.parse(params.updatedAt)
+  if (Number.isNaN(updatedMs)) return true
+  const nowMs = params.nowMs ?? Date.now()
+  const threshold = params.staleThresholdMs ?? REVEAL_CLIP_STUCK_THRESHOLD_MS
+  return nowMs - updatedMs >= threshold
 }
 
 

@@ -17,6 +17,7 @@ import {
   generateRevealClipStoragePath,
   generateRevealTtsStoragePath,
   parseRevealScriptResponse,
+  planNextRevealClipStep,
   type RevealPlaceEntry,
   type RevealPlan,
 } from '@/lib/competition/reveal'
@@ -1285,19 +1286,70 @@ export async function generateSinglePodiumClipJob(params: {
   competitionId: string
   competitionYear: number
   placeEntry: RevealPlaceEntry
-}): Promise<{ ok: boolean; storagePath?: string; error?: string }> {
-  const { supabase, revealId, competitionId, competitionYear, placeEntry } =
-    params
+  resumeExisting?: boolean
+  timeBudgetMs?: number
+}): Promise<{
+  ok: boolean
+  status: 'ready' | 'generating' | 'failed'
+  storagePath?: string
+  error?: string
+}> {
+  const {
+    supabase,
+    revealId,
+    competitionId,
+    competitionYear,
+    placeEntry,
+    resumeExisting = false,
+    timeBudgetMs = 150 * 1000,
+  } = params
 
   if (!hasGeminiApiKey()) {
     return {
       ok: false,
+      status: 'failed',
       error: 'No Gemini API key is configured on the server.',
     }
   }
 
   const promptPlan = buildPodiumClipPrompts(placeEntry, competitionYear)
   const nowIso = new Date().toISOString()
+
+  const { data: existingRow } = await supabase
+    .from('reveal_clips')
+    .select(
+      'status, storage_path, gemini_interaction_id, completed_turns, last_completed_interaction_id, attempt_count, source_fingerprint'
+    )
+    .eq('reveal_id', revealId)
+    .eq('place', placeEntry.place)
+    .maybeSingle()
+
+  if (
+    resumeExisting &&
+    existingRow?.status === 'ready' &&
+    existingRow.storage_path
+  ) {
+    return {
+      ok: true,
+      status: 'ready',
+      storagePath: existingRow.storage_path,
+    }
+  }
+
+  const canResumeTurns =
+    resumeExisting &&
+    existingRow &&
+    existingRow.source_fingerprint === (placeEntry.clipSourceFingerprint ?? '')
+
+  let completedTurns = canResumeTurns
+    ? Math.max(0, Number(existingRow.completed_turns ?? 0))
+    : 0
+  let lastCompletedInteractionId = canResumeTurns
+    ? (existingRow.last_completed_interaction_id ?? null)
+    : null
+  let inFlightInteractionId = canResumeTurns
+    ? (existingRow.gemini_interaction_id ?? null)
+    : null
 
   await supabase
     .from('reveal_clips')
@@ -1310,6 +1362,9 @@ export async function generateSinglePodiumClipJob(params: {
         target_seconds: promptPlan.targetSeconds,
         status: 'generating',
         model_id: promptPlan.model,
+        completed_turns: completedTurns,
+        last_completed_interaction_id: lastCompletedInteractionId,
+        gemini_interaction_id: inFlightInteractionId,
         error_message: null,
         raw_error_code: null,
         raw_error_status: null,
@@ -1322,58 +1377,65 @@ export async function generateSinglePodiumClipJob(params: {
 
   const ai = getGeminiClient()
   const runStartedAt = Date.now()
-  const retryBudgetCutoffMs = 9 * 60 * 1000
 
   try {
-    // Load reference photo (or fallback first media item) from prawn-media
-    const photoItem =
-      placeEntry.media.find((m) => m.kind === 'photo') ??
-      placeEntry.media[0] ??
-      null
+    let refImagePart:
+      | {
+          type: 'image'
+          data: string
+          mime_type: string
+        }
+      | null
+      | undefined = undefined
 
-    let refImagePart: {
-      type: 'image'
-      data: string
-      mime_type: string
-    } | null = null
-
-    if (photoItem && photoItem.kind === 'photo') {
-      const { data: blobData, error: dlErr } = await supabase.storage
-        .from('prawn-media')
-        .download(photoItem.storage_path)
-      if (!dlErr && blobData) {
-        const arrBuf = await blobData.arrayBuffer()
-        if (arrBuf.byteLength > 0) {
-          refImagePart = {
-            type: 'image',
-            data: Buffer.from(arrBuf).toString('base64'),
-            mime_type: photoItem.mime_type || 'image/jpeg',
+    const loadReferenceImageIfNeeded = async () => {
+      if (refImagePart !== undefined) return refImagePart
+      refImagePart = null
+      const photoItem =
+        placeEntry.media.find((m) => m.kind === 'photo') ??
+        placeEntry.media[0] ??
+        null
+      if (photoItem && photoItem.kind === 'photo') {
+        const { data: blobData, error: dlErr } = await supabase.storage
+          .from('prawn-media')
+          .download(photoItem.storage_path)
+        if (!dlErr && blobData) {
+          const arrBuf = await blobData.arrayBuffer()
+          if (arrBuf.byteLength > 0) {
+            refImagePart = {
+              type: 'image',
+              data: Buffer.from(arrBuf).toString('base64'),
+              mime_type: photoItem.mime_type || 'image/jpeg',
+            }
           }
         }
       }
+      return refImagePart
     }
 
-    let previousInteractionId: string | undefined
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     let finalInteraction: any = null
 
-    for (const turn of promptPlan.turns) {
-      let turnPromptText = turn.prompt
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const inputParts: any[] = []
-      if (turn.turnIndex === 0) {
-        if (refImagePart) {
-          inputParts.push(refImagePart)
-        } else {
-          // If no photo exists on the prawn, strip <IMAGE_REF_0> tag so text-to-video succeeds cleanly
-          turnPromptText = turnPromptText.replace(/\s*in <IMAGE_REF_0>/g, '')
-        }
-      }
-      inputParts.push({
-        type: 'text',
-        text: turnPromptText,
+    while (true) {
+      const step = planNextRevealClipStep({
+        promptPlan,
+        completedTurns,
+        lastCompletedInteractionId,
+        inFlightInteractionId,
       })
 
+      if (step.kind === 'finalize') {
+        if (!finalInteraction && step.finalInteractionId) {
+          finalInteraction = await ai.interactions.get(step.finalInteractionId)
+        }
+        break
+      }
+
+      if (Date.now() - runStartedAt >= timeBudgetMs) {
+        return { ok: true, status: 'generating' }
+      }
+
+      const turn = step.turn
       for (let attempt = 1; ; attempt++) {
         await supabase
           .from('reveal_clips')
@@ -1386,49 +1448,106 @@ export async function generateSinglePodiumClipJob(params: {
 
         try {
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          const reqPayload: any = {
-            model: promptPlan.model,
-            input: inputParts,
-            response_format: {
-              type: 'video',
-              aspect_ratio: promptPlan.aspectRatio,
-              resolution: promptPlan.resolution,
-              duration: `${turn.durationSeconds}s`,
-            },
-          }
-          if (previousInteractionId) {
-            reqPayload.previous_interaction_id = previousInteractionId
-          }
+          let interaction: any = null
 
-          let interaction = await ai.interactions.create(reqPayload)
+          if (step.kind === 'poll_turn' && attempt === 1) {
+            interaction = await ai.interactions.get(step.interactionId)
+          } else {
+            let turnPromptText = turn.prompt
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            const inputParts: any[] = []
+            if (turn.turnIndex === 0) {
+              const imgPart = await loadReferenceImageIfNeeded()
+              if (imgPart) {
+                inputParts.push(imgPart)
+              } else {
+                turnPromptText = turnPromptText.replace(
+                  /\s*in <IMAGE_REF_0>/g,
+                  ''
+                )
+              }
+            }
+            inputParts.push({
+              type: 'text',
+              text: turnPromptText,
+            })
 
-          if (interaction.id) {
-            await supabase
-              .from('reveal_clips')
-              .update({
-                gemini_interaction_id: interaction.id,
-                updated_at: new Date().toISOString(),
-              })
-              .eq('reveal_id', revealId)
-              .eq('place', placeEntry.place)
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            const reqPayload: any = {
+              model: promptPlan.model,
+              input: inputParts,
+              response_format: {
+                type: 'video',
+                aspect_ratio: promptPlan.aspectRatio,
+                resolution: promptPlan.resolution,
+                duration: `${turn.durationSeconds}s`,
+              },
+            }
+            const prevId =
+              turn.turnIndex > 0 ? lastCompletedInteractionId : null
+            if (prevId) {
+              reqPayload.previous_interaction_id = prevId
+            }
+
+            interaction = await ai.interactions.create(reqPayload)
+            if (interaction.id) {
+              inFlightInteractionId = interaction.id
+              await supabase
+                .from('reveal_clips')
+                .update({
+                  gemini_interaction_id: interaction.id,
+                  updated_at: new Date().toISOString(),
+                })
+                .eq('reveal_id', revealId)
+                .eq('place', placeEntry.place)
+            }
           }
 
           while (
             interaction.id &&
             (interaction.status === 'in_progress' ||
               interaction.status === 'queued') &&
-            Date.now() - runStartedAt < retryBudgetCutoffMs
+            Date.now() - runStartedAt < timeBudgetMs
           ) {
             await new Promise((r) => setTimeout(r, 2500))
             interaction = await ai.interactions.get(interaction.id)
+            await supabase
+              .from('reveal_clips')
+              .update({
+                updated_at: new Date().toISOString(),
+              })
+              .eq('reveal_id', revealId)
+              .eq('place', placeEntry.place)
+          }
+
+          if (
+            interaction.status === 'in_progress' ||
+            interaction.status === 'queued'
+          ) {
+            // Time budget exhausted while this turn is still running on Gemini: yield cleanly for next step/resume
+            return { ok: true, status: 'generating' }
           }
 
           if (interaction.status === 'completed') {
-            previousInteractionId = interaction.id
+            completedTurns = step.turnIndex + 1
+            lastCompletedInteractionId = interaction.id ?? null
+            inFlightInteractionId = interaction.id ?? null
             finalInteraction = interaction
+            await supabase
+              .from('reveal_clips')
+              .update({
+                completed_turns: completedTurns,
+                last_completed_interaction_id: lastCompletedInteractionId,
+                gemini_interaction_id: inFlightInteractionId,
+                updated_at: new Date().toISOString(),
+              })
+              .eq('reveal_id', revealId)
+              .eq('place', placeEntry.place)
             break
           }
 
+          // Clear stale inFlightInteractionId so retry creates a fresh turn
+          inFlightInteractionId = null
           const classified = classifyGeminiError(interaction)
           const decision = evaluateGeminiRetryPolicy({
             category: classified.category,
@@ -1436,13 +1555,14 @@ export async function generateSinglePodiumClipJob(params: {
           })
           if (
             decision.shouldRetry &&
-            Date.now() - runStartedAt + decision.delayMs < retryBudgetCutoffMs
+            Date.now() - runStartedAt + decision.delayMs < timeBudgetMs
           ) {
             await new Promise((r) => setTimeout(r, decision.delayMs))
             continue
           }
           throw interaction
         } catch (attemptErr) {
+          inFlightInteractionId = null
           const classified = classifyGeminiError(attemptErr)
           const decision = evaluateGeminiRetryPolicy({
             category: classified.category,
@@ -1450,7 +1570,7 @@ export async function generateSinglePodiumClipJob(params: {
           })
           if (
             decision.shouldRetry &&
-            Date.now() - runStartedAt + decision.delayMs < retryBudgetCutoffMs
+            Date.now() - runStartedAt + decision.delayMs < timeBudgetMs
           ) {
             await new Promise((r) => setTimeout(r, decision.delayMs))
             continue
@@ -1492,6 +1612,7 @@ export async function generateSinglePodiumClipJob(params: {
       .update({
         status: 'ready',
         model_id: REVEAL_PODIUM_CLIP_MODEL_ID,
+        completed_turns: promptPlan.turns.length,
         storage_path: storagePath,
         error_message: null,
         raw_error_code: null,
@@ -1502,7 +1623,7 @@ export async function generateSinglePodiumClipJob(params: {
       .eq('reveal_id', revealId)
       .eq('place', placeEntry.place)
 
-    return { ok: true, storagePath }
+    return { ok: true, status: 'ready', storagePath }
   } catch (err) {
     const classified = classifyGeminiError(err)
     const plain = formatGeminiErrorPlainly(classified)
@@ -1518,7 +1639,7 @@ export async function generateSinglePodiumClipJob(params: {
       })
       .eq('reveal_id', revealId)
       .eq('place', placeEntry.place)
-    return { ok: false, error: plain }
+    return { ok: false, status: 'failed', error: plain }
   }
 }
 
@@ -1528,8 +1649,16 @@ export async function runRevealClipsBatchJob(params: {
   competitionId: string
   plan: RevealPlan
   onlyPlaces?: readonly number[]
+  resumeExisting?: boolean
 }): Promise<{ ok: boolean }> {
-  const { supabase, revealId, competitionId, plan, onlyPlaces } = params
+  const {
+    supabase,
+    revealId,
+    competitionId,
+    plan,
+    onlyPlaces,
+    resumeExisting = true,
+  } = params
   if (!hasGeminiApiKey()) {
     return { ok: true }
   }
@@ -1572,6 +1701,7 @@ export async function runRevealClipsBatchJob(params: {
         competitionId,
         competitionYear: plan.competitionYear,
         placeEntry,
+        resumeExisting,
       })
     )
   )

@@ -136,7 +136,7 @@ async function CompetitionDetailData({
     supabase
       .from('reveal_clips')
       .select(
-        'id, reveal_id, place, prawn_id, target_seconds, status, model_id, gemini_interaction_id, storage_path, error_message, raw_error_code, raw_error_status, raw_error_message, attempt_count, source_fingerprint'
+        'id, reveal_id, place, prawn_id, target_seconds, status, model_id, completed_turns, last_completed_interaction_id, gemini_interaction_id, storage_path, error_message, raw_error_code, raw_error_status, raw_error_message, attempt_count, source_fingerprint, updated_at'
       )
       .eq('competition_id', id)
       .order('place', { ascending: false }),

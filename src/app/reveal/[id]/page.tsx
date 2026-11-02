@@ -1,4 +1,5 @@
 import { Suspense } from 'react'
+import { after } from 'next/server'
 import { notFound, redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { isHostEmail } from '@/lib/auth/host'
@@ -23,6 +24,7 @@ import {
 import {
   buildRevealPlan,
   canCreateReveal,
+  isRevealClipStuckGenerating,
   type RevealClipRecord,
   type RevealLineRecord,
   type RevealRecord,
@@ -148,7 +150,7 @@ async function RevealPageData({
     supabase
       .from('reveal_clips')
       .select(
-        'id, reveal_id, place, prawn_id, target_seconds, status, model_id, gemini_interaction_id, storage_path, error_message, raw_error_code, raw_error_status, raw_error_message, attempt_count, source_fingerprint'
+        'id, reveal_id, place, prawn_id, target_seconds, status, model_id, completed_turns, last_completed_interaction_id, gemini_interaction_id, storage_path, error_message, raw_error_code, raw_error_status, raw_error_message, attempt_count, source_fingerprint, updated_at'
       )
       .eq('competition_id', id)
       .order('place', { ascending: false }),
@@ -368,6 +370,37 @@ async function RevealPageData({
       ? signedRevealMediaUrls.get(c.storage_path) ?? null
       : null,
   }))
+
+  // Issue #66: Auto-resume any Podium Clip that was interrupted mid-turn and got stuck on 'generating'
+  if (revealData) {
+    const stuckPlaces = revealClips
+      .filter((c) =>
+        isRevealClipStuckGenerating({
+          status: c.status,
+          updatedAt: c.updated_at,
+        })
+      )
+      .map((c) => c.place)
+
+    if (stuckPlaces.length > 0) {
+      const revealId = revealData.id
+      after(async () => {
+        const { hasGeminiApiKey, runRevealClipsBatchJob } = await import(
+          '@/lib/gemini/adapter'
+        )
+        if (!hasGeminiApiKey()) return
+        const bgSupabase = await createClient()
+        await runRevealClipsBatchJob({
+          supabase: bgSupabase,
+          revealId,
+          competitionId: competition.id,
+          plan,
+          onlyPlaces: stuckPlaces,
+          resumeExisting: true,
+        })
+      })
+    }
+  }
 
   return (
     <RevealPlayerClient

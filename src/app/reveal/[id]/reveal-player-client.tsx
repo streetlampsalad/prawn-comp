@@ -33,6 +33,7 @@ import {
   createInitialPlaybackArrivalState,
   evaluateRevealGenerationInProgress,
   evaluateRevealStaleness,
+  isRevealClipStuckGenerating,
   reducePlaybackArrival,
   resolveBeatSoundEffect,
   type PlaybackArrivalAction,
@@ -1775,6 +1776,18 @@ export function RevealPlayerClient({
                   {podiumSeg.places.map((p) => {
                     const clip = clipByPlace.get(p.place)
                     const status = clip?.status ?? 'pending'
+                    const totalTurns = Math.max(
+                      1,
+                      Math.round((p.targetClipSeconds ?? 10) / 10)
+                    )
+                    const completedTurns = Math.min(
+                      totalTurns,
+                      Math.max(0, Number(clip?.completed_turns ?? 0))
+                    )
+                    const isStuck = isRevealClipStuckGenerating({
+                      status: clip?.status,
+                      updatedAt: clip?.updated_at,
+                    })
                     return (
                       <div
                         key={p.place}
@@ -1793,9 +1806,13 @@ export function RevealPlayerClient({
                             <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-200">
                               🎬 Ready
                             </span>
+                          ) : status === 'generating' && isStuck ? (
+                            <span className="rounded-full bg-amber-500/25 px-2 py-0.5 text-[10px] font-bold text-amber-200">
+                              ⏸️ Paused ({completedTurns}/{totalTurns} turns)
+                            </span>
                           ) : status === 'generating' ? (
                             <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-200">
-                              ⏳ Generating…
+                              ⏳ Generating ({completedTurns}/{totalTurns} turns)…
                             </span>
                           ) : status === 'failed' ? (
                             <span className="rounded-full bg-rose-500/20 px-2 py-0.5 text-[10px] font-bold text-rose-200">
@@ -1812,10 +1829,12 @@ export function RevealPlayerClient({
                             {clip.error_message}
                           </p>
                         ) : null}
-                        <div className="mt-2 flex justify-end">
+                        <div className="mt-2 flex justify-end gap-1.5">
                           <button
                             type="button"
-                            disabled={isPending || status === 'generating'}
+                            disabled={
+                              isPending || (status === 'generating' && !isStuck)
+                            }
                             onClick={() => {
                               setActionError(null)
                               setActionMessage(null)
@@ -1824,6 +1843,8 @@ export function RevealPlayerClient({
                                   await regenerateSingleRevealClipAction({
                                     competitionId: competition.id,
                                     place: p.place,
+                                    resumeExisting:
+                                      status === 'generating' && isStuck,
                                   })
                                 if (!res.ok) {
                                   setActionError(
@@ -1832,7 +1853,9 @@ export function RevealPlayerClient({
                                   )
                                 } else {
                                   setActionMessage(
-                                    `Started generating ${p.ordinalPlace} place Podium Clip in the background.`
+                                    status === 'generating' && isStuck
+                                      ? `Resumed ${p.ordinalPlace} place Podium Clip in the background.`
+                                      : `Started generating ${p.ordinalPlace} place Podium Clip in the background.`
                                   )
                                   router.refresh()
                                 }
@@ -1840,11 +1863,13 @@ export function RevealPlayerClient({
                             }}
                             className="rounded-lg border border-amber-400/50 bg-amber-500/15 px-2.5 py-1 text-[10px] font-bold text-amber-200 hover:bg-amber-500/25 disabled:opacity-40"
                           >
-                            {status === 'generating'
-                              ? 'Generating Clip…'
-                              : status === 'ready'
-                                ? '🔄 Regenerate Clip'
-                                : '🎬 Generate / Retry Clip'}
+                            {status === 'generating' && isStuck
+                              ? '▶️ Resume Clip'
+                              : status === 'generating'
+                                ? 'Generating Clip…'
+                                : status === 'ready'
+                                  ? '🔄 Regenerate Clip'
+                                  : '🎬 Generate / Retry Clip'}
                           </button>
                         </div>
                       </div>

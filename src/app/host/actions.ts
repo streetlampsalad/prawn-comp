@@ -2486,10 +2486,12 @@ export async function retrySingleRevealLineTtsAction(params: {
 export async function regenerateSingleRevealClipAction(params: {
   competitionId: string
   place: number
+  resumeExisting?: boolean
 }) {
   const supabase = await requireHostClient()
   const competitionId = params.competitionId.trim()
   const place = Number(params.place)
+  const resumeExisting = Boolean(params.resumeExisting)
 
   if (!competitionId || ![1, 2, 3].includes(place)) {
     return {
@@ -2553,6 +2555,13 @@ export async function regenerateSingleRevealClipAction(params: {
           (place === 1 ? 30 : place === 2 ? 20 : 10),
         status: 'generating',
         model_id: 'gemini-omni-1.1-flash',
+        ...(resumeExisting
+          ? {}
+          : {
+              completed_turns: 0,
+              last_completed_interaction_id: null,
+              gemini_interaction_id: null,
+            }),
         error_message: null,
         source_fingerprint: placeEntry.clipSourceFingerprint ?? '',
         updated_at: new Date().toISOString(),
@@ -2569,6 +2578,7 @@ export async function regenerateSingleRevealClipAction(params: {
       competitionId,
       competitionYear: plan.competitionYear,
       placeEntry,
+      resumeExisting,
     })
   })
 
@@ -2723,6 +2733,9 @@ export async function regenerateStaleRevealPartsAction(params: {
           (p.place === 1 ? 30 : p.place === 2 ? 20 : 10),
         status: shouldGenerateAi ? 'generating' : 'pending',
         model_id: 'gemini-omni-1.1-flash',
+        completed_turns: 0,
+        last_completed_interaction_id: null,
+        gemini_interaction_id: null,
         error_message: null,
         source_fingerprint: p.clipSourceFingerprint ?? '',
         updated_at: nowIso,
@@ -2894,6 +2907,9 @@ export async function regenerateEntireRevealAction(params: {
         (p.place === 1 ? 30 : p.place === 2 ? 20 : 10),
       status: shouldGenerateAi ? 'generating' : 'pending',
       model_id: 'gemini-omni-1.1-flash',
+      completed_turns: 0,
+      last_completed_interaction_id: null,
+      gemini_interaction_id: null,
       source_fingerprint: p.clipSourceFingerprint ?? '',
       updated_at: nowIso,
     }))
