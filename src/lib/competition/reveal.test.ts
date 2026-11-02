@@ -18,6 +18,7 @@ import {
   reducePlaybackArrival,
   resolveBeatSoundEffect,
   resolveCompetitionLiveSubscriptionPolicy,
+  resolvePodiumUnmaskPlaybackMode,
 } from './reveal'
 import { deriveReferencePrawns } from '@/lib/gemini/calibration'
 
@@ -406,14 +407,13 @@ describe('buildRevealPlan (Issue #58)', () => {
       isDefendingChampion: true,
       badgeText: '🏆 2× Champion (2023, 2025) · Defending Champion',
     })
-    // Podium unmask is followed by nameCard (no media beat before unmask)
+    // Podium ends on a single unmask beat (no separate nameCard beat — Issue #68)
     expect(place1.beats.map((b) => b.kind)).toEqual([
       'teaser',
       'judgeComment',
       'roboComment',
       'scores',
       'unmask',
-      'nameCard',
     ])
   })
 
@@ -1463,7 +1463,7 @@ describe('buildRevealPlan (Issue #58)', () => {
 
     // Pre-unmask beats for place 4 (teaser, judgeComment, roboComment, scores) never mention "Prawn D" or "Sam"
     for (const beat of place4.beats) {
-      if (beat.kind !== 'unmask' && beat.kind !== 'nameCard') {
+      if (beat.kind !== 'unmask') {
         expect(beat.defaultText).not.toMatch(/\bPrawn D\b/i)
         expect(beat.defaultText).not.toContain('Sam')
         expect('prawnLabel' in beat).toBe(false)
@@ -1492,5 +1492,84 @@ describe('buildRevealPlan (Issue #58)', () => {
     expect(scriptPrompt.systemInstruction).toMatch(
       /never.*spoil.*letter|do not.*mention.*letter/i
     )
+  })
+
+  it('condenses each podium reveal into a single unmask beat and sequences video clip playback before announcer audio and name card overlay (Issue #68)', () => {
+    const results = calculateCompetitionResults({
+      prawns: fivePrawns,
+      criteria,
+      judges: baseJudges,
+      scores: baseScores,
+      countedAiVerdict: null,
+    })
+
+    const plan = buildRevealPlan({
+      competition: {
+        id: 'comp-2026',
+        name: '2026 Bares Family Prawn Peeling Competition',
+        year: 2026,
+        welcomeBannerUrl: null,
+        aiJudgeCountInResults: false,
+      },
+      results,
+      prawns: fivePrawns,
+      judges: baseJudges,
+      comments: baseComments,
+      activeAiVerdict: null,
+      pastWins,
+      referencePrawns: [],
+      referenceBucketPublicUrlBase: '',
+    })
+
+    // 1. No 'nameCard' beat exists anywhere in plan.flatBeats
+    expect(
+      plan.flatBeats.some((b) => b.placeBeat?.kind === ('nameCard' as never))
+    ).toBe(false)
+
+    const podium = plan.segments.find((s) => s.kind === 'podium')!
+    expect(podium.kind).toBe('podium')
+    if (podium.kind === 'podium') {
+      for (const place of podium.places) {
+        expect(place.beats[place.beats.length - 1]?.kind).toBe('unmask')
+      }
+    }
+
+    // 2. When a podium clip is ready and has a signed URL, resolvePodiumUnmaskPlaybackMode returns 'video_then_overlay' (deferring announcer audio until video ends)
+    expect(
+      resolvePodiumUnmaskPlaybackMode({
+        isPodium: true,
+        clipStatus: 'ready',
+        clipSignedUrl: 'https://example.com/clip-1.mp4',
+      })
+    ).toEqual({
+      mode: 'video_then_overlay',
+      deferAnnouncerAudioUntilVideoEnded: true,
+      showNameCardImmediately: false,
+    })
+
+    // 3. When a podium clip is missing, generating, or failed, or on a non-podium place, it falls back to 'immediate_card' (playing announcer audio on arrival)
+    expect(
+      resolvePodiumUnmaskPlaybackMode({
+        isPodium: true,
+        clipStatus: 'failed',
+        clipSignedUrl: null,
+      })
+    ).toEqual({
+      mode: 'immediate_card',
+      deferAnnouncerAudioUntilVideoEnded: false,
+      showNameCardImmediately: true,
+    })
+
+    expect(
+      resolvePodiumUnmaskPlaybackMode({
+        isPodium: false,
+        clipStatus: 'ready',
+        clipSignedUrl: 'https://example.com/clip.mp4',
+      })
+    ).toEqual({
+      mode: 'immediate_card',
+      deferAnnouncerAudioUntilVideoEnded: false,
+      showNameCardImmediately: true,
+    })
   })
 })

@@ -152,21 +152,6 @@ export type RevealPlaceBeat =
       isPodium: boolean
       targetClipSeconds: number | null
     }
-  | {
-      kind: 'nameCard'
-      beatKey: string
-      sourceFingerprint: string
-      defaultText: string
-      place: number
-      ordinalPlace: string
-      prawnId: string
-      prawnLabel: string
-      peelerId: string
-      peelerName: string
-      bestPhoto: PrawnMedia | null
-      finalScore: number | null
-      pastWinFlair: RevealPastWinFlair
-    }
 
 export interface RevealPlaceEntry {
   place: number
@@ -763,34 +748,6 @@ export function buildRevealPlan(params: {
       isPodium,
       targetClipSeconds,
     })
-
-    if (isPodium) {
-      const nameCardBeatKey = `${placePrefix}/nameCard`
-      beats.push({
-        kind: 'nameCard',
-        beatKey: nameCardBeatKey,
-        sourceFingerprint: computeDeterministicHash({
-          beatKey: nameCardBeatKey,
-          place: row.place,
-          prawnId: row.prawnId,
-          prawnLabel: row.label,
-          peelerId: row.peelerId,
-          peelerName: row.peelerName,
-          finalScore: row.finalScore,
-          pastWinFlair,
-        }),
-        defaultText: `${ordinalPlace} place: ${row.peelerName} (Prawn ${row.label})!`,
-        place: row.place,
-        ordinalPlace,
-        prawnId: row.prawnId,
-        prawnLabel: row.label,
-        peelerId: row.peelerId,
-        peelerName: row.peelerName,
-        bestPhoto,
-        finalScore: row.finalScore,
-        pastWinFlair,
-      })
-    }
 
     const clipSourceFingerprint = isPodium
       ? computeDeterministicHash({
@@ -1870,6 +1827,35 @@ export function isRevealClipStuckGenerating(params: {
   const nowMs = params.nowMs ?? Date.now()
   const threshold = params.staleThresholdMs ?? REVEAL_CLIP_STUCK_THRESHOLD_MS
   return nowMs - updatedMs >= threshold
+}
+
+export interface PodiumUnmaskPlaybackPolicy {
+  mode: 'video_then_overlay' | 'immediate_card'
+  deferAnnouncerAudioUntilVideoEnded: boolean
+  showNameCardImmediately: boolean
+}
+
+export function resolvePodiumUnmaskPlaybackMode(params: {
+  isPodium: boolean
+  clipStatus?: RevealClipStatus | string | null
+  clipSignedUrl?: string | null
+}): PodiumUnmaskPlaybackPolicy {
+  if (
+    params.isPodium &&
+    params.clipStatus === 'ready' &&
+    Boolean(params.clipSignedUrl?.trim())
+  ) {
+    return {
+      mode: 'video_then_overlay',
+      deferAnnouncerAudioUntilVideoEnded: true,
+      showNameCardImmediately: false,
+    }
+  }
+  return {
+    mode: 'immediate_card',
+    deferAnnouncerAudioUntilVideoEnded: false,
+    showNameCardImmediately: true,
+  }
 }
 
 

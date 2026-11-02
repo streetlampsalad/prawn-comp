@@ -36,6 +36,7 @@ import {
   isRevealClipStuckGenerating,
   reducePlaybackArrival,
   resolveBeatSoundEffect,
+  resolvePodiumUnmaskPlaybackMode,
   type PlaybackArrivalAction,
   type PlaybackArrivalState,
   type RevealClipRecord,
@@ -473,6 +474,19 @@ export function RevealPlayerClient({
     setEditingOverride({ beatKey: currentBeatKey, text })
   }
 
+  const currentPodiumClip =
+    currentBeat?.placeEntry && currentBeat.placeBeat?.kind === 'unmask'
+      ? (clipByPlace.get(currentBeat.placeEntry.place) ?? null)
+      : null
+  const currentUnmaskPlaybackMode = resolvePodiumUnmaskPlaybackMode({
+    isPodium: Boolean(
+      currentBeat?.placeBeat?.kind === 'unmask' &&
+        currentBeat.placeBeat.isPodium
+    ),
+    clipStatus: currentPodiumClip?.status,
+    clipSignedUrl: currentPodiumClip?.signed_url,
+  })
+
   const latestArrivalContextRef = useRef({
     hasBegun,
     isMuted,
@@ -480,6 +494,8 @@ export function RevealPlayerClient({
     totalRankedPrawns: plan.totalRankedPrawns,
     audioStatus: currentLineRecord?.audio_status,
     audioSignedUrl: currentLineRecord?.audio_signed_url,
+    deferAnnouncerAudioUntilVideoEnded:
+      currentUnmaskPlaybackMode.deferAnnouncerAudioUntilVideoEnded,
   })
   useEffect(() => {
     latestArrivalContextRef.current = {
@@ -489,6 +505,8 @@ export function RevealPlayerClient({
       totalRankedPrawns: plan.totalRankedPrawns,
       audioStatus: currentLineRecord?.audio_status,
       audioSignedUrl: currentLineRecord?.audio_signed_url,
+      deferAnnouncerAudioUntilVideoEnded:
+        currentUnmaskPlaybackMode.deferAnnouncerAudioUntilVideoEnded,
     }
   })
 
@@ -501,8 +519,7 @@ export function RevealPlayerClient({
     }
   }, [isMuted])
 
-  // Play announcer voice (TTS) and sound effects ONLY when arriving on a beat (arrivalSeq changes)
-  useEffect(() => {
+  const triggerBeatAnnouncerAudio = useCallback(() => {
     if (announcerAudioRef.current) {
       announcerAudioRef.current.pause()
       announcerAudioRef.current.currentTime = 0
@@ -510,7 +527,7 @@ export function RevealPlayerClient({
     }
 
     const ctx = latestArrivalContextRef.current
-    if (arrivalSeq <= 0 || !ctx.hasBegun || !ctx.currentBeat || ctx.isMuted) {
+    if (!ctx.hasBegun || !ctx.currentBeat || ctx.isMuted) {
       return
     }
 
@@ -535,6 +552,29 @@ export function RevealPlayerClient({
         // Ignore audio construction errors
       }
     }
+  }, [])
+
+  // Play announcer voice (TTS) and sound effects ONLY when arriving on a beat (arrivalSeq changes)
+  // On a podium unmask beat with a ready Podium Clip, defer announcer audio until the video finishes (Issue #68).
+  useEffect(() => {
+    if (announcerAudioRef.current) {
+      announcerAudioRef.current.pause()
+      announcerAudioRef.current.currentTime = 0
+      announcerAudioRef.current = null
+    }
+
+    const ctx = latestArrivalContextRef.current
+    if (
+      arrivalSeq <= 0 ||
+      !ctx.hasBegun ||
+      !ctx.currentBeat ||
+      ctx.isMuted ||
+      ctx.deferAnnouncerAudioUntilVideoEnded
+    ) {
+      return
+    }
+
+    triggerBeatAnnouncerAudio()
 
     return () => {
       if (announcerAudioRef.current) {
@@ -542,7 +582,7 @@ export function RevealPlayerClient({
         announcerAudioRef.current = null
       }
     }
-  }, [arrivalSeq])
+  }, [arrivalSeq, triggerBeatAnnouncerAudio])
 
   const beginReveal = useCallback(() => {
     runWithViewTransition(() => {
@@ -1144,6 +1184,8 @@ export function RevealPlayerClient({
                 placeBeat={currentBeat.placeBeat}
                 clip={clipByPlace.get(currentBeat.placeEntry.place) ?? null}
                 isMuted={isMuted}
+                arrivalSeq={arrivalSeq}
+                onPodiumClipEnded={triggerBeatAnnouncerAudio}
               />
             ) : null}
 
@@ -2019,11 +2061,15 @@ function PlaceBeatView({
   placeBeat,
   clip,
   isMuted = false,
+  arrivalSeq,
+  onPodiumClipEnded,
 }: {
   placeEntry: NonNullable<RevealFlatBeat['placeEntry']>
   placeBeat: NonNullable<RevealFlatBeat['placeBeat']>
   clip: RevealClipRecord | null
   isMuted?: boolean
+  arrivalSeq: number
+  onPodiumClipEnded: () => void
 }) {
   const [lockedClipUrl, setLockedClipUrl] = useState<string | null>(() =>
     clip?.status === 'ready' && clip.signed_url ? clip.signed_url : null
@@ -2032,8 +2078,27 @@ function PlaceBeatView({
     setLockedClipUrl(clip.signed_url)
   }
   const stableClipUrl = lockedClipUrl ?? clip?.signed_url ?? null
-  const isUnmasked =
-    placeBeat.kind === 'unmask' || placeBeat.kind === 'nameCard'
+
+  const playbackMode = resolvePodiumUnmaskPlaybackMode({
+    isPodium: Boolean(placeBeat.kind === 'unmask' && placeBeat.isPodium),
+    clipStatus: clip?.status,
+    clipSignedUrl: stableClipUrl,
+  })
+
+  // Tracks which arrivalSeq has finished playing the Podium Clip video so the Name Card overlay fades in over the resting frame
+  const [overlayShownForSeq, setOverlayShownForSeq] = useState<number | null>(
+    null
+  )
+  const isNameCardRevealed =
+    placeBeat.kind === 'unmask' &&
+    (playbackMode.showNameCardImmediately || overlayShownForSeq === arrivalSeq)
+  const isUnmasked = placeBeat.kind === 'unmask' && isNameCardRevealed
+
+  const handleCompletePodiumVideo = () => {
+    if (overlayShownForSeq === arrivalSeq) return
+    setOverlayShownForSeq(arrivalSeq)
+    onPodiumClipEnded()
+  }
 
   return (
     <div className="space-y-6">
@@ -2188,16 +2253,58 @@ function PlaceBeatView({
 
       {placeBeat.kind === 'unmask' ? (
         <div className="flex flex-col items-center justify-center space-y-5 py-6 text-center">
-          {placeBeat.isPodium && clip?.status === 'ready' && stableClipUrl ? (
-            <div className="w-full max-w-4xl overflow-hidden rounded-3xl border-2 border-amber-400 bg-black shadow-2xl">
+          {playbackMode.mode === 'video_then_overlay' && stableClipUrl ? (
+            <div className="relative w-full max-w-4xl overflow-hidden rounded-3xl border-2 border-amber-400 bg-black shadow-2xl">
               <video
+                key={`${placeBeat.beatKey}-${arrivalSeq}`}
                 src={stableClipUrl}
-                controls
+                controls={!isNameCardRevealed}
                 autoPlay
                 muted={isMuted}
                 playsInline
+                onEnded={handleCompletePodiumVideo}
+                onError={handleCompletePodiumVideo}
                 className="aspect-video w-full object-contain"
               />
+              {!isNameCardRevealed ? (
+                <button
+                  type="button"
+                  onClick={handleCompletePodiumVideo}
+                  className="absolute top-3 right-3 rounded-xl border border-white/25 bg-slate-950/75 px-3 py-1.5 text-xs font-bold text-amber-200 backdrop-blur-sm hover:bg-slate-900"
+                >
+                  Show Name Card →
+                </button>
+              ) : (
+                <div className="animate-in fade-in duration-500 absolute inset-0 flex flex-col items-center justify-center space-y-3 bg-gradient-to-t from-slate-950/95 via-slate-950/80 to-slate-950/65 p-6 text-center backdrop-blur-[2px]">
+                  {placeBeat.bestPhoto?.signed_url ? (
+                    <div className="h-32 w-32 overflow-hidden rounded-2xl border-2 border-amber-400 bg-slate-950 shadow-xl sm:h-40 sm:w-40">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={placeBeat.bestPhoto.signed_url}
+                        alt={`Prawn ${placeBeat.prawnLabel}`}
+                        className="h-full w-full object-cover"
+                      />
+                    </div>
+                  ) : null}
+                  <p className="text-xs font-bold tracking-widest text-amber-300 uppercase sm:text-sm">
+                    {placeBeat.ordinalPlace} Place Podium Unmask · Prawn{' '}
+                    {placeBeat.prawnLabel}
+                  </p>
+                  <h3 className="text-3xl font-bold text-white sm:text-5xl">
+                    {placeBeat.peelerName}
+                  </h3>
+                  {placeBeat.finalScore !== null ? (
+                    <p className="text-base font-semibold text-amber-200 sm:text-lg">
+                      Final Score {placeBeat.finalScore.toFixed(2)}
+                    </p>
+                  ) : null}
+                  {placeBeat.pastWinFlair.badgeText ? (
+                    <span className="rounded-full border border-amber-300/60 bg-amber-400/20 px-4 py-1 text-xs font-bold text-amber-200 sm:text-sm">
+                      {placeBeat.pastWinFlair.badgeText}
+                    </span>
+                  ) : null}
+                </div>
+              )}
             </div>
           ) : (
             <div className="flex flex-col items-center space-y-4">
@@ -2224,28 +2331,6 @@ function PlaceBeatView({
               ) : null}
             </div>
           )}
-        </div>
-      ) : null}
-
-      {placeBeat.kind === 'nameCard' ? (
-        <div className="flex flex-col items-center justify-center space-y-4 rounded-3xl border-2 border-amber-400 bg-gradient-to-br from-amber-500/25 via-slate-900 to-amber-500/20 p-8 text-center shadow-2xl">
-          <p className="text-sm font-bold tracking-widest text-amber-300 uppercase">
-            {placeBeat.ordinalPlace} Place Podium Honour
-          </p>
-          <h3 className="text-4xl font-bold text-white sm:text-6xl">
-            {placeBeat.peelerName}
-          </h3>
-          <p className="text-lg font-semibold text-amber-200">
-            Prawn {placeBeat.prawnLabel}
-            {placeBeat.finalScore !== null
-              ? ` · Final Score ${placeBeat.finalScore.toFixed(2)}`
-              : ''}
-          </p>
-          {placeBeat.pastWinFlair.badgeText ? (
-            <span className="rounded-full border border-amber-300/60 bg-amber-400/20 px-4 py-1.5 text-sm font-bold text-amber-200">
-              {placeBeat.pastWinFlair.badgeText}
-            </span>
-          ) : null}
         </div>
       ) : null}
     </div>
