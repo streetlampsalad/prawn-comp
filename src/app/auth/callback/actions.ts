@@ -5,6 +5,15 @@ import { type EmailOtpType } from '@supabase/supabase-js'
 import { createClient } from '@/lib/supabase/server'
 import { isHostEmail } from '@/lib/auth/host'
 
+const VALID_EMAIL_OTP_TYPES = new Set<EmailOtpType>([
+  'signup',
+  'invite',
+  'magiclink',
+  'recovery',
+  'email_change',
+  'email',
+])
+
 export async function completeHostAuthAction(formData: FormData): Promise<void> {
   const rawCode = formData.get('code')
   const rawTokenHash = formData.get('token_hash')
@@ -20,7 +29,10 @@ export async function completeHostAuthAction(formData: FormData): Promise<void> 
       ? nextCandidate
       : '/host'
 
-  if (!code && !(token_hash && type)) {
+  const hasValidTokenPair =
+    token_hash.length > 0 && VALID_EMAIL_OTP_TYPES.has(type)
+
+  if (!code && !hasValidTokenPair) {
     redirect('/login?error=invalid_link')
   }
 
