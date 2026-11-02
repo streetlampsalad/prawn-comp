@@ -64,6 +64,65 @@ export async function requestMagicLink(
   }
 }
 
+export async function signInWithPassword(
+  _prevState: LoginActionState,
+  formData: FormData
+): Promise<LoginActionState> {
+  const rawEmail = formData.get('email')
+  const email = normalizeEmail(typeof rawEmail === 'string' ? rawEmail : '')
+  const rawPassword = formData.get('password')
+  const password = typeof rawPassword === 'string' ? rawPassword : ''
+
+  if (!email) {
+    return {
+      status: 'error',
+      message: 'Please enter your email address.',
+    }
+  }
+
+  if (!isHostEmail(email)) {
+    return {
+      status: 'error',
+      message: 'Access denied. Only registered Host emails can sign in.',
+      submittedEmail: email,
+    }
+  }
+
+  if (!password) {
+    return {
+      status: 'error',
+      message: 'Please enter your password.',
+      submittedEmail: email,
+    }
+  }
+
+  const supabase = await createClient()
+  const { error } = await supabase.auth.signInWithPassword({ email, password })
+
+  if (error) {
+    return {
+      status: 'error',
+      message: 'Incorrect email or password.',
+      submittedEmail: email,
+    }
+  }
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+
+  if (!user || !isHostEmail(user.email)) {
+    await supabase.auth.signOut()
+    return {
+      status: 'error',
+      message: 'Access denied. Only registered Host emails can sign in.',
+      submittedEmail: email,
+    }
+  }
+
+  redirect('/host')
+}
+
 export async function signOutHost(): Promise<void> {
   const supabase = await createClient()
   await supabase.auth.signOut()
