@@ -924,12 +924,48 @@ export async function runRevealScriptGenerationJob(params: {
     const retryBudgetCutoffMs = 2.5 * 60 * 1000
     let outputText = ''
 
+    // Issue #75: Attach inline Moment photos from `competition-moments` so the announcer can react to visual Moments
+    const inputParts: Array<
+      | { type: 'text'; text: string }
+      | { type: 'image'; data: string; mime_type: string }
+    > = [{ type: 'text', text: prompt.inputText }]
+
+    const momentsSeg = plan.segments.find((s) => s.kind === 'moments')
+    if (momentsSeg && momentsSeg.kind === 'moments') {
+      for (let i = 0; i < momentsSeg.moments.length; i++) {
+        const m = momentsSeg.moments[i]
+        if (m.mediaPath && m.mediaKind === 'photo') {
+          try {
+            const { data: blob } = await supabase.storage
+              .from('competition-moments')
+              .download(m.mediaPath)
+            if (blob) {
+              const arrayBuf = await blob.arrayBuffer()
+              if (arrayBuf.byteLength > 0) {
+                inputParts.push({
+                  type: 'text',
+                  text: `Attached photo for Moment #${i + 1} [${m.beatKey}]${m.text ? ` ("${m.text}")` : ''}:`,
+                })
+                inputParts.push({
+                  type: 'image',
+                  data: Buffer.from(arrayBuf).toString('base64'),
+                  mime_type: m.mimeType || 'image/jpeg',
+                })
+              }
+            }
+          } catch {
+            // Best-effort inline Moment photo attachment
+          }
+        }
+      }
+    }
+
     for (let attempt = 1; ; attempt++) {
       try {
         let interaction = await ai.interactions.create({
           model: modelId,
           system_instruction: prompt.systemInstruction,
-          input: [{ type: 'text', text: prompt.inputText }],
+          input: inputParts,
           response_format: {
             type: 'text',
             mime_type: 'application/json',

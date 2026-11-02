@@ -2240,6 +2240,7 @@ async function loadCompetitionRevealPlanForHost(
     { data: aiVerdictScoresData },
     { data: aiVerdictCommentsData },
     { data: cartoonSnapshotFiles },
+    { data: momentsData },
   ] = await Promise.all([
     supabase
       .from('competitions')
@@ -2300,6 +2301,14 @@ async function loadCompetitionRevealPlanForHost(
     supabase.storage
       .from('reveal-media')
       .list(`${competitionId}/cartoons`),
+    supabase
+      .from('competition_moments')
+      .select(
+        'id, competition_id, sort_order, text, media_path, media_kind, mime_type'
+      )
+      .eq('competition_id', competitionId)
+      .order('sort_order', { ascending: true })
+      .order('created_at', { ascending: true }),
   ])
 
   if (!comp) {
@@ -2444,6 +2453,18 @@ async function loadCompetitionRevealPlanForHost(
     })),
     referencePrawns: deriveReferencePrawns({ excludeYear: comp.year }),
     referenceBucketPublicUrlBase,
+    moments: (momentsData ?? []).map((m) => ({
+      id: m.id,
+      sortOrder: Number(m.sort_order ?? 0),
+      text: m.text ?? null,
+      mediaPath: m.media_path ?? null,
+      mediaKind:
+        m.media_kind === 'photo' || m.media_kind === 'video'
+          ? m.media_kind
+          : null,
+      mimeType: m.mime_type ?? null,
+      signedUrl: null,
+    })),
   })
 
   return { comp, results, plan }

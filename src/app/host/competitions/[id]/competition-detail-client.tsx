@@ -760,6 +760,18 @@ export function CompetitionDetailClient({
     })),
     referencePrawns: deriveReferencePrawns({ excludeYear: competition.year }),
     referenceBucketPublicUrlBase: '',
+    moments: moments.map((m) => ({
+      id: m.id,
+      sortOrder: Number(m.sort_order ?? 0),
+      text: m.text ?? null,
+      mediaPath: m.media_path ?? null,
+      mediaKind:
+        m.media_kind === 'photo' || m.media_kind === 'video'
+          ? m.media_kind
+          : null,
+      mimeType: m.mime_type ?? null,
+      signedUrl: m.signed_url ?? null,
+    })),
   })
 
   const revealStaleness = evaluateRevealStaleness({

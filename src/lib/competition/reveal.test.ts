@@ -29,6 +29,8 @@ import {
   resolveBeatSoundEffect,
   resolveCompetitionLiveSubscriptionPolicy,
   resolvePodiumUnmaskPlaybackMode,
+  type RevealClipRecord,
+  type RevealLineRecord,
 } from './reveal'
 import { deriveReferencePrawns } from '@/lib/gemini/calibration'
 
@@ -1973,5 +1975,174 @@ describe('buildRevealPlan (Issue #58)', () => {
     expect(planReady.flatBeats.map((b) => b.sourceFingerprint)).toEqual(
       planGenerating.flatBeats.map((b) => b.sourceFingerprint)
     )
+  })
+
+  it('includes a Moments of the Day segment right after Intro when Moments exist, enforces the Moment spoiler rule in the script prompt, and never flags the Reveal out of date when Moments change (Issue #75)', () => {
+    const results = calculateCompetitionResults({
+      prawns: fivePrawns,
+      criteria,
+      judges: baseJudges,
+      scores: baseScores,
+      countedAiVerdict: null,
+    })
+
+    const planNoMoments = buildRevealPlan({
+      competition: {
+        id: 'comp-2026',
+        name: '2026 Bares Family Prawn Peeling Competition',
+        year: 2026,
+        welcomeBannerUrl: null,
+        aiJudgeCountInResults: false,
+      },
+      results,
+      prawns: fivePrawns,
+      judges: baseJudges,
+      comments: baseComments,
+      activeAiVerdict: null,
+      pastWins,
+      referencePrawns: [],
+      referenceBucketPublicUrlBase: '',
+      moments: [],
+    })
+
+    expect(planNoMoments.segments.map((s) => s.kind)).toEqual([
+      'intro',
+      'hallOfFame',
+      'hallOfShame',
+      'countdown',
+      'podium',
+      'finale',
+    ])
+
+    const sampleMoments = [
+      {
+        id: 'mom-1',
+        sortOrder: 0,
+        text: 'Uncle Bob wore a full inflatable prawn suit during morning presents.',
+        mediaPath: 'comp-2026/moments/mom-1/photo.jpg',
+        mediaKind: 'photo' as const,
+        mimeType: 'image/jpeg',
+        signedUrl: 'https://example.com/mom-1.jpg',
+      },
+      {
+        id: 'mom-2',
+        sortOrder: 1,
+        text: null,
+        mediaPath: 'comp-2026/moments/mom-2/clip.mp4',
+        mediaKind: 'video' as const,
+        mimeType: 'video/mp4',
+        signedUrl: 'https://example.com/mom-2.mp4',
+      },
+    ]
+
+    const planWithMoments = buildRevealPlan({
+      competition: {
+        id: 'comp-2026',
+        name: '2026 Bares Family Prawn Peeling Competition',
+        year: 2026,
+        welcomeBannerUrl: null,
+        aiJudgeCountInResults: false,
+      },
+      results,
+      prawns: fivePrawns,
+      judges: baseJudges,
+      comments: baseComments,
+      activeAiVerdict: null,
+      pastWins,
+      referencePrawns: [],
+      referenceBucketPublicUrlBase: '',
+      moments: sampleMoments,
+    })
+
+    // 1. Moments segment appears right after Intro and before Hall of Fame
+    expect(planWithMoments.segments.map((s) => s.kind)).toEqual([
+      'intro',
+      'moments',
+      'hallOfFame',
+      'hallOfShame',
+      'countdown',
+      'podium',
+      'finale',
+    ])
+
+    // 2. Flat beats include moment-mom-1 and moment-mom-2 right after intro
+    expect(planWithMoments.flatBeats[0].beatKey).toBe('intro')
+    expect(planWithMoments.flatBeats[1].beatKey).toBe('moment-mom-1')
+    expect(planWithMoments.flatBeats[1].segmentKind).toBe('moments')
+    expect(planWithMoments.flatBeats[1].momentEntry?.text).toContain(
+      'Uncle Bob wore a full inflatable prawn suit'
+    )
+    expect(planWithMoments.flatBeats[1].momentEntry?.signedUrl).toBe(
+      'https://example.com/mom-1.jpg'
+    )
+    expect(planWithMoments.flatBeats[2].beatKey).toBe('moment-mom-2')
+    expect(planWithMoments.flatBeats[2].momentEntry?.mediaKind).toBe('video')
+    expect(planWithMoments.flatBeats[3].beatKey).toBe('hallOfFame')
+
+    // 3. Script prompt includes Moments of the Day section and strict spoiler rule
+    const prompt = buildRevealScriptPrompt({ plan: planWithMoments })
+    expect(prompt.beatKeys).toContain('moment-mom-1')
+    expect(prompt.beatKeys).toContain('moment-mom-2')
+    expect(prompt.inputText).toContain('=== MOMENTS OF THE DAY ===')
+    expect(prompt.inputText).toContain(
+      'Uncle Bob wore a full inflatable prawn suit'
+    )
+    expect(prompt.systemInstruction).toMatch(
+      /never tie or link a Moment to a specific prawn.*before that prawn's "unmask" beat/i
+    )
+
+    // 4. Adding, editing, reordering, or deleting Moments NEVER changes planFingerprint or flags evaluateRevealStaleness as out of date
+    expect(planWithMoments.planFingerprint).toBe(planNoMoments.planFingerprint)
+
+    const storedLinesFromNoMoments: RevealLineRecord[] =
+      planNoMoments.flatBeats.map((b, i) => ({
+        id: `line-${i}`,
+        reveal_id: 'rev-1',
+        beat_key: b.beatKey,
+        text: b.defaultText,
+        edited_by_host: false,
+        source_fingerprint: b.sourceFingerprint,
+        model_id: 'gemini-3.8-flash',
+        audio_path: `${b.beatKey}.wav`,
+        audio_status: 'ready',
+        audio_error: null,
+      }))
+
+    const podiumSeg = planNoMoments.segments.find((s) => s.kind === 'podium')!
+    const storedClips: RevealClipRecord[] =
+      podiumSeg.kind === 'podium'
+        ? podiumSeg.places.map((p) => ({
+            id: `clip-${p.place}`,
+            reveal_id: 'rev-1',
+            place: p.place,
+            prawn_id: p.prawnId,
+            target_seconds: p.targetClipSeconds ?? 10,
+            status: 'ready',
+            model_id: 'gemini-omni-1.1-flash',
+            gemini_interaction_id: `int-${p.place}`,
+            storage_path: `place-${p.place}.mp4`,
+            error_message: null,
+            source_fingerprint: p.clipSourceFingerprint ?? '',
+          }))
+        : []
+
+    const stalenessAfterAddingMoments = evaluateRevealStaleness({
+      plan: planWithMoments,
+      reveal: {
+        id: 'rev-1',
+        competition_id: 'comp-2026',
+        status: 'ready',
+        plan_fingerprint: planNoMoments.planFingerprint,
+        created_at: '',
+        updated_at: '',
+      },
+      revealLines: storedLinesFromNoMoments,
+      revealClips: storedClips,
+      hasUnsettledSharedPlace: false,
+    })
+
+    expect(stalenessAfterAddingMoments.isOutOfDate).toBe(false)
+    expect(stalenessAfterAddingMoments.planFingerprintChanged).toBe(false)
+    expect(stalenessAfterAddingMoments.staleBeatKeys).toEqual([])
   })
 })

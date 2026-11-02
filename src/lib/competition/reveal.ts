@@ -94,6 +94,29 @@ export interface RevealPastWinFlair {
   badgeText: string | null
 }
 
+export interface RevealMomentItem {
+  id: string
+  sortOrder: number
+  text: string | null
+  mediaPath: string | null
+  mediaKind: 'photo' | 'video' | null
+  mimeType: string | null
+  signedUrl: string | null
+}
+
+export interface RevealMomentBeatEntry {
+  id: string
+  sortOrder: number
+  beatKey: string
+  sourceFingerprint: string
+  defaultText: string
+  text: string | null
+  mediaPath: string | null
+  mediaKind: 'photo' | 'video' | null
+  mimeType: string | null
+  signedUrl: string | null
+}
+
 export type RevealPlaceBeat =
   | {
       kind: 'teaser'
@@ -202,6 +225,10 @@ export type RevealSegment =
       } | null
     }
   | {
+      kind: 'moments'
+      moments: RevealMomentBeatEntry[]
+    }
+  | {
       kind: 'hallOfFame'
       beatKey: string
       sourceFingerprint: string
@@ -252,6 +279,7 @@ export interface RevealFlatBeat {
   segment: RevealSegment
   placeEntry?: RevealPlaceEntry
   placeBeat?: RevealPlaceBeat
+  momentEntry?: RevealMomentBeatEntry
 }
 
 export interface RevealPlan {
@@ -479,6 +507,7 @@ export function buildRevealPlan(params: {
   }[]
   referencePrawns: readonly DerivedReferencePrawn[]
   referenceBucketPublicUrlBase: string
+  moments?: readonly RevealMomentItem[]
 }): RevealPlan {
   const competitionDisplayName = formatCompetitionDisplayName({
     name: params.competition.name,
@@ -847,6 +876,44 @@ export function buildRevealPlan(params: {
       : null,
   })
 
+  // 1b. Moments of the Day (Issue #75 — right after Intro, omitted when there are no Moments)
+  const sortedMoments = [...(params.moments ?? [])].sort(
+    (a, b) => a.sortOrder - b.sortOrder
+  )
+  if (sortedMoments.length > 0) {
+    const momentEntries: RevealMomentBeatEntry[] = sortedMoments.map(
+      (m, idx) => {
+        const beatKey = `moment-${m.id}`
+        const trimmedText = m.text?.trim() || null
+        const sourceFingerprint = computeDeterministicHash({
+          beatKey,
+          text: trimmedText,
+          mediaPath: m.mediaPath ?? null,
+          mediaKind: m.mediaKind ?? null,
+        })
+        const defaultText = trimmedText
+          ? `Moment of the Day #${idx + 1}: "${trimmedText}"`
+          : `Check out Moment of the Day #${idx + 1} from today's competition!`
+        return {
+          id: m.id,
+          sortOrder: m.sortOrder,
+          beatKey,
+          sourceFingerprint,
+          defaultText,
+          text: trimmedText,
+          mediaPath: m.mediaPath ?? null,
+          mediaKind: m.mediaKind ?? null,
+          mimeType: m.mimeType ?? null,
+          signedUrl: m.signedUrl ?? null,
+        }
+      }
+    )
+    segments.push({
+      kind: 'moments',
+      moments: momentEntries,
+    })
+  }
+
   // 2. Hall of Fame
   const hofSourceFp = computeDeterministicHash({
     segment: 'hallOfFame',
@@ -949,6 +1016,19 @@ export function buildRevealPlan(params: {
         defaultText: seg.defaultText,
         segment: seg,
       })
+    } else if (seg.kind === 'moments') {
+      for (const m of seg.moments) {
+        flatBeats.push({
+          index: flatBeats.length,
+          segmentKind: 'moments',
+          segmentLabel: 'Moments of the Day',
+          beatKey: m.beatKey,
+          sourceFingerprint: m.sourceFingerprint,
+          defaultText: m.defaultText,
+          segment: seg,
+          momentEntry: m,
+        })
+      }
     } else if (seg.kind === 'hallOfFame') {
       flatBeats.push({
         index: flatBeats.length,
@@ -1005,10 +1085,12 @@ export function buildRevealPlan(params: {
   }
 
   const planFingerprint = computeDeterministicHash({
-    beats: flatBeats.map((b) => ({
-      k: b.beatKey,
-      fp: b.sourceFingerprint,
-    })),
+    beats: flatBeats
+      .filter((b) => b.segmentKind !== 'moments')
+      .map((b) => ({
+        k: b.beatKey,
+        fp: b.sourceFingerprint,
+      })),
     clips: podiumPlaces.map((p) => ({
       place: p.place,
       fp: p.clipSourceFingerprint,
@@ -1034,7 +1116,8 @@ STRICT TONE & CONTENT RULES:
 1. PG Family-Roast Tone: Keep every line warm, funny, suspenseful, and suitable for children and grandparents in the lounge room.
 2. Roast the Prawn, NEVER the Peeler: You may playfully roast the prawn's appearance, the peeling job, mangled heads, dangling vein/shell remnants, or judge score splits — but NEVER roast, insult, or demean the Peeler personally.
 3. No Early Spoilers (Neither Letter Nor Peeler): Peelers know each other's prawn letters, so saying the prawn's letter gives away the Peeler! On "teaser", "judgeComment", "roboComment", and "scores" beats for a place, NEVER spoil or mention the prawn's letter (e.g. "Prawn A", "Prawn B", "Prawn C") or the Peeler's name! Refer to the entry only as "this prawn", "our mystery prawn", or by its place until the "unmask" beat. Only reveal the prawn's letter and the Peeler's name together on the "unmask" (and "nameCard" / "finale") beats, and never reveal higher-ranked places early.
-4. Use Only Supplied Facts: Draw directly from the supplied Judge comments, Judge Totals, Final Scores, Top Picks, Nominator relationships (e.g. "Did your own Nominated Judge betray you or back you?"), Judge Robo-Prawn commentary, Host Tie-breaks, and Past Wins (prior years only). Never invent scores, comments, or past championships.`
+4. Use Only Supplied Facts: Draw directly from the supplied Judge comments, Judge Totals, Final Scores, Top Picks, Nominator relationships (e.g. "Did your own Nominated Judge betray you or back you?"), Judge Robo-Prawn commentary, Host Tie-breaks, and Past Wins (prior years only). Never invent scores, comments, or past championships.
+5. Moments of the Day Spoiler Rule: You may comment on Moments of the Day on their own "moment-<id>" beats and call back to them elsewhere in the script, but NEVER tie or link a Moment to a specific prawn (or hint which prawn belongs to a person in a Moment) before that prawn's "unmask" beat!`
 
 export function buildRevealScriptResponseSchema(
   beatKeys: readonly string[]
@@ -1124,6 +1207,19 @@ export function buildRevealScriptPrompt(params: {
           `AI Judge (Judge Robo-Prawn, model ${seg.aiJudgeSummary.modelId}, ${seg.aiJudgeSummary.countedInResults ? 'Counted in Results' : 'Not Counted in Results'}): "${seg.aiJudgeSummary.overallCommentary ?? ''}"`
         )
       }
+    } else if (seg.kind === 'moments') {
+      const momentLines = seg.moments.map((m, idx) => {
+        const mediaTag =
+          m.mediaKind === 'photo'
+            ? ' [Photo attached]'
+            : m.mediaKind === 'video'
+              ? ' [Video attached]'
+              : ''
+        return `  - Moment #${idx + 1} [${m.beatKey}]${mediaTag}: ${m.text ? `"${m.text}"` : '(Visual Moment — react to the attached media)'}`
+      })
+      sections.push(
+        `\n=== MOMENTS OF THE DAY ===\n(You may comment on these on their own beat_key and call back to them later, but NEVER tie or link a Moment to a specific prawn before that prawn's "unmask" beat!)\n${momentLines.join('\n')}`
+      )
     } else if (seg.kind === 'hallOfFame') {
       const champLines = seg.champions
         .map(
@@ -1549,13 +1645,15 @@ export function evaluateRevealStaleness(params: {
 
   for (const beat of plan.flatBeats) {
     const stored = lineByBeatKey.get(beat.beatKey)
-    if (!stored || stored.source_fingerprint !== beat.sourceFingerprint) {
-      staleBeatKeys.push(beat.beatKey)
-      staleBeatLabels.push(
-        `${beat.segmentLabel} (#${beat.index + 1} · ${beat.beatKey})`
-      )
-      if (stored?.edited_by_host) {
-        staleHostEditedBeatKeys.push(beat.beatKey)
+    if (beat.segmentKind !== 'moments') {
+      if (!stored || stored.source_fingerprint !== beat.sourceFingerprint) {
+        staleBeatKeys.push(beat.beatKey)
+        staleBeatLabels.push(
+          `${beat.segmentLabel} (#${beat.index + 1} · ${beat.beatKey})`
+        )
+        if (stored?.edited_by_host) {
+          staleHostEditedBeatKeys.push(beat.beatKey)
+        }
       }
     }
     if (stored?.audio_status === 'failed') {

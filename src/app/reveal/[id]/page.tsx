@@ -12,6 +12,7 @@ import {
   type AiVerdictComment,
   type AiVerdictScore,
   type Competition,
+  type CompetitionMoment,
   type Criterion,
   type Judge,
   type Peeler,
@@ -75,6 +76,7 @@ async function RevealPageData({
     { data: revealLinesData },
     { data: revealClipsData },
     { data: cartoonSnapshotFiles },
+    { data: momentsData },
   ] = await Promise.all([
     supabase
       .from('competitions')
@@ -161,6 +163,14 @@ async function RevealPageData({
     supabase.storage
       .from('reveal-media')
       .list(`${id}/cartoons`),
+    supabase
+      .from('competition_moments')
+      .select(
+        'id, competition_id, sort_order, text, media_path, media_kind, mime_type, created_at, updated_at'
+      )
+      .eq('competition_id', id)
+      .order('sort_order', { ascending: true })
+      .order('created_at', { ascending: true }),
   ])
 
   if (!compData) {
@@ -222,6 +232,23 @@ async function RevealPageData({
     for (const item of signedRevealList ?? []) {
       if (item.path && item.signedUrl) {
         signedRevealMediaUrls.set(item.path, item.signedUrl)
+      }
+    }
+  }
+
+  // Sign URLs for competition-moments (photos & videos)
+  const rawMoments = (momentsData ?? []) as CompetitionMoment[]
+  const momentPathsToSign = rawMoments
+    .map((m) => m.media_path)
+    .filter((p): p is string => Boolean(p))
+  const signedMomentUrls = new Map<string, string>()
+  if (momentPathsToSign.length > 0) {
+    const { data: signedMomentList } = await supabase.storage
+      .from('competition-moments')
+      .createSignedUrls(momentPathsToSign, 14400)
+    for (const item of signedMomentList ?? []) {
+      if (item.path && item.signedUrl) {
+        signedMomentUrls.set(item.path, item.signedUrl)
       }
     }
   }
@@ -381,6 +408,20 @@ async function RevealPageData({
     })),
     referencePrawns: deriveReferencePrawns({ excludeYear: competition.year }),
     referenceBucketPublicUrlBase,
+    moments: rawMoments.map((m) => ({
+      id: m.id,
+      sortOrder: Number(m.sort_order ?? 0),
+      text: m.text ?? null,
+      mediaPath: m.media_path ?? null,
+      mediaKind:
+        m.media_kind === 'photo' || m.media_kind === 'video'
+          ? m.media_kind
+          : null,
+      mimeType: m.mime_type ?? null,
+      signedUrl: m.media_path
+        ? (signedMomentUrls.get(m.media_path) ?? null)
+        : null,
+    })),
   })
 
   const eligibility = canCreateReveal({

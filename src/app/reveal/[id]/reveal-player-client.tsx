@@ -349,7 +349,13 @@ export function RevealPlayerClient({
       )
     }
     for (const seg of plan.segments) {
-      if (seg.kind === 'hallOfFame') {
+      if (seg.kind === 'moments') {
+        for (const m of seg.moments) {
+          if (m.mediaKind === 'photo' && m.signedUrl) {
+            imgByPath.set(`moment:${m.mediaPath || m.id}`, m.signedUrl)
+          }
+        }
+      } else if (seg.kind === 'hallOfFame') {
         for (const ch of seg.champions) {
           if (ch.referenceImageUrl) {
             imgByPath.set(`ref:${ch.year}`, ch.referenceImageUrl)
@@ -1105,6 +1111,64 @@ export function RevealPlayerClient({
                     </div>
                   </div>
                 </div>
+              </div>
+            ) : null}
+
+            {currentBeat.segment.kind === 'moments' &&
+            currentBeat.momentEntry ? (
+              <div className="space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-2xl font-bold text-amber-300 sm:text-3xl">
+                      📸 Moments of the Day
+                    </h2>
+                    <p className="mt-0.5 text-sm text-slate-300">
+                      Highlights from {plan.competitionDisplayName}
+                    </p>
+                  </div>
+                  <span className="rounded-full border border-amber-400/40 bg-amber-500/15 px-3.5 py-1 text-xs font-bold text-amber-200">
+                    Moment #
+                    {currentBeat.segment.moments.findIndex(
+                      (m) => m.id === currentBeat.momentEntry?.id
+                    ) + 1}{' '}
+                    of {currentBeat.segment.moments.length}
+                  </span>
+                </div>
+
+                {currentBeat.momentEntry.signedUrl &&
+                currentBeat.momentEntry.mediaKind === 'photo' ? (
+                  <div className="overflow-hidden rounded-3xl border-2 border-amber-400/40 bg-slate-950 shadow-2xl">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={currentBeat.momentEntry.signedUrl}
+                      alt={
+                        currentBeat.momentEntry.text || 'Moment of the Day'
+                      }
+                      className="mx-auto max-h-[55vh] w-full object-contain"
+                    />
+                  </div>
+                ) : currentBeat.momentEntry.signedUrl &&
+                  currentBeat.momentEntry.mediaKind === 'video' ? (
+                  <div className="overflow-hidden rounded-3xl border-2 border-amber-400/40 bg-slate-950 shadow-2xl">
+                    <video
+                      key={`moment-video-${arrivalSeq}`}
+                      src={currentBeat.momentEntry.signedUrl}
+                      autoPlay
+                      playsInline
+                      muted={isMuted}
+                      controls
+                      className="mx-auto max-h-[55vh] w-full object-contain"
+                    />
+                  </div>
+                ) : null}
+
+                {currentBeat.momentEntry.text ? (
+                  <div className="rounded-2xl border border-white/15 bg-white/5 p-6 text-center shadow-lg">
+                    <p className="text-lg font-medium leading-relaxed text-slate-100 sm:text-xl">
+                      &ldquo;{currentBeat.momentEntry.text}&rdquo;
+                    </p>
+                  </div>
+                ) : null}
               </div>
             ) : null}
 
