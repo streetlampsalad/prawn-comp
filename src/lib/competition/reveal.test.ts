@@ -12,6 +12,7 @@ import {
   generateRevealClipStoragePath,
   generateRevealTtsStoragePath,
   isRevealClipStuckGenerating,
+  maskPrawnLabelsInComment,
   parseRevealScriptResponse,
   planNextRevealClipStep,
   reducePlaybackArrival,
@@ -347,10 +348,9 @@ describe('buildRevealPlan (Issue #58)', () => {
     ).toEqual([4])
 
     const place4 = countdown.kind === 'countdown' ? countdown.places[0] : null!
-    // Beats for place 4: teaser, media, judgeComment (only j1; j2 is hidden, j3-excl is excluded), roboComment, scores, unmask
+    // Beats for place 4: teaser, judgeComment (only j1; j2 is hidden, j3-excl is excluded), roboComment, scores, unmask (no media beat before unmask)
     expect(place4.beats.map((b) => b.kind)).toEqual([
       'teaser',
-      'media',
       'judgeComment',
       'roboComment',
       'scores',
@@ -406,10 +406,9 @@ describe('buildRevealPlan (Issue #58)', () => {
       isDefendingChampion: true,
       badgeText: '🏆 2× Champion (2023, 2025) · Defending Champion',
     })
-    // Podium unmask is followed by nameCard
+    // Podium unmask is followed by nameCard (no media beat before unmask)
     expect(place1.beats.map((b) => b.kind)).toEqual([
       'teaser',
-      'media',
       'judgeComment',
       'roboComment',
       'scores',
@@ -570,14 +569,14 @@ describe('buildRevealPlan (Issue #58)', () => {
     expect(prompt.systemInstruction).toMatch(/teaser/i)
     expect(prompt.systemInstruction).toMatch(/never.*spoil|do not reveal.*Peeler/i)
 
-    // 3. Input text includes counted non-hidden comments, nominator relationships, Robo-Prawn commentary, and Past Wins (2019, 2023, 2025)
+    // 3. Input text includes counted non-hidden comments (with prawn labels masked before unmask), nominator relationships, Robo-Prawn commentary, and Past Wins (2019, 2023, 2025)
     expect(prompt.inputText).toContain(
       'Looks like it lost a fight with a lawnmower'
     )
     expect(prompt.inputText).toContain('Absolute work of art!')
     expect(prompt.inputText).toContain('Nominated by Dave')
     expect(prompt.inputText).toContain('Bonus Judge')
-    expect(prompt.inputText).toContain('Beep boop, Prawn D had a rough day!')
+    expect(prompt.inputText).toContain('Beep boop, this prawn had a rough day!')
     expect(prompt.inputText).toContain('2019')
     expect(prompt.inputText).toContain('2023')
     expect(prompt.inputText).toContain('2025')
@@ -1340,5 +1339,158 @@ describe('buildRevealPlan (Issue #58)', () => {
         staleThresholdMs: 20_000,
       })
     ).toBe(false)
+  })
+
+  it('hides prawnLabel, peelerName, and photos on all pre-unmask beats, masks label mentions in judge/Robo-Prawn comments, and reveals bestPhoto on unmask while omitting prawn videos (Issue #67)', () => {
+    // 1. Direct maskPrawnLabelsInComment unit cases
+    const labels = ['A', 'B', 'C', 'D']
+    expect(
+      maskPrawnLabelsInComment(
+        'Prawn C had a great peel, and prawn c was super clean!',
+        labels
+      )
+    ).toBe('this prawn had a great peel, and this prawn was super clean!')
+    expect(
+      maskPrawnLabelsInComment(
+        "C's tail was mangled, whereas A's head was intact.",
+        labels
+      )
+    ).toBe(
+      "this prawn's tail was mangled, whereas this prawn's head was intact."
+    )
+    expect(
+      maskPrawnLabelsInComment(
+        'A work of art! Looks like it lost a fight with a lawnmower, unlike C.',
+        labels
+      )
+    ).toBe(
+      'A work of art! Looks like it lost a fight with a lawnmower, unlike this prawn.'
+    )
+
+    // 2. Plan construction with mixed video + photo media and label-spoiling comments
+    const prawnsWithVideoAndPhotos = fivePrawns.map((p) =>
+      p.id === 'p4'
+        ? {
+            ...p,
+            media: [
+              {
+                id: 'v-p4',
+                storage_path: 'c1/p4/spin.mp4',
+                kind: 'video' as const,
+                mime_type: 'video/mp4',
+                caption: '360 spin',
+                sort_order: 0,
+                signed_url: 'https://example.com/p4-spin.mp4',
+              },
+              {
+                id: 'img-p4-best',
+                storage_path: 'c1/p4/photo1.jpg',
+                kind: 'photo' as const,
+                mime_type: 'image/jpeg',
+                caption: 'Plate shot',
+                sort_order: 1,
+                signed_url: 'https://example.com/p4-photo1.jpg',
+              },
+              {
+                id: 'img-p4-second',
+                storage_path: 'c1/p4/photo2.jpg',
+                kind: 'photo' as const,
+                mime_type: 'image/jpeg',
+                caption: 'Side angle',
+                sort_order: 2,
+                signed_url: 'https://example.com/p4-photo2.jpg',
+              },
+            ],
+          }
+        : p
+    )
+
+    const results = calculateCompetitionResults({
+      prawns: prawnsWithVideoAndPhotos,
+      criteria,
+      judges: baseJudges,
+      scores: baseScores,
+      countedAiVerdict: null,
+    })
+
+    const plan = buildRevealPlan({
+      competition: {
+        id: 'comp-2026',
+        name: '2026 Bares Family Prawn Peeling Competition',
+        year: 2026,
+        welcomeBannerUrl: null,
+        aiJudgeCountInResults: false,
+      },
+      results,
+      prawns: prawnsWithVideoAndPhotos,
+      judges: baseJudges,
+      comments: [
+        {
+          judge_id: 'j1',
+          prawn_id: 'p4',
+          comment: "Prawn D lost its tail, and D's vein is still there!",
+          hidden_in_reveal: false,
+        },
+      ],
+      activeAiVerdict: {
+        id: 'ai-v1',
+        model_id: 'gemini-3.8-flash',
+        overall_commentary: null,
+        top_pick_prawn_id: 'p1',
+        comments: [
+          {
+            prawn_id: 'p4',
+            comment: 'Beep boop, Prawn D had a rough day compared to Prawn A!',
+          },
+        ],
+      },
+      pastWins,
+      referencePrawns: [],
+      referenceBucketPublicUrlBase: '',
+    })
+
+    // No 'media' beat exists anywhere in plan.flatBeats
+    expect(plan.flatBeats.some((b) => b.placeBeat?.kind === ('media' as never))).toBe(
+      false
+    )
+
+    const countdown = plan.segments.find((s) => s.kind === 'countdown')!
+    const place4 = countdown.kind === 'countdown' ? countdown.places[0] : null!
+
+    // Prawn videos are omitted from RevealPlaceEntry.media; bestPhoto is the first photo by sort_order
+    expect(place4.media.every((m) => m.kind === 'photo')).toBe(true)
+    expect(place4.bestPhoto?.id).toBe('img-p4-best')
+
+    // Pre-unmask beats for place 4 (teaser, judgeComment, roboComment, scores) never mention "Prawn D" or "Sam"
+    for (const beat of place4.beats) {
+      if (beat.kind !== 'unmask' && beat.kind !== 'nameCard') {
+        expect(beat.defaultText).not.toMatch(/\bPrawn D\b/i)
+        expect(beat.defaultText).not.toContain('Sam')
+        expect('prawnLabel' in beat).toBe(false)
+      }
+      if (beat.kind === 'judgeComment') {
+        expect(beat.comment).toBe(
+          "this prawn lost its tail, and this prawn's vein is still there!"
+        )
+      }
+      if (beat.kind === 'roboComment') {
+        expect(beat.comment).toBe(
+          'Beep boop, this prawn had a rough day compared to this prawn!'
+        )
+      }
+      if (beat.kind === 'unmask') {
+        expect(beat.prawnLabel).toBe('D')
+        expect(beat.peelerName).toBe('Sam')
+        expect(beat.bestPhoto?.id).toBe('img-p4-best')
+        expect(beat.defaultText).toContain('Prawn D')
+        expect(beat.defaultText).toContain('Sam')
+      }
+    }
+
+    // Prompt for a pre-unmask beat explicitly forbids spoiling both letter and Peeler
+    const scriptPrompt = buildRevealScriptPrompt({ plan })
+    expect(scriptPrompt.systemInstruction).toMatch(
+      /never.*spoil.*letter|do not.*mention.*letter/i
+    )
   })
 })

@@ -96,16 +96,6 @@ export type RevealPlaceBeat =
       defaultText: string
       place: number
       ordinalPlace: string
-      prawnLabel: string
-    }
-  | {
-      kind: 'media'
-      beatKey: string
-      sourceFingerprint: string
-      defaultText: string
-      prawnId: string
-      prawnLabel: string
-      media: PrawnMedia[]
     }
   | {
       kind: 'judgeComment'
@@ -156,6 +146,7 @@ export type RevealPlaceBeat =
       prawnLabel: string
       peelerId: string
       peelerName: string
+      bestPhoto: PrawnMedia | null
       finalScore: number | null
       pastWinFlair: RevealPastWinFlair
       isPodium: boolean
@@ -172,6 +163,7 @@ export type RevealPlaceBeat =
       prawnLabel: string
       peelerId: string
       peelerName: string
+      bestPhoto: PrawnMedia | null
       finalScore: number | null
       pastWinFlair: RevealPastWinFlair
     }
@@ -190,6 +182,7 @@ export interface RevealPlaceEntry {
   targetClipSeconds: number | null
   clipSourceFingerprint: string | null
   pastWinFlair: RevealPastWinFlair
+  bestPhoto: PrawnMedia | null
   media: PrawnMedia[]
   beats: RevealPlaceBeat[]
 }
@@ -337,6 +330,63 @@ export function computeTargetClipSeconds(place: number): number {
   if (place === 1) return 30
   if (place === 2) return 20
   return 10
+}
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/**
+ * Replaces mentions of any prawn's label in Judge or Robo-Prawn comments
+ * (e.g. "Prawn C", "prawn c", "C's tail", standalone uppercase "C") with
+ * "this prawn" / "this prawn's" so pre-unmask beats never spoil the letter.
+ */
+export function maskPrawnLabelsInComment(
+  comment: string,
+  labels: readonly string[]
+): string {
+  const cleanLabels = Array.from(
+    new Set(
+      labels
+        .map((l) => l.trim())
+        .filter((l) => l.length > 0)
+    )
+  ).sort((a, b) => b.length - a.length)
+
+  if (!comment || cleanLabels.length === 0) return comment
+
+  const allLabelAlternation = cleanLabels.map(escapeRegExp).join('|')
+  let result = comment
+
+  // 1. "Prawn C", "prawn c", "Prawn #C", "Prawn C's"
+  const prawnPrefixedRegex = new RegExp(
+    `\\bprawn\\s*#?\\s*(?:${allLabelAlternation})(['’]s)?\\b`,
+    'gi'
+  )
+  result = result.replace(prawnPrefixedRegex, (_match, possessive) =>
+    possessive ? "this prawn's" : 'this prawn'
+  )
+
+  // 2. Possessive standalone label: "C's", "A's"
+  const possessiveLabelRegex = new RegExp(
+    `\\b(?:${allLabelAlternation})['’]s\\b`,
+    'g'
+  )
+  result = result.replace(possessiveLabelRegex, "this prawn's")
+
+  // 3. Standalone uppercase label tokens (excluding 'A' and 'I' which are common English words)
+  const standaloneTokens = cleanLabels
+    .map((l) => l.toUpperCase())
+    .filter((l) => l !== 'A' && l !== 'I')
+  if (standaloneTokens.length > 0) {
+    const standaloneRegex = new RegExp(
+      `\\b(?:${standaloneTokens.map(escapeRegExp).join('|')})\\b`,
+      'g'
+    )
+    result = result.replace(standaloneRegex, 'this prawn')
+  }
+
+  return result
 }
 
 export function computePeelerPastWinFlair(params: {
@@ -505,6 +555,9 @@ export function buildRevealPlan(params: {
   )
   const totalRanked = params.results.rankedPrawns.length
   const podiumSize = computePodiumSize(totalRanked)
+  const allPrawnLabels = params.prawns
+    .map((p) => p.label ?? '')
+    .filter((l) => l.trim().length > 0)
 
   const buildPlaceEntry = (row: RankedPrawnRow): RevealPlaceEntry => {
     const ordinalPlace = formatOrdinal(row.place)
@@ -513,14 +566,18 @@ export function buildRevealPlan(params: {
       ? computeTargetClipSeconds(row.place)
       : null
     const prawnObj = prawnById.get(row.prawnId)
-    const media = prawnObj?.media ?? []
+    const rawMedia = prawnObj?.media ?? []
+    // Issue #67: Omit prawn videos from the Reveal; only keep photos (and pick first photo by sort_order as bestPhoto)
+    const photos = rawMedia.filter((m) => m.kind === 'photo')
+    const bestPhoto = photos[0] ?? null
+    const media = photos
     const pastWinFlair = computePeelerPastWinFlair({
       peelerId: row.peelerId,
       competitionYear: params.competition.year,
       pastWins: params.pastWins,
     })
 
-    // Visible comments from counted human judges in stable judge order
+    // Visible comments from counted human judges in stable judge order (masked so prawn labels never leak before unmask)
     const visibleJudgeComments: {
       judgeId: string
       judgeName: string
@@ -548,28 +605,31 @@ export function buildRevealPlan(params: {
               ? (peelerNameById.get(j.nominator_peeler_id) ?? null)
               : null),
           isBonus: j.nominator_peeler_id === null,
-          comment: c.comment.trim(),
+          comment: maskPrawnLabelsInComment(c.comment.trim(), allPrawnLabels),
           isTopPick: j.top_pick_prawn_id === row.prawnId,
         })
       }
     }
 
-    const aiCommentText =
+    const rawAiCommentText =
       params.activeAiVerdict?.comments
         .find((c) => c.prawn_id === row.prawnId)
         ?.comment?.trim() ?? ''
+    const aiCommentText = maskPrawnLabelsInComment(
+      rawAiCommentText,
+      allPrawnLabels
+    )
 
     const placePrefix = `place-${row.place}`
     const beats: RevealPlaceBeat[] = []
 
-    // 1. Teaser
+    // 1. Teaser (Issue #67: letter, Peeler, and photos hidden before unmask)
     const teaserBeatKey = `${placePrefix}/teaser`
     const teaserSourceFp = computeDeterministicHash({
       beatKey: teaserBeatKey,
       place: row.place,
       totalRanked,
       prawnId: row.prawnId,
-      prawnLabel: row.label,
       finalScore: row.finalScore,
       settledByTiebreak: row.settledByTiebreak,
       comments: visibleJudgeComments.map((c) => ({
@@ -584,31 +644,13 @@ export function buildRevealPlan(params: {
       sourceFingerprint: teaserSourceFp,
       defaultText:
         row.place === totalRanked
-          ? `Starting our countdown in ${ordinalPlace} place (${totalRanked} of ${totalRanked})… step forward, Prawn ${row.label}!`
-          : `Next up, in ${ordinalPlace} place… let's take a look at Prawn ${row.label}!`,
+          ? `Starting our countdown in ${ordinalPlace} place (${totalRanked} of ${totalRanked})… step forward, our ${ordinalPlace}-place Mystery Prawn!`
+          : `Next up, in ${ordinalPlace} place… let's hear what the judges thought of our ${ordinalPlace}-place Mystery Prawn!`,
       place: row.place,
       ordinalPlace,
-      prawnLabel: row.label,
     })
 
-    // 2. Media
-    const mediaBeatKey = `${placePrefix}/media`
-    beats.push({
-      kind: 'media',
-      beatKey: mediaBeatKey,
-      sourceFingerprint: computeDeterministicHash({
-        beatKey: mediaBeatKey,
-        prawnId: row.prawnId,
-        prawnLabel: row.label,
-        mediaIds: media.map((m) => m.id),
-      }),
-      defaultText: `Behold Prawn ${row.label} on the plate!`,
-      prawnId: row.prawnId,
-      prawnLabel: row.label,
-      media,
-    })
-
-    // 3. Judge comments one at a time
+    // 2. Judge comments one at a time
     for (const jc of visibleJudgeComments) {
       const commentBeatKey = `${placePrefix}/comment-${jc.judgeId}`
       beats.push({
@@ -631,7 +673,7 @@ export function buildRevealPlan(params: {
       })
     }
 
-    // 4. Robo-Prawn comment (only when an active AI Verdict exists)
+    // 3. Robo-Prawn comment (only when an active AI Verdict exists)
     if (params.activeAiVerdict && aiCommentText) {
       const roboBeatKey = `${placePrefix}/robo`
       beats.push({
@@ -652,7 +694,7 @@ export function buildRevealPlan(params: {
       })
     }
 
-    // 5. Scores (Olympic-style Judge Totals then Final Score)
+    // 4. Scores (Olympic-style Judge Totals then Final Score — still Mystery Prawn before unmask)
     const scoresBeatKey = `${placePrefix}/scores`
     const judgeTotalsList = params.results.countedJudges.map((cj) => {
       const humanJudge = countedHumanJudges.find((hj) => hj.id === cj.id)
@@ -679,15 +721,15 @@ export function buildRevealPlan(params: {
       }),
       defaultText:
         row.finalScore !== null
-          ? `Prawn ${row.label} locks in a Final Score of ${row.finalScore.toFixed(2)}${row.settledByTiebreak ? ' — decided by a dramatic Host Tie-break!' : '!'}`
-          : `Scores are in for Prawn ${row.label}!`,
+          ? `Our ${ordinalPlace}-place Mystery Prawn locks in a Final Score of ${row.finalScore.toFixed(2)}${row.settledByTiebreak ? ' — decided by a dramatic Host Tie-break!' : '!'}`
+          : `Scores are in for our ${ordinalPlace}-place Mystery Prawn!`,
       judgeTotals: judgeTotalsList,
       finalScore: row.finalScore,
       topPickCount: row.topPickCount,
       settledByTiebreak: row.settledByTiebreak,
     })
 
-    // 6. Unmask (and 7. Name card on podium)
+    // 5. Unmask (reveals letter, Peeler name, and best photo together!)
     const unmaskBeatKey = `${placePrefix}/unmask`
     const unmaskSourceFp = computeDeterministicHash({
       beatKey: unmaskBeatKey,
@@ -715,6 +757,7 @@ export function buildRevealPlan(params: {
       prawnLabel: row.label,
       peelerId: row.peelerId,
       peelerName: row.peelerName,
+      bestPhoto,
       finalScore: row.finalScore,
       pastWinFlair,
       isPodium,
@@ -743,6 +786,7 @@ export function buildRevealPlan(params: {
         prawnLabel: row.label,
         peelerId: row.peelerId,
         peelerName: row.peelerName,
+        bestPhoto,
         finalScore: row.finalScore,
         pastWinFlair,
       })
@@ -755,7 +799,7 @@ export function buildRevealPlan(params: {
           prawnLabel: row.label,
           peelerName: row.peelerName,
           targetClipSeconds,
-          firstMediaPath: media[0]?.storage_path ?? null,
+          firstMediaPath: bestPhoto?.storage_path ?? null,
         })
       : null
 
@@ -773,6 +817,7 @@ export function buildRevealPlan(params: {
       targetClipSeconds,
       clipSourceFingerprint,
       pastWinFlair,
+      bestPhoto,
       media,
       beats,
     }
@@ -1000,7 +1045,7 @@ Your job is to write a short, punchy, entertaining spoken announcer line (1–2 
 STRICT TONE & CONTENT RULES:
 1. PG Family-Roast Tone: Keep every line warm, funny, suspenseful, and suitable for children and grandparents in the lounge room.
 2. Roast the Prawn, NEVER the Peeler: You may playfully roast the prawn's appearance, the peeling job, mangled heads, dangling vein/shell remnants, or judge score splits — but NEVER roast, insult, or demean the Peeler personally.
-3. No Early Spoilers: On "teaser", "media", "judgeComment", "roboComment", and "scores" beats for a place, NEVER spoil or reveal which Peeler peeled that Prawn! Only reveal the Peeler's name on the "unmask" (and "nameCard" / "finale") beats for that place, and never reveal higher-ranked places early.
+3. No Early Spoilers (Neither Letter Nor Peeler): Peelers know each other's prawn letters, so saying the prawn's letter gives away the Peeler! On "teaser", "judgeComment", "roboComment", and "scores" beats for a place, NEVER spoil or mention the prawn's letter (e.g. "Prawn A", "Prawn B", "Prawn C") or the Peeler's name! Refer to the entry only as "this prawn", "our mystery prawn", or by its place until the "unmask" beat. Only reveal the prawn's letter and the Peeler's name together on the "unmask" (and "nameCard" / "finale") beats, and never reveal higher-ranked places early.
 4. Use Only Supplied Facts: Draw directly from the supplied Judge comments, Judge Totals, Final Scores, Top Picks, Nominator relationships (e.g. "Did your own Nominated Judge betray you or back you?"), Judge Robo-Prawn commentary, Host Tie-breaks, and Past Wins (prior years only). Never invent scores, comments, or past championships.`
 
 export function buildRevealScriptResponseSchema(
@@ -1098,7 +1143,7 @@ export function buildRevealScriptPrompt(params: {
       )
       for (const pl of seg.places) {
         sections.push(
-          `\n--- ${pl.ordinalPlace} Place: Prawn ${pl.prawnLabel} (Unmasked on unmask beat as Peeler: ${pl.peelerName}) ---`
+          `\n--- ${pl.ordinalPlace} Place (PRE-UNMASK BEATS [teaser, judgeComment, roboComment, scores]: call it "this prawn" or "our ${pl.ordinalPlace}-place Mystery Prawn" — DO NOT mention letter or Peeler! UNMASK BEAT [place-${pl.place}/unmask]: reveal Prawn ${pl.prawnLabel} peeled by ${pl.peelerName}) ---`
         )
         sections.push(
           `Final Score: ${pl.finalScore !== null ? pl.finalScore.toFixed(2) : 'N/A'} | Top Picks: ${pl.topPickCount} | Decided by Host Tie-break: ${pl.settledByTiebreak ? 'YES' : 'NO'} | Past Win Flair: ${pl.pastWinFlair.badgeText ?? 'None'}`

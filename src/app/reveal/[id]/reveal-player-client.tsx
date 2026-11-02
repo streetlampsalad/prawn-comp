@@ -2061,8 +2061,9 @@ function PlaceBeatView({
           </span>
           <div>
             <h2 className="text-2xl font-bold text-white sm:text-3xl">
-              Prawn {placeEntry.prawnLabel}
-              {isUnmasked ? ` · ${placeEntry.peelerName}` : ' · Mystery Peeler'}
+              {isUnmasked
+                ? `Prawn ${placeEntry.prawnLabel} · ${placeEntry.peelerName}`
+                : 'Mystery Prawn · Mystery Peeler'}
             </h2>
             {placeEntry.settledByTiebreak &&
             (placeBeat.kind === 'scores' || isUnmasked) ? (
@@ -2093,54 +2094,11 @@ function PlaceBeatView({
       {placeBeat.kind === 'teaser' ? (
         <div className="flex flex-col items-center justify-center py-10 text-center">
           <div className="flex h-36 w-36 items-center justify-center rounded-3xl border-2 border-amber-400 bg-amber-500/20 text-7xl font-bold text-amber-300 shadow-xl">
-            {placeEntry.prawnLabel}
+            ?
           </div>
           <p className="mt-6 text-2xl font-bold text-white sm:text-4xl">
-            Who peeled Prawn {placeEntry.prawnLabel} in {placeEntry.ordinalPlace}{' '}
-            place?
+            Who peeled our {placeEntry.ordinalPlace}-place Mystery Prawn?
           </p>
-        </div>
-      ) : null}
-
-      {placeBeat.kind === 'media' ? (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          {placeBeat.media.length === 0 ? (
-            <div className="col-span-full rounded-2xl border border-white/10 bg-white/5 p-10 text-center text-slate-300">
-              Prawn {placeBeat.prawnLabel} on the judging plate
-            </div>
-          ) : (
-            placeBeat.media.map((m) => (
-              <div
-                key={m.id}
-                className="overflow-hidden rounded-2xl border border-amber-400/30 bg-slate-950"
-              >
-                {m.signed_url ? (
-                  m.kind === 'video' ? (
-                    <video
-                      src={m.signed_url}
-                      controls
-                      autoPlay
-                      muted
-                      playsInline
-                      className="max-h-96 w-full object-contain"
-                    />
-                  ) : (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={m.signed_url}
-                      alt={m.caption || `Prawn ${placeBeat.prawnLabel}`}
-                      className="max-h-96 w-full object-contain"
-                    />
-                  )
-                ) : null}
-                {m.caption ? (
-                  <p className="p-3 text-center text-xs text-slate-300">
-                    {m.caption}
-                  </p>
-                ) : null}
-              </div>
-            ))
-          )}
         </div>
       ) : null}
 
@@ -2243,12 +2201,11 @@ function PlaceBeatView({
             </div>
           ) : (
             <div className="flex flex-col items-center space-y-4">
-              {placeEntry.media[0]?.signed_url &&
-              placeEntry.media[0].kind === 'photo' ? (
-                <div className="h-44 w-44 overflow-hidden rounded-3xl border-2 border-amber-400 bg-slate-950 shadow-xl">
+              {placeBeat.bestPhoto?.signed_url ? (
+                <div className="h-52 w-52 overflow-hidden rounded-3xl border-2 border-amber-400 bg-slate-950 shadow-xl">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
-                    src={placeEntry.media[0].signed_url}
+                    src={placeBeat.bestPhoto.signed_url}
                     alt={`Prawn ${placeBeat.prawnLabel}`}
                     className="h-full w-full object-cover"
                   />
