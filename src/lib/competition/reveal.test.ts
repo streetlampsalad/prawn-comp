@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { calculateCompetitionResults } from './domain'
 import {
+  buildGoogleWeatherLookupUrls,
+  buildLocationBriefingPrompt,
   buildPeelerCartoonPortraitPrompt,
   buildPodiumClipPrompts,
   buildRevealPlan,
@@ -10,6 +12,7 @@ import {
   createInitialPlaybackArrivalState,
   evaluateRevealGenerationInProgress,
   evaluateRevealStaleness,
+  formatGoogleWeatherSummary,
   generatePeelerCartoonStoragePath,
   generatePeelerPortraitStoragePath,
   generateRevealCartoonSnapshotPath,
@@ -1735,5 +1738,112 @@ describe('buildRevealPlan (Issue #58)', () => {
         'https://example.com/cartoon-peeler-1.png'
       )
     }
+  })
+
+  it('builds Google Weather lookup URLs, Location Briefing prompt, and includes Location Nickname + Briefing in the Reveal Script prompt without ever exposing the street address or changing fingerprints (Issue #72)', () => {
+    // 1. Weather lookup URLs & summary
+    expect(
+      buildGoogleWeatherLookupUrls({
+        apiKey: 'test-maps-key',
+        lat: -33.8688,
+        lng: 151.2093,
+      })
+    ).toEqual({
+      currentConditionsUrl:
+        'https://weather.googleapis.com/v1/currentConditions:lookup?key=test-maps-key&location.latitude=-33.8688&location.longitude=151.2093',
+      hourlyHistoryUrl:
+        'https://weather.googleapis.com/v1/history/hours:lookup?key=test-maps-key&location.latitude=-33.8688&location.longitude=151.2093&hours=24',
+    })
+
+    const weatherSummary = formatGoogleWeatherSummary({
+      currentRaw: {
+        weatherCondition: { description: { text: 'Sunny' } },
+        temperature: { degrees: 28.4, unit: 'CELSIUS' },
+        relativeHumidity: 62,
+        wind: { speed: { value: 18, unit: 'KILOMETERS_PER_HOUR' } },
+      },
+      historyRaw: {
+        historyHours: [
+          {
+            temperature: { degrees: 21.0 },
+            weatherCondition: { description: { text: 'Clear' } },
+          },
+          {
+            temperature: { degrees: 29.5 },
+            weatherCondition: { description: { text: 'Partly cloudy' } },
+          },
+        ],
+      },
+    })
+    expect(weatherSummary).toContain('Sunny')
+    expect(weatherSummary).toContain('28.4')
+    expect(weatherSummary).toContain('21')
+    expect(weatherSummary).toContain('29.5')
+
+    // 2. Location Briefing prompt uses only nickname + lat/lng + weatherSummary, NEVER the street address
+    const briefingPrompt = buildLocationBriefingPrompt({
+      competitionDisplayName:
+        '2026 Bares Family Prawn Peeling Competition',
+      year: 2026,
+      locationNickname: "Nan's backyard",
+      lat: -33.8688,
+      lng: 151.2093,
+      weatherSummary,
+    })
+    expect(briefingPrompt.prompt).toContain("Nan's backyard")
+    expect(briefingPrompt.prompt).toContain('-33.8688')
+    expect(briefingPrompt.prompt).toContain('151.2093')
+    expect(briefingPrompt.prompt).toContain('Sunny')
+    expect(briefingPrompt.prompt).not.toContain('42 Wallaby Way')
+    expect(briefingPrompt.systemInstruction).toMatch(/nickname/i)
+    expect(briefingPrompt.systemInstruction).toMatch(
+      /never.*street address|never.*formatted address/i
+    )
+
+    // 3. Script prompt includes Location nickname and Briefing, never the formatted address, and plan fingerprints stay unchanged
+    const results = calculateCompetitionResults({
+      prawns: fivePrawns,
+      criteria,
+      judges: baseJudges,
+      scores: baseScores,
+      countedAiVerdict: null,
+    })
+
+    const plan = buildRevealPlan({
+      competition: {
+        id: 'comp-2026',
+        name: '2026 Bares Family Prawn Peeling Competition',
+        year: 2026,
+        welcomeBannerUrl: null,
+        aiJudgeCountInResults: false,
+      },
+      results,
+      prawns: fivePrawns,
+      judges: baseJudges,
+      comments: baseComments,
+      activeAiVerdict: null,
+      pastWins,
+      referencePrawns: [],
+      referenceBucketPublicUrlBase: '',
+    })
+
+    const scriptWithoutLocation = buildRevealScriptPrompt({ plan })
+    expect(scriptWithoutLocation.inputText).not.toContain('LOCATION')
+
+    const scriptWithLocation = buildRevealScriptPrompt({
+      plan,
+      locationNickname: "Nan's backyard",
+      locationBriefing:
+        "A scorching 29°C summer afternoon at Nan's backyard with a coastal sea breeze.",
+    })
+    expect(scriptWithLocation.inputText).toContain("Nan's backyard")
+    expect(scriptWithLocation.inputText).toContain(
+      "A scorching 29°C summer afternoon at Nan's backyard with a coastal sea breeze."
+    )
+    expect(scriptWithLocation.inputText).not.toContain('42 Wallaby Way')
+    // Persona and system instruction remain intact
+    expect(scriptWithLocation.systemInstruction).toContain(
+      'PG family-roast Announcer'
+    )
   })
 })

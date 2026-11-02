@@ -11,12 +11,16 @@ import { formatOrdinal, type DerivedReferencePrawn } from '@/lib/gemini/calibrat
 export type RevealStatus = 'generating' | 'ready' | 'failed'
 export type RevealAudioStatus = 'pending' | 'ready' | 'failed'
 export type RevealClipStatus = 'pending' | 'generating' | 'ready' | 'failed'
+export type RevealBriefingStatus = 'none' | 'generating' | 'ready' | 'failed'
 
 export interface RevealRecord {
   id: string
   competition_id: string
   status: RevealStatus
   plan_fingerprint: string
+  location_briefing?: string | null
+  briefing_status?: RevealBriefingStatus
+  briefing_error?: string | null
   created_at: string
   updated_at: string
 }
@@ -1053,6 +1057,8 @@ export function buildRevealScriptResponseSchema(
 export function buildRevealScriptPrompt(params: {
   plan: RevealPlan
   onlyBeatKeys?: readonly string[]
+  locationNickname?: string | null
+  locationBriefing?: string | null
 }): {
   systemInstruction: string
   inputText: string
@@ -1060,6 +1066,8 @@ export function buildRevealScriptPrompt(params: {
   responseSchema: Record<string, unknown>
 } {
   const { plan, onlyBeatKeys } = params
+  const locationNickname = params.locationNickname?.trim() || null
+  const locationBriefing = params.locationBriefing?.trim() || null
   const requestedSet = onlyBeatKeys ? new Set(onlyBeatKeys) : null
   const targetBeats = requestedSet
     ? plan.flatBeats.filter((b) => requestedSet.has(b.beatKey))
@@ -1071,6 +1079,19 @@ export function buildRevealScriptPrompt(params: {
   sections.push(
     `COMPETITION: ${plan.competitionDisplayName} (Year: ${plan.competitionYear})`
   )
+
+  if (locationNickname || locationBriefing) {
+    const locLines: string[] = ['\n=== LOCATION & COMPETITION-DAY BRIEFING ===']
+    if (locationNickname) {
+      locLines.push(
+        `Venue Nickname (refer to the venue ONLY by this nickname; never mention a street address): "${locationNickname}"`
+      )
+    }
+    if (locationBriefing) {
+      locLines.push(`Competition-Day Briefing: ${locationBriefing}`)
+    }
+    sections.push(locLines.join('\n'))
+  }
 
   for (const seg of plan.segments) {
     if (seg.kind === 'intro') {
@@ -1936,6 +1957,146 @@ export function buildPeelerCartoonPortraitPrompt(params: {
     prompt: `Transform the person in the reference photo into a joyful, family-friendly, stylized 3D animated cartoon character avatar for a championship sports broadcast (${params.peelerName.trim() || 'Peeler'}). Preserve their distinctive hairstyle, hair color, glasses, facial hair, and warm smiling expression while giving them a cohesive, expressive Pixar-inspired cartoon aesthetic wearing a festive gold-trimmed prawn-peeling championship jersey. Frame as a clean 1:1 chest-up portrait against a dark navy-and-gold stadium spotlight backdrop. Do not include any text, letters, numbers, or watermarks, and do not render a photorealistic face.`,
   }
 }
+
+// ============================================================================
+// Issue #72: Location Briefing (Google Weather API + Gemini Grounding)
+// ============================================================================
+
+export function buildGoogleWeatherLookupUrls(params: {
+  apiKey: string
+  lat: number
+  lng: number
+}): {
+  currentConditionsUrl: string
+  hourlyHistoryUrl: string
+} | null {
+  const key = params.apiKey.trim()
+  if (!key || !Number.isFinite(params.lat) || !Number.isFinite(params.lng)) {
+    return null
+  }
+  const baseQuery = `key=${encodeURIComponent(key)}&location.latitude=${encodeURIComponent(String(params.lat))}&location.longitude=${encodeURIComponent(String(params.lng))}`
+  return {
+    currentConditionsUrl: `https://weather.googleapis.com/v1/currentConditions:lookup?${baseQuery}`,
+    hourlyHistoryUrl: `https://weather.googleapis.com/v1/history/hours:lookup?${baseQuery}&hours=24`,
+  }
+}
+
+export function formatGoogleWeatherSummary(params: {
+  currentRaw?: unknown
+  historyRaw?: unknown
+}): string | null {
+  const parts: string[] = []
+
+  const cur = params.currentRaw as {
+    weatherCondition?: { description?: { text?: unknown } }
+    temperature?: { degrees?: unknown; unit?: unknown }
+    relativeHumidity?: unknown
+    wind?: { speed?: { value?: unknown; unit?: unknown } }
+  } | null
+
+  if (cur && typeof cur === 'object') {
+    const cond = String(cur.weatherCondition?.description?.text ?? '').trim()
+    const deg =
+      typeof cur.temperature?.degrees === 'number'
+        ? cur.temperature.degrees
+        : null
+    const humidity =
+      typeof cur.relativeHumidity === 'number' ? cur.relativeHumidity : null
+    const windVal =
+      typeof cur.wind?.speed?.value === 'number' ? cur.wind.speed.value : null
+
+    const curItems: string[] = []
+    if (cond) curItems.push(cond)
+    if (deg !== null) curItems.push(`${deg}°C`)
+    if (humidity !== null) curItems.push(`${humidity}% humidity`)
+    if (windVal !== null) curItems.push(`wind ${windVal} km/h`)
+    if (curItems.length > 0) {
+      parts.push(`Current conditions: ${curItems.join(', ')}.`)
+    }
+  }
+
+  const hist = params.historyRaw as {
+    historyHours?: Array<{
+      temperature?: { degrees?: unknown }
+      weatherCondition?: { description?: { text?: unknown } }
+    }>
+  } | null
+
+  if (hist && Array.isArray(hist.historyHours) && hist.historyHours.length > 0) {
+    const temps: number[] = []
+    const conditions = new Set<string>()
+    for (const h of hist.historyHours) {
+      if (typeof h?.temperature?.degrees === 'number') {
+        temps.push(h.temperature.degrees)
+      }
+      const c = String(h?.weatherCondition?.description?.text ?? '').trim()
+      if (c) conditions.add(c)
+    }
+    if (temps.length > 0 || conditions.size > 0) {
+      const minT = temps.length > 0 ? Math.min(...temps) : null
+      const maxT = temps.length > 0 ? Math.max(...temps) : null
+      const rangeStr =
+        minT !== null && maxT !== null ? `${minT}°C to ${maxT}°C` : null
+      const condStr =
+        conditions.size > 0 ? Array.from(conditions).slice(0, 4).join(', ') : null
+      parts.push(
+        `Last 24h weather: ${[rangeStr, condStr].filter(Boolean).join(' — ')}.`
+      )
+    }
+  }
+
+  return parts.length > 0 ? parts.join(' ') : null
+}
+
+export const LOCATION_BRIEFING_SYSTEM_INSTRUCTION = `You are a sports-broadcast researcher preparing a concise, lively 2–4 sentence Competition-Day Location Briefing for the Announcer of a family Prawn Peeling Competition.
+STRICT PRIVACY & NAMING RULES:
+1. Always refer to the competition venue ONLY by its supplied Nickname (e.g. "Nan's backyard").
+2. NEVER reveal, guess, or write any street address, house number, or formatted address, even if Google Maps or Search grounding surfaces a nearby street name.
+3. Combine the supplied competition-day weather with 1–2 fun, family-friendly local or regional color notes (e.g. coastal breeze, local atmosphere, summer heat, or regional character) so the announcer can weave them into the Reveal commentary.`
+
+export function buildLocationBriefingPrompt(params: {
+  competitionDisplayName: string
+  year: number
+  locationNickname: string | null
+  lat: number | null
+  lng: number | null
+  weatherSummary: string | null
+}): {
+  systemInstruction: string
+  prompt: string
+} {
+  const nickname = params.locationNickname?.trim() || 'the competition venue'
+  const lines: string[] = [
+    `Competition: ${params.competitionDisplayName} (${params.year})`,
+    `Venue Nickname (MUST use ONLY this name when referring to the venue): "${nickname}"`,
+  ]
+  if (
+    params.lat !== null &&
+    params.lng !== null &&
+    Number.isFinite(params.lat) &&
+    Number.isFinite(params.lng)
+  ) {
+    lines.push(
+      `Approximate Coordinates (for regional/weather context only — NEVER output a street address): ${params.lat}, ${params.lng}`
+    )
+  }
+  if (params.weatherSummary?.trim()) {
+    lines.push(`Competition-Day Weather Data: ${params.weatherSummary.trim()}`)
+  } else {
+    lines.push(
+      `Competition-Day Weather Data: Not directly available from Weather API; use local regional context if coordinates are provided.`
+    )
+  }
+  lines.push(
+    `Write a concise 2–4 sentence Competition-Day Location Briefing summarizing the weather on the day and a couple of fun local/regional facts for the announcer to reference during the Reveal. Refer to the venue ONLY as "${nickname}".`
+  )
+
+  return {
+    systemInstruction: LOCATION_BRIEFING_SYSTEM_INSTRUCTION,
+    prompt: lines.join('\n'),
+  }
+}
+
 
 
 

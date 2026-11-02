@@ -79,7 +79,7 @@ async function RevealPageData({
     supabase
       .from('competitions')
       .select(
-        'id, name, year, deadline, rules, stage, welcome_banner_path, ai_judge_enabled, ai_judge_count_in_results, active_ai_verdict_id, ai_last_model_id, created_at'
+        'id, name, year, deadline, rules, stage, welcome_banner_path, ai_judge_enabled, ai_judge_count_in_results, active_ai_verdict_id, ai_last_model_id, location_nickname, location_address, location_place_id, location_lat, location_lng, created_at'
       )
       .eq('id', id)
       .single(),
@@ -140,7 +140,9 @@ async function RevealPageData({
       .eq('competition_id', id),
     supabase
       .from('reveals')
-      .select('id, competition_id, status, plan_fingerprint, error_message, created_at, updated_at')
+      .select(
+        'id, competition_id, status, plan_fingerprint, error_message, location_briefing, briefing_status, briefing_error, created_at, updated_at'
+      )
       .eq('competition_id', id)
       .maybeSingle(),
     supabase

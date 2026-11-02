@@ -12,6 +12,7 @@ import {
   calculateCompetitionResults,
   canActivateAiVerdict,
   evaluateStartJudgingChecklist,
+  formatCompetitionDisplayName,
   formatPastWinConflictError,
   normalizeCompetitionLocationInput,
   parseGooglePlaceDetailsResponse,
@@ -2227,7 +2228,7 @@ async function loadCompetitionRevealPlanForHost(
     supabase
       .from('competitions')
       .select(
-        'id, name, year, stage, welcome_banner_path, ai_judge_enabled, ai_judge_count_in_results, active_ai_verdict_id'
+        'id, name, year, stage, welcome_banner_path, ai_judge_enabled, ai_judge_count_in_results, active_ai_verdict_id, location_nickname, location_lat, location_lng'
       )
       .eq('id', competitionId)
       .single(),
@@ -2441,6 +2442,7 @@ export async function createOrUpdateRevealAction(formData: FormData) {
   }
 
   const {
+    generateLocationBriefingJob,
     hasGeminiApiKey,
     runRevealClipsBatchJob,
     runRevealScriptGenerationJob,
@@ -2565,6 +2567,26 @@ export async function createOrUpdateRevealAction(formData: FormData) {
       const bgSupabase = await createClient()
       await Promise.all([
         (async () => {
+          const { data: existingRevealRow } = await bgSupabase
+            .from('reveals')
+            .select('location_briefing, briefing_status')
+            .eq('id', revealId)
+            .maybeSingle()
+
+          if (
+            !existingRevealRow?.location_briefing &&
+            (comp.location_nickname ||
+              (comp.location_lat !== null && comp.location_lng !== null))
+          ) {
+            await generateLocationBriefingJob({
+              supabase: bgSupabase,
+              revealId,
+              competitionId,
+              competitionDisplayName: plan.competitionDisplayName,
+              year: plan.competitionYear,
+            })
+          }
+
           await runRevealScriptGenerationJob({
             supabase: bgSupabase,
             revealId,
@@ -3239,6 +3261,7 @@ export async function regenerateEntireRevealAction(params: {
   }
 
   const {
+    generateLocationBriefingJob,
     hasGeminiApiKey,
     runRevealClipsBatchJob,
     runRevealScriptGenerationJob,
@@ -3342,6 +3365,18 @@ export async function regenerateEntireRevealAction(params: {
       const bgSupabase = await createClient()
       await Promise.all([
         (async () => {
+          if (
+            comp.location_nickname ||
+            (comp.location_lat !== null && comp.location_lng !== null)
+          ) {
+            await generateLocationBriefingJob({
+              supabase: bgSupabase,
+              revealId,
+              competitionId,
+              competitionDisplayName: plan.competitionDisplayName,
+              year: plan.competitionYear,
+            })
+          }
           await runRevealScriptGenerationJob({
             supabase: bgSupabase,
             revealId,
@@ -3369,6 +3404,95 @@ export async function regenerateEntireRevealAction(params: {
   revalidatePath(`/host/competitions/${competitionId}`)
   revalidatePath(`/reveal/${competitionId}`)
   return { ok: true }
+}
+
+// ============================================================================
+// Issue #72: Edit or regenerate Reveal Location Briefing in Preview
+// ============================================================================
+
+export async function updateRevealLocationBriefingAction(params: {
+  competitionId: string
+  locationBriefing: string | null
+}) {
+  const supabase = await requireHostClient()
+  const competitionId = params.competitionId.trim()
+  if (!competitionId) {
+    return { ok: false, error: 'Missing Competition ID.' }
+  }
+
+  const trimmed = params.locationBriefing?.trim() || null
+  const { error } = await supabase
+    .from('reveals')
+    .update({
+      location_briefing: trimmed,
+      briefing_status: trimmed ? 'ready' : 'none',
+      briefing_error: null,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('competition_id', competitionId)
+
+  if (error) {
+    return { ok: false, error: error.message }
+  }
+
+  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/reveal/${competitionId}`)
+  return { ok: true, locationBriefing: trimmed }
+}
+
+export async function regenerateRevealLocationBriefingAction(params: {
+  competitionId: string
+}) {
+  const supabase = await requireHostClient()
+  const competitionId = params.competitionId.trim()
+  if (!competitionId) {
+    return { ok: false, error: 'Missing Competition ID.' }
+  }
+
+  const { hasGeminiApiKey, generateLocationBriefingJob } = await import(
+    '@/lib/gemini/adapter'
+  )
+  if (!hasGeminiApiKey()) {
+    return {
+      ok: false,
+      error: 'No Gemini API key is configured on the server.',
+    }
+  }
+
+  const [{ data: comp }, { data: revealRow }] = await Promise.all([
+    supabase
+      .from('competitions')
+      .select('id, name, year, location_nickname, location_lat, location_lng')
+      .eq('id', competitionId)
+      .maybeSingle(),
+    supabase
+      .from('reveals')
+      .select('id')
+      .eq('competition_id', competitionId)
+      .maybeSingle(),
+  ])
+
+  if (!comp) {
+    return { ok: false, error: 'Competition not found.' }
+  }
+  if (!revealRow) {
+    return { ok: false, error: 'Create the Reveal first.' }
+  }
+
+  const res = await generateLocationBriefingJob({
+    supabase,
+    revealId: revealRow.id,
+    competitionId,
+    competitionDisplayName: formatCompetitionDisplayName({
+      name: comp.name,
+      year: comp.year,
+    }),
+    year: comp.year,
+  })
+
+  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/reveal/${competitionId}`)
+  return res
 }
 
 

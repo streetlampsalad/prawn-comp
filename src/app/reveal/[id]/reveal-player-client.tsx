@@ -15,12 +15,14 @@ import { useRouter } from 'next/navigation'
 import {
   addPeelerPastWinAction,
   regenerateEntireRevealAction,
+  regenerateRevealLocationBriefingAction,
   regenerateSingleRevealClipAction,
   regenerateSingleRevealLineAction,
   regenerateStaleRevealPartsAction,
   retrySingleRevealLineTtsAction,
   toggleHideCommentInRevealAction,
   updateRevealLineTextAction,
+  updateRevealLocationBriefingAction,
 } from '@/app/host/actions'
 import type {
   ChampionPastWinStatus,
@@ -280,6 +282,13 @@ export function RevealPlayerClient({
     beatKey: string
     text: string
   } | null>(null)
+  const [editingBriefingOverride, setEditingBriefingOverride] = useState<
+    string | null
+  >(null)
+  const effectiveBriefingText =
+    editingBriefingOverride !== null
+      ? editingBriefingOverride
+      : (reveal?.location_briefing ?? '')
   const [preloadStatus, setPreloadStatus] = useState<{
     loaded: number
     total: number
@@ -1657,6 +1666,126 @@ export function RevealPlayerClient({
           {actionMessage ? (
             <div className="mt-3 rounded-xl border border-emerald-400/40 bg-emerald-500/15 p-3 text-xs text-emerald-200">
               ✓ {actionMessage}
+            </div>
+          ) : null}
+
+          {/* Competition-Day Location Briefing Editor (Issue #72) */}
+          {(competition.location_nickname ||
+            competition.location_lat !== null ||
+            reveal?.location_briefing ||
+            reveal?.briefing_status === 'generating' ||
+            reveal?.briefing_status === 'failed') ? (
+            <div className="mt-4 space-y-2.5 rounded-2xl border border-amber-400/30 bg-slate-900/80 p-4">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xs font-bold text-amber-300">
+                    📍 Location Briefing
+                    {competition.location_nickname
+                      ? ` · ${competition.location_nickname}`
+                      : ''}
+                  </h3>
+                  <p className="text-[11px] text-slate-400">
+                    Competition-day weather &amp; local context fed into the announcer script. Editing this briefing does not automatically regenerate script lines.
+                  </p>
+                </div>
+                {reveal?.briefing_status === 'generating' ? (
+                  <span className="shrink-0 rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-200">
+                    ⏳ Generating…
+                  </span>
+                ) : reveal?.briefing_status === 'ready' ? (
+                  <span className="shrink-0 rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-200">
+                    ✓ Ready
+                  </span>
+                ) : reveal?.briefing_status === 'failed' ? (
+                  <span
+                    title={reveal.briefing_error ?? undefined}
+                    className="shrink-0 rounded-full bg-rose-500/20 px-2 py-0.5 text-[10px] font-bold text-rose-200"
+                  >
+                    ⚠️ Failed
+                  </span>
+                ) : null}
+              </div>
+
+              {reveal?.briefing_error ? (
+                <p className="text-[10px] text-rose-300">
+                  {reveal.briefing_error}
+                </p>
+              ) : null}
+
+              <label
+                htmlFor="reveal-briefing-editor"
+                className="sr-only"
+              >
+                Competition-Day Location Briefing
+              </label>
+              <textarea
+                id="reveal-briefing-editor"
+                rows={3}
+                value={effectiveBriefingText}
+                onChange={(e) => setEditingBriefingOverride(e.target.value)}
+                placeholder="Summarize competition-day weather and local vibe for the announcer…"
+                className="w-full rounded-xl border border-white/15 bg-slate-950 p-2.5 text-xs text-white focus:border-amber-400 focus:outline-none"
+              />
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  disabled={
+                    isPending ||
+                    effectiveBriefingText.trim() ===
+                      (reveal?.location_briefing ?? '').trim()
+                  }
+                  onClick={() => {
+                    setActionError(null)
+                    setActionMessage(null)
+                    startTransition(async () => {
+                      const res = await updateRevealLocationBriefingAction({
+                        competitionId: competition.id,
+                        locationBriefing: effectiveBriefingText,
+                      })
+                      if (!res.ok) {
+                        setActionError(
+                          res.error ?? 'Failed to save Location Briefing.'
+                        )
+                      } else {
+                        setEditingBriefingOverride(null)
+                        setActionMessage('Saved Location Briefing.')
+                        router.refresh()
+                      }
+                    })
+                  }}
+                  className="rounded-lg bg-amber-400 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-amber-300 disabled:opacity-40"
+                >
+                  {isPending ? 'Saving…' : 'Save Briefing'}
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isPending}
+                  onClick={() => {
+                    setActionError(null)
+                    setActionMessage(null)
+                    startTransition(async () => {
+                      const res = await regenerateRevealLocationBriefingAction({
+                        competitionId: competition.id,
+                      })
+                      if (!res.ok) {
+                        setActionError(
+                          res.error ??
+                            'Failed to regenerate Location Briefing.'
+                        )
+                      } else {
+                        setEditingBriefingOverride(null)
+                        setActionMessage('Regenerated Location Briefing.')
+                        router.refresh()
+                      }
+                    })
+                  }}
+                  className="rounded-lg border border-amber-400/50 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-40"
+                >
+                  {isPending ? 'Generating…' : '✨ Regenerate Briefing'}
+                </button>
+              </div>
             </div>
           ) : null}
 

@@ -11,11 +11,14 @@ import {
 import {
   PEELER_CARTOON_PORTRAIT_MODEL_ID,
   REVEAL_PODIUM_CLIP_MODEL_ID,
+  buildGoogleWeatherLookupUrls,
+  buildLocationBriefingPrompt,
   buildPeelerCartoonPortraitPrompt,
   buildPodiumClipPrompts,
   buildRevealScriptPrompt,
   buildRevealTtsRequest,
   computeDeterministicHash,
+  formatGoogleWeatherSummary,
   generatePeelerCartoonStoragePath,
   generateRevealCartoonSnapshotPath,
   generateRevealClipStoragePath,
@@ -844,6 +847,8 @@ export async function runRevealScriptGenerationJob(params: {
   onlyBeatKeys?: readonly string[]
   overwriteHostEdited?: boolean
   modelId?: string
+  locationNickname?: string | null
+  locationBriefing?: string | null
 }): Promise<{ ok: boolean; error?: string }> {
   const {
     supabase,
@@ -869,10 +874,35 @@ export async function runRevealScriptGenerationJob(params: {
   }
 
   try {
+    let locationNickname = params.locationNickname
+    let locationBriefing = params.locationBriefing
+    if (locationNickname === undefined || locationBriefing === undefined) {
+      const [{ data: compRow }, { data: revealRow }] = await Promise.all([
+        supabase
+          .from('competitions')
+          .select('location_nickname')
+          .eq('id', competitionId)
+          .maybeSingle(),
+        supabase
+          .from('reveals')
+          .select('location_briefing')
+          .eq('id', revealId)
+          .maybeSingle(),
+      ])
+      if (locationNickname === undefined) {
+        locationNickname = compRow?.location_nickname ?? null
+      }
+      if (locationBriefing === undefined) {
+        locationBriefing = revealRow?.location_briefing ?? null
+      }
+    }
+
     const ai = getGeminiClient()
     const prompt = buildRevealScriptPrompt({
       plan,
       onlyBeatKeys,
+      locationNickname,
+      locationBriefing,
     })
 
     if (prompt.beatKeys.length === 0) {
@@ -2017,6 +2047,201 @@ export async function snapshotPeelerCartoonsForReveal(params: {
 
   return snapshotByPeelerId
 }
+
+// ============================================================================
+// Issue #72: Location Briefing (Google Weather API + Gemini Grounding)
+// ============================================================================
+
+export async function generateLocationBriefingJob(params: {
+  supabase: SupabaseClient
+  revealId: string
+  competitionId: string
+  competitionDisplayName: string
+  year: number
+  modelId?: string
+}): Promise<{ ok: boolean; briefing?: string | null; error?: string }> {
+  const {
+    supabase,
+    revealId,
+    competitionId,
+    competitionDisplayName,
+    year,
+  } = params
+  const modelId = (params.modelId || 'gemini-3.8-flash')
+    .replace(/^models\//i, '')
+    .trim()
+
+  const { data: compRow } = await supabase
+    .from('competitions')
+    .select('location_nickname, location_lat, location_lng')
+    .eq('id', competitionId)
+    .maybeSingle()
+
+  const nickname = compRow?.location_nickname?.trim() || null
+  const lat =
+    typeof compRow?.location_lat === 'number' &&
+    Number.isFinite(compRow.location_lat)
+      ? compRow.location_lat
+      : null
+  const lng =
+    typeof compRow?.location_lng === 'number' &&
+    Number.isFinite(compRow.location_lng)
+      ? compRow.location_lng
+      : null
+
+  if (!nickname && (lat === null || lng === null)) {
+    await supabase
+      .from('reveals')
+      .update({
+        briefing_status: 'none',
+        briefing_error: null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', revealId)
+    return { ok: true, briefing: null }
+  }
+
+  if (!hasGeminiApiKey()) {
+    await supabase
+      .from('reveals')
+      .update({
+        briefing_status: 'none',
+        briefing_error: null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', revealId)
+    return { ok: true, briefing: null }
+  }
+
+  await supabase
+    .from('reveals')
+    .update({
+      briefing_status: 'generating',
+      briefing_error: null,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', revealId)
+
+  let weatherSummary: string | null = null
+  const mapsApiKey = (process.env.GOOGLE_MAPS_API_KEY ?? '').trim()
+  if (mapsApiKey && lat !== null && lng !== null) {
+    const urls = buildGoogleWeatherLookupUrls({
+      apiKey: mapsApiKey,
+      lat,
+      lng,
+    })
+    if (urls) {
+      try {
+        const [curResp, histResp] = await Promise.all([
+          fetch(urls.currentConditionsUrl, { cache: 'no-store' }).catch(
+            () => null
+          ),
+          fetch(urls.hourlyHistoryUrl, { cache: 'no-store' }).catch(
+            () => null
+          ),
+        ])
+        const currentRaw =
+          curResp && curResp.ok
+            ? await curResp.json().catch(() => null)
+            : null
+        const historyRaw =
+          histResp && histResp.ok
+            ? await histResp.json().catch(() => null)
+            : null
+        weatherSummary = formatGoogleWeatherSummary({
+          currentRaw,
+          historyRaw,
+        })
+      } catch {
+        // Weather API failure is non-fatal; Gemini grounding still runs or skips gracefully
+      }
+    }
+  }
+
+  try {
+    const ai = getGeminiClient()
+    const briefingPrompt = buildLocationBriefingPrompt({
+      competitionDisplayName,
+      year,
+      locationNickname: nickname,
+      lat,
+      lng,
+      weatherSummary,
+    })
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const tools: any[] = [{ type: 'google_search' }]
+    if (lat !== null && lng !== null) {
+      tools.push({
+        type: 'google_maps',
+        latitude: lat,
+        longitude: lng,
+      })
+    }
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    let interaction: any = null
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      interaction = await (ai.interactions as any).create({
+        model: modelId,
+        system_instruction: briefingPrompt.systemInstruction,
+        input: [{ type: 'text', text: briefingPrompt.prompt }],
+        tools,
+      })
+    } catch {
+      // Fall back to standard text call if a tool is unsupported on the selected model
+      interaction = await ai.interactions.create({
+        model: modelId,
+        system_instruction: briefingPrompt.systemInstruction,
+        input: [{ type: 'text', text: briefingPrompt.prompt }],
+      })
+    }
+
+    const startedAt = Date.now()
+    while (
+      interaction?.id &&
+      (interaction.status === 'in_progress' ||
+        interaction.status === 'queued') &&
+      Date.now() - startedAt < 45_000
+    ) {
+      await new Promise((r) => setTimeout(r, 1500))
+      interaction = await ai.interactions.get(interaction.id)
+    }
+
+    const briefingText = String(interaction?.output_text ?? '').trim()
+    if (!briefingText) {
+      throw new Error(
+        'Gemini completed without returning Location Briefing text.'
+      )
+    }
+
+    await supabase
+      .from('reveals')
+      .update({
+        location_briefing: briefingText,
+        briefing_status: 'ready',
+        briefing_error: null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', revealId)
+
+    return { ok: true, briefing: briefingText }
+  } catch (err) {
+    const classified = classifyGeminiError(err)
+    const plain = formatGeminiErrorPlainly(classified)
+    await supabase
+      .from('reveals')
+      .update({
+        briefing_status: 'failed',
+        briefing_error: plain,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', revealId)
+    return { ok: false, briefing: null, error: plain }
+  }
+}
+
 
 
 
