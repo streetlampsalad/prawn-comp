@@ -1,4 +1,5 @@
 import { Suspense } from 'react'
+import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { PendingButton } from '@/components/pending-button'
 import { createClient } from '@/lib/supabase/server'
@@ -41,15 +42,23 @@ async function AuthenticatedHostShell({
             </div>
           </div>
 
-          <form action={signOutHost}>
-            <PendingButton
-              type="submit"
-              pendingLabel="Signing out…"
-              className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-600 disabled:opacity-60"
+          <div className="flex items-center gap-2">
+            <Link
+              href="/host/account"
+              className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-600"
             >
-              Sign out
-            </PendingButton>
-          </form>
+              Account
+            </Link>
+            <form action={signOutHost}>
+              <PendingButton
+                type="submit"
+                pendingLabel="Signing out…"
+                className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-600 disabled:opacity-60"
+              >
+                Sign out
+              </PendingButton>
+            </form>
+          </div>
         </div>
       </header>
 
