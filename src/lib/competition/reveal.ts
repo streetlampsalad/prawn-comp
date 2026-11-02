@@ -1681,6 +1681,76 @@ export function evaluateRevealGenerationInProgress(params: {
   }
 }
 
+export type CompetitionLiveSubscriptionTable =
+  | 'competitions'
+  | 'prawns'
+  | 'judges'
+  | 'scores'
+  | 'prawn_comments'
+  | 'ai_verdicts'
+  | 'ai_verdict_scores'
+  | 'ai_verdict_comments'
+  | 'reveals'
+  | 'reveal_lines'
+  | 'reveal_clips'
+
+export type CompetitionLiveSubscriptionPolicy = {
+  subscribeLiveResults: boolean
+  enablePollingFallback: boolean
+  subscribeRevealProgress: boolean
+  tables: CompetitionLiveSubscriptionTable[]
+}
+
+export function resolveCompetitionLiveSubscriptionPolicy(params: {
+  stage: 'setup' | 'judging' | 'closed' | string
+  reveal: RevealRecord | null
+  revealLines: RevealLineRecord[]
+  revealClips: RevealClipRecord[]
+}): CompetitionLiveSubscriptionPolicy {
+  const { stage, reveal, revealLines, revealClips } = params
+
+  if (stage === 'judging') {
+    return {
+      subscribeLiveResults: true,
+      enablePollingFallback: true,
+      subscribeRevealProgress: false,
+      tables: [
+        'competitions',
+        'prawns',
+        'judges',
+        'scores',
+        'prawn_comments',
+        'ai_verdicts',
+        'ai_verdict_scores',
+        'ai_verdict_comments',
+      ],
+    }
+  }
+
+  if (stage === 'closed') {
+    const genReport = evaluateRevealGenerationInProgress({
+      reveal,
+      revealLines,
+      revealClips,
+    })
+    if (genReport.inProgress) {
+      return {
+        subscribeLiveResults: false,
+        enablePollingFallback: false,
+        subscribeRevealProgress: true,
+        tables: ['reveals', 'reveal_lines', 'reveal_clips'],
+      }
+    }
+  }
+
+  return {
+    subscribeLiveResults: false,
+    enablePollingFallback: false,
+    subscribeRevealProgress: false,
+    tables: [],
+  }
+}
+
 
 
 

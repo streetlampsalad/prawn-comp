@@ -4,6 +4,7 @@ import {
   Fragment,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useTransition,
@@ -86,6 +87,7 @@ import {
   buildRevealPlan,
   canCreateReveal,
   evaluateRevealStaleness,
+  resolveCompetitionLiveSubscriptionPolicy,
   type RevealClipRecord,
   type RevealLineRecord,
   type RevealRecord,
@@ -740,11 +742,23 @@ export function CompetitionDetailClient({
     prevOrderKeyRef.current = currentOrderKey
   }, [currentOrderKey, showResults, selectedPrawnDetailId])
 
-  // Live results subscription + 15s polling fallback (Issue #31)
-  const [liveState, setLiveState] = useState<'live' | 'reconnecting' | 'offline'>(
-    'reconnecting'
-  )
+  // Live results subscription + 15s polling fallback (Issue #31 / #65)
+  const [liveState, setLiveState] = useState<
+    'live' | 'reconnecting' | 'offline' | 'idle'
+  >('reconnecting')
   const [lastUpdatedLabel, setLastUpdatedLabel] = useState<string>('')
+
+  const subscriptionPolicy = useMemo(
+    () =>
+      resolveCompetitionLiveSubscriptionPolicy({
+        stage: competition.stage,
+        reveal,
+        revealLines,
+        revealClips,
+      }),
+    [competition.stage, reveal, revealLines, revealClips]
+  )
+  const subscriptionTablesKey = subscriptionPolicy.tables.join(',')
 
   useEffect(() => {
     const updateTimestamp = () => {
@@ -756,7 +770,14 @@ export function CompetitionDetailClient({
         })
       )
     }
-    updateTimestamp()
+
+    if (subscriptionPolicy.tables.length === 0) {
+      const idleTimer = setTimeout(() => {
+        setLiveState('idle')
+        updateTimestamp()
+      }, 0)
+      return () => clearTimeout(idleTimer)
+    }
 
     const supabase = createClient()
     let debounceTimer: ReturnType<typeof setTimeout> | null = null
@@ -769,132 +790,39 @@ export function CompetitionDetailClient({
       }, 200)
     }
 
-    const channel = supabase
-      .channel(`host-competition-${competition.id}`)
-      .on(
+    let channel = supabase.channel(
+      `host-competition-${competition.id}-${subscriptionTablesKey}`
+    )
+    for (const table of subscriptionPolicy.tables) {
+      channel = channel.on(
         'postgres_changes',
         {
           event: '*',
           schema: 'public',
-          table: 'competitions',
-          filter: `id=eq.${competition.id}`,
+          table,
+          filter:
+            table === 'competitions'
+              ? `id=eq.${competition.id}`
+              : `competition_id=eq.${competition.id}`,
         },
         triggerRefresh
       )
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'prawns',
-          filter: `competition_id=eq.${competition.id}`,
-        },
-        triggerRefresh
-      )
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'judges',
-          filter: `competition_id=eq.${competition.id}`,
-        },
-        triggerRefresh
-      )
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'scores',
-          filter: `competition_id=eq.${competition.id}`,
-        },
-        triggerRefresh
-      )
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'prawn_comments',
-          filter: `competition_id=eq.${competition.id}`,
-        },
-        triggerRefresh
-      )
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'ai_verdicts',
-          filter: `competition_id=eq.${competition.id}`,
-        },
-        triggerRefresh
-      )
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'ai_verdict_scores',
-          filter: `competition_id=eq.${competition.id}`,
-        },
-        triggerRefresh
-      )
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'ai_verdict_comments',
-          filter: `competition_id=eq.${competition.id}`,
-        },
-        triggerRefresh
-      )
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'reveals',
-          filter: `competition_id=eq.${competition.id}`,
-        },
-        triggerRefresh
-      )
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'reveal_lines',
-          filter: `competition_id=eq.${competition.id}`,
-        },
-        triggerRefresh
-      )
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'reveal_clips',
-          filter: `competition_id=eq.${competition.id}`,
-        },
-        triggerRefresh
-      )
-      .subscribe((status) => {
-        if (status === 'SUBSCRIBED') {
-          setLiveState('live')
-          updateTimestamp()
-        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-          setLiveState(
-            typeof navigator !== 'undefined' && navigator.onLine === false
-              ? 'offline'
-              : 'reconnecting'
-          )
-        } else if (status === 'CLOSED') {
-          setLiveState('offline')
-        }
-      })
+    }
+
+    channel.subscribe((status) => {
+      if (status === 'SUBSCRIBED') {
+        setLiveState('live')
+        updateTimestamp()
+      } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+        setLiveState(
+          typeof navigator !== 'undefined' && navigator.onLine === false
+            ? 'offline'
+            : 'reconnecting'
+        )
+      } else if (status === 'CLOSED') {
+        setLiveState('offline')
+      }
+    })
 
     const handleOffline = () => setLiveState('offline')
     const handleOnline = () => {
@@ -906,22 +834,30 @@ export function CompetitionDetailClient({
     window.addEventListener('offline', handleOffline)
     window.addEventListener('online', handleOnline)
 
-    // 15-second polling fallback
-    const pollInterval = setInterval(() => {
-      if (typeof navigator === 'undefined' || navigator.onLine !== false) {
-        updateTimestamp()
-        router.refresh()
-      }
-    }, 15_000)
+    // 15-second polling fallback (only during Judging)
+    const pollInterval = subscriptionPolicy.enablePollingFallback
+      ? setInterval(() => {
+          if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+            updateTimestamp()
+            router.refresh()
+          }
+        }, 15_000)
+      : null
 
     return () => {
       if (debounceTimer) clearTimeout(debounceTimer)
-      clearInterval(pollInterval)
+      if (pollInterval) clearInterval(pollInterval)
       window.removeEventListener('offline', handleOffline)
       window.removeEventListener('online', handleOnline)
       void supabase.removeChannel(channel)
     }
-  }, [competition.id, router])
+  }, [
+    competition.id,
+    router,
+    subscriptionPolicy.enablePollingFallback,
+    subscriptionPolicy.tables,
+    subscriptionTablesKey,
+  ])
 
   // Issue #34: Poll running AI Verdict background job until it finishes
   const [inspectedVerdictId, setInspectedVerdictId] = useState<string | null>(
@@ -991,10 +927,16 @@ export function CompetitionDetailClient({
             />
             <span>
               {liveState === 'live'
-                ? 'Live'
-                : liveState === 'reconnecting'
-                  ? 'Reconnecting…'
-                  : 'Offline'}
+                ? subscriptionPolicy.subscribeRevealProgress
+                  ? 'Reveal Generating'
+                  : 'Live'
+                : liveState === 'idle'
+                  ? isClosed
+                    ? 'Final'
+                    : 'Setup'
+                  : liveState === 'reconnecting'
+                    ? 'Reconnecting…'
+                    : 'Offline'}
             </span>
             {lastUpdatedLabel ? (
               <span className="font-normal text-slate-500">

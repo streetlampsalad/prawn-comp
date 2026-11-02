@@ -14,6 +14,7 @@ import {
   parseRevealScriptResponse,
   reducePlaybackArrival,
   resolveBeatSoundEffect,
+  resolveCompetitionLiveSubscriptionPolicy,
 } from './reveal'
 import { deriveReferencePrawns } from '@/lib/gemini/calibration'
 
@@ -1079,5 +1080,129 @@ describe('buildRevealPlan (Issue #58)', () => {
     expect(partial.inProgress).toBe(true)
     expect(partial.pendingVoicesCount).toBe(1)
     expect(partial.pendingClipsCount).toBe(1)
+  })
+
+  it('resolves competition-page live subscription policy across Setup, Judging, and Closed stages (Issue #65)', () => {
+    // 1. Setup: no live results or Reveal progress
+    expect(
+      resolveCompetitionLiveSubscriptionPolicy({
+        stage: 'setup',
+        reveal: null,
+        revealLines: [],
+        revealClips: [],
+      })
+    ).toEqual({
+      subscribeLiveResults: false,
+      enablePollingFallback: false,
+      subscribeRevealProgress: false,
+      tables: [],
+    })
+
+    // 2. Judging: live results + 15s polling fallback
+    const judgingPolicy = resolveCompetitionLiveSubscriptionPolicy({
+      stage: 'judging',
+      reveal: null,
+      revealLines: [],
+      revealClips: [],
+    })
+    expect(judgingPolicy.subscribeLiveResults).toBe(true)
+    expect(judgingPolicy.enablePollingFallback).toBe(true)
+    expect(judgingPolicy.subscribeRevealProgress).toBe(false)
+    expect(judgingPolicy.tables).toEqual([
+      'competitions',
+      'prawns',
+      'judges',
+      'scores',
+      'prawn_comments',
+      'ai_verdicts',
+      'ai_verdict_scores',
+      'ai_verdict_comments',
+    ])
+
+    // 3. Closed without a Reveal: no subscriptions or polling
+    expect(
+      resolveCompetitionLiveSubscriptionPolicy({
+        stage: 'closed',
+        reveal: null,
+        revealLines: [],
+        revealClips: [],
+      })
+    ).toEqual({
+      subscribeLiveResults: false,
+      enablePollingFallback: false,
+      subscribeRevealProgress: false,
+      tables: [],
+    })
+
+    // 4. Closed while Reveal is generating (or has pending voices/clips): only Reveal progress tables, no 15s polling
+    expect(
+      resolveCompetitionLiveSubscriptionPolicy({
+        stage: 'closed',
+        reveal: {
+          id: 'rev-1',
+          competition_id: 'comp-2026',
+          status: 'generating',
+          plan_fingerprint: 'fp',
+          created_at: '',
+          updated_at: '',
+        },
+        revealLines: [],
+        revealClips: [],
+      })
+    ).toEqual({
+      subscribeLiveResults: false,
+      enablePollingFallback: false,
+      subscribeRevealProgress: true,
+      tables: ['reveals', 'reveal_lines', 'reveal_clips'],
+    })
+
+    // 5. Closed when Reveal and all lines/clips are ready or failed: unsubscribes completely
+    expect(
+      resolveCompetitionLiveSubscriptionPolicy({
+        stage: 'closed',
+        reveal: {
+          id: 'rev-1',
+          competition_id: 'comp-2026',
+          status: 'ready',
+          plan_fingerprint: 'fp',
+          created_at: '',
+          updated_at: '',
+        },
+        revealLines: [
+          {
+            id: 'l1',
+            reveal_id: 'rev-1',
+            beat_key: 'intro',
+            text: 'Hi',
+            edited_by_host: false,
+            source_fingerprint: 'fp',
+            model_id: 'gemini-3.8-flash',
+            audio_path: 'intro.wav',
+            audio_status: 'ready',
+            audio_error: null,
+          },
+        ],
+        revealClips: [
+          {
+            id: 'c1',
+            reveal_id: 'rev-1',
+            place: 1,
+            prawn_id: 'p1',
+            target_seconds: 30,
+            status: 'failed',
+            model_id: 'gemini-omni-1.1-flash',
+            gemini_interaction_id: 'int-1',
+            storage_path: null,
+            error_message: 'Err',
+            source_fingerprint: 'fp',
+          },
+        ],
+      })
+    ).toEqual({
+      subscribeLiveResults: false,
+      enablePollingFallback: false,
+      subscribeRevealProgress: false,
+      tables: [],
+    })
   })
 })
