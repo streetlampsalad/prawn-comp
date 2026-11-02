@@ -50,9 +50,12 @@ import {
   toggleExcludeScorecardAction,
   toggleHideCommentInRevealAction,
   updateCompetitionDetailsAction,
+  updateCompetitionLocationAction,
   updateCompetitionRulesAction,
   updateCriterionAction,
   updatePrawnLabelAction,
+  searchLocationAutocompleteAction,
+  resolveLocationPlaceDetailsAction,
 } from '@/app/host/actions'
 import {
   buildDefaultWhatsAppMessage,
@@ -79,6 +82,7 @@ import {
   type JudgeCapableModel,
   type Peeler,
   type PeelerPastWin,
+  type PlaceAutocompleteSuggestion,
   type Prawn,
   type PrawnCommentRecord,
   type ScoreRecord,
@@ -294,6 +298,112 @@ export function CompetitionDetailClient({
   const [uploadingPrawnId, setUploadingPrawnId] = useState<string | null>(null)
   const [uploadingBanner, setUploadingBanner] = useState(false)
   const [copiedJudgeId, setCopiedJudgeId] = useState<string | null>(null)
+
+  // Issue #71: Competition Location state (nickname + Google Places address search)
+  const [locationNickname, setLocationNickname] = useState<string>(
+    competition.location_nickname ?? ''
+  )
+  const [locationAddress, setLocationAddress] = useState<string>(
+    competition.location_address ?? ''
+  )
+  const [locationPlaceId, setLocationPlaceId] = useState<string | null>(
+    competition.location_place_id ?? null
+  )
+  const [locationLat, setLocationLat] = useState<number | null>(
+    competition.location_lat ?? null
+  )
+  const [locationLng, setLocationLng] = useState<number | null>(
+    competition.location_lng ?? null
+  )
+  const [addressQuery, setAddressQuery] = useState<string>('')
+  const [addressSuggestions, setAddressSuggestions] = useState<
+    PlaceAutocompleteSuggestion[]
+  >([])
+  const [addressSearchLoading, setAddressSearchLoading] = useState(false)
+  const [addressSearchError, setAddressSearchError] = useState<string | null>(
+    null
+  )
+  const [placesSessionToken] = useState<string>(() =>
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+  )
+  const addressDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  function handleAddressQueryChange(value: string) {
+    setAddressQuery(value)
+    setAddressSearchError(null)
+    if (addressDebounceRef.current) {
+      clearTimeout(addressDebounceRef.current)
+    }
+    const trimmed = value.trim()
+    if (trimmed.length < 2) {
+      setAddressSuggestions([])
+      setAddressSearchLoading(false)
+      return
+    }
+    setAddressSearchLoading(true)
+    addressDebounceRef.current = setTimeout(async () => {
+      try {
+        const res = await searchLocationAutocompleteAction({
+          query: trimmed,
+          sessionToken: placesSessionToken,
+        })
+        if (!res.ok) {
+          setAddressSuggestions([])
+          setAddressSearchError(res.error ?? 'Could not search addresses.')
+        } else {
+          setAddressSuggestions(res.suggestions ?? [])
+        }
+      } catch (err) {
+        setAddressSuggestions([])
+        setAddressSearchError(
+          err instanceof Error ? err.message : 'Could not search addresses.'
+        )
+      } finally {
+        setAddressSearchLoading(false)
+      }
+    }, 280)
+  }
+
+  async function handleSelectAddressSuggestion(
+    suggestion: PlaceAutocompleteSuggestion
+  ) {
+    setAddressSuggestions([])
+    setAddressQuery('')
+    setAddressSearchLoading(true)
+    setAddressSearchError(null)
+    try {
+      const res = await resolveLocationPlaceDetailsAction({
+        placeId: suggestion.placeId,
+        sessionToken: placesSessionToken,
+      })
+      if (!res.ok || !res.details) {
+        setAddressSearchError(res.error ?? 'Could not resolve place details.')
+      } else {
+        setLocationAddress(res.details.formattedAddress || suggestion.fullText)
+        setLocationPlaceId(res.details.placeId)
+        setLocationLat(res.details.lat)
+        setLocationLng(res.details.lng)
+      }
+    } catch (err) {
+      setAddressSearchError(
+        err instanceof Error ? err.message : 'Could not resolve place details.'
+      )
+    } finally {
+      setAddressSearchLoading(false)
+    }
+  }
+
+  function handleClearLocationAddress() {
+    setLocationAddress('')
+    setLocationPlaceId(null)
+    setLocationLat(null)
+    setLocationLng(null)
+    setAddressQuery('')
+    setAddressSuggestions([])
+    setAddressSearchError(null)
+  }
 
   // Issues #34, #35, #36: Active & running AI Verdict state
   const runningAiVerdict =
@@ -1063,6 +1173,184 @@ export function CompetitionDetailClient({
             </PendingButton>
           </div>
         </form>
+
+        {/* Optional Location (Issue #71 — editable in any stage; never flags Reveal out of date) */}
+        <div className="mt-5 border-t border-slate-100 pt-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">
+                📍 Location (optional)
+              </h2>
+              <p className="text-xs text-slate-600">
+                Only the <strong>Nickname</strong> is ever shown on screen or spoken by the announcer. The address and coordinates are kept private to look up competition-day weather and local context for the Reveal.
+              </p>
+            </div>
+            {(locationNickname || locationAddress || locationPlaceId) ? (
+              <PendingButton
+                type="button"
+                pending={isActionPending('clear-location')}
+                disabled={isPending}
+                pendingLabel="Clearing…"
+                onClick={() => {
+                  runAction(
+                    'clear-location',
+                    async () => {
+                      const res = await updateCompetitionLocationAction({
+                        competitionId: competition.id,
+                        nickname: null,
+                        address: null,
+                        placeId: null,
+                        lat: null,
+                        lng: null,
+                      })
+                      if ('ok' in res && res.ok) {
+                        setLocationNickname('')
+                        handleClearLocationAddress()
+                      }
+                      return res
+                    },
+                    'Competition Location cleared.'
+                  )
+                }}
+                className="rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-60"
+              >
+                Clear Location
+              </PendingButton>
+            ) : null}
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              runAction(
+                'save-location',
+                () =>
+                  updateCompetitionLocationAction({
+                    competitionId: competition.id,
+                    nickname: locationNickname,
+                    address: locationAddress,
+                    placeId: locationPlaceId,
+                    lat: locationLat,
+                    lng: locationLng,
+                  }),
+                'Competition Location saved.'
+              )
+            }}
+            className="mt-3 space-y-3"
+          >
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label
+                  htmlFor="edit-comp-location-nickname"
+                  className="block text-xs font-semibold text-slate-700"
+                >
+                  Location Nickname (spoken &amp; shown in Reveal)
+                </label>
+                <input
+                  id="edit-comp-location-nickname"
+                  type="text"
+                  value={locationNickname}
+                  onChange={(e) => setLocationNickname(e.target.value)}
+                  placeholder="e.g. Nan's backyard"
+                  className="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-amber-600 focus:outline-none"
+                />
+              </div>
+
+              <div className="relative">
+                <label
+                  htmlFor="edit-comp-location-search"
+                  className="block text-xs font-semibold text-slate-700"
+                >
+                  Search Address (Google Places — private, never spoken)
+                </label>
+                <input
+                  id="edit-comp-location-search"
+                  type="text"
+                  value={addressQuery}
+                  onChange={(e) => handleAddressQueryChange(e.target.value)}
+                  placeholder="Type an address or suburb to search…"
+                  autoComplete="off"
+                  className="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-amber-600 focus:outline-none"
+                />
+                {addressSearchLoading ? (
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    Searching Google Places…
+                  </p>
+                ) : null}
+                {addressSearchError ? (
+                  <p className="mt-1 text-[11px] text-rose-700">
+                    {addressSearchError}
+                  </p>
+                ) : null}
+                {addressSuggestions.length > 0 ? (
+                  <ul
+                    role="listbox"
+                    aria-label="Address suggestions"
+                    className="absolute z-20 mt-1 max-h-56 w-full overflow-auto rounded-xl border border-slate-200 bg-white py-1 shadow-lg"
+                  >
+                    {addressSuggestions.map((s) => (
+                      <li key={s.placeId}>
+                        <button
+                          type="button"
+                          onClick={() => void handleSelectAddressSuggestion(s)}
+                          className="block w-full px-3 py-2 text-left text-xs hover:bg-amber-50"
+                        >
+                          <span className="block font-semibold text-slate-900">
+                            {s.primaryText}
+                          </span>
+                          {s.secondaryText ? (
+                            <span className="block text-[11px] text-slate-500">
+                              {s.secondaryText}
+                            </span>
+                          ) : null}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div className="text-xs text-slate-600">
+                {locationAddress ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-slate-800">
+                      <span className="font-semibold">Selected Address:</span>{' '}
+                      {locationAddress}
+                      {locationLat !== null && locationLng !== null ? (
+                        <span className="ml-1.5 text-[11px] text-slate-500">
+                          ({locationLat.toFixed(4)}, {locationLng.toFixed(4)})
+                        </span>
+                      ) : null}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleClearLocationAddress}
+                      className="text-xs font-medium text-rose-700 hover:underline"
+                    >
+                      Remove address
+                    </button>
+                  </div>
+                ) : (
+                  <span className="text-slate-500">
+                    No street address selected (you can still save a nickname on its own).
+                  </span>
+                )}
+              </div>
+
+              <PendingButton
+                type="submit"
+                pending={isActionPending('save-location')}
+                disabled={isPending}
+                pendingLabel="Saving…"
+                className="shrink-0 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-60"
+              >
+                Save Location
+              </PendingButton>
+            </div>
+          </form>
+        </div>
 
         {/* Optional Welcome Banner (Issue #27 — editable in every stage) */}
         <div className="mt-5 border-t border-slate-100 pt-4">

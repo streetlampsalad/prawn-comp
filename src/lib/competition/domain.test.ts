@@ -1360,3 +1360,150 @@ describe('AI Judge model picker failure warnings (Issue #46)', () => {
     )
   })
 })
+
+describe('Competition Location & Places API (New) helpers (Issue #71)', () => {
+  it('copies the most recent previous competition Location on create and normalizes Location inputs', async () => {
+    const {
+      resolveInitialCompetitionLocation,
+      normalizeCompetitionLocationInput,
+    } = await import('./domain')
+
+    // 1. Copies from explicit copySource when present
+    expect(
+      resolveInitialCompetitionLocation({
+        copySourceLocation: {
+          location_nickname: "Nan's backyard",
+          location_address: '12 Ocean View Rd, Manly NSW 2095, Australia',
+          location_place_id: 'ChIJ123',
+          location_lat: -33.7969,
+          location_lng: 151.284,
+        },
+        mostRecentPreviousLocation: {
+          location_nickname: 'Old spot',
+          location_address: '1 Main St',
+          location_place_id: 'ChIJ999',
+          location_lat: -34.0,
+          location_lng: 150.0,
+        },
+      })
+    ).toEqual({
+      location_nickname: "Nan's backyard",
+      location_address: '12 Ocean View Rd, Manly NSW 2095, Australia',
+      location_place_id: 'ChIJ123',
+      location_lat: -33.7969,
+      location_lng: 151.284,
+    })
+
+    // 2. Falls back to most recent previous competition Location when no copySource is chosen
+    expect(
+      resolveInitialCompetitionLocation({
+        copySourceLocation: null,
+        mostRecentPreviousLocation: {
+          location_nickname: "Nan's backyard",
+          location_address: '12 Ocean View Rd, Manly NSW 2095, Australia',
+          location_place_id: 'ChIJ123',
+          location_lat: -33.7969,
+          location_lng: 151.284,
+        },
+      })
+    ).toEqual({
+      location_nickname: "Nan's backyard",
+      location_address: '12 Ocean View Rd, Manly NSW 2095, Australia',
+      location_place_id: 'ChIJ123',
+      location_lat: -33.7969,
+      location_lng: 151.284,
+    })
+
+    // 3. Normalizes free-text nickname & optional address details
+    expect(
+      normalizeCompetitionLocationInput({
+        nickname: "  Nan's backyard  ",
+        address: '  12 Ocean View Rd  ',
+        placeId: '  ChIJ123  ',
+        lat: '-33.7969',
+        lng: '151.284',
+      })
+    ).toEqual({
+      location_nickname: "Nan's backyard",
+      location_address: '12 Ocean View Rd',
+      location_place_id: 'ChIJ123',
+      location_lat: -33.7969,
+      location_lng: 151.284,
+    })
+  })
+
+  it('builds requests and parses responses for Google Places API (New) Autocomplete and Place Details', async () => {
+    const {
+      buildGooglePlacesAutocompleteRequest,
+      parseGooglePlacesAutocompleteResponse,
+      buildGooglePlaceDetailsRequest,
+      parseGooglePlaceDetailsResponse,
+    } = await import('./domain')
+
+    expect(buildGooglePlacesAutocompleteRequest({ query: '   ' })).toBeNull()
+
+    const autoReq = buildGooglePlacesAutocompleteRequest({
+      query: '12 Ocean View Rd, Manly',
+      sessionToken: 'sess-abc',
+    })
+    expect(autoReq).toEqual({
+      url: 'https://places.googleapis.com/v1/places:autocomplete',
+      method: 'POST',
+      fieldMask:
+        'suggestions.placePrediction.placeId,suggestions.placePrediction.text.text,suggestions.placePrediction.structuredFormat.mainText.text,suggestions.placePrediction.structuredFormat.secondaryText.text',
+      body: {
+        input: '12 Ocean View Rd, Manly',
+        sessionToken: 'sess-abc',
+      },
+    })
+
+    const suggestions = parseGooglePlacesAutocompleteResponse({
+      suggestions: [
+        {
+          placePrediction: {
+            placeId: 'ChIJ123',
+            text: { text: '12 Ocean View Rd, Manly NSW, Australia' },
+            structuredFormat: {
+              mainText: { text: '12 Ocean View Rd' },
+              secondaryText: { text: 'Manly NSW, Australia' },
+            },
+          },
+        },
+      ],
+    })
+    expect(suggestions).toEqual([
+      {
+        placeId: 'ChIJ123',
+        primaryText: '12 Ocean View Rd',
+        secondaryText: 'Manly NSW, Australia',
+        fullText: '12 Ocean View Rd, Manly NSW, Australia',
+      },
+    ])
+
+    const detailsReq = buildGooglePlaceDetailsRequest({
+      placeId: 'ChIJ123',
+      sessionToken: 'sess-abc',
+    })
+    expect(detailsReq).toEqual({
+      url: 'https://places.googleapis.com/v1/places/ChIJ123?sessionToken=sess-abc',
+      method: 'GET',
+      fieldMask: 'id,formattedAddress,location',
+    })
+
+    expect(
+      parseGooglePlaceDetailsResponse({
+        id: 'ChIJ123',
+        formattedAddress: '12 Ocean View Rd, Manly NSW 2095, Australia',
+        location: {
+          latitude: -33.7969,
+          longitude: 151.284,
+        },
+      })
+    ).toEqual({
+      placeId: 'ChIJ123',
+      formattedAddress: '12 Ocean View Rd, Manly NSW 2095, Australia',
+      lat: -33.7969,
+      lng: 151.284,
+    })
+  })
+})

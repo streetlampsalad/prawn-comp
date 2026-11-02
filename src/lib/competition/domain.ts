@@ -63,6 +63,14 @@ export interface AiVerdict {
   created_at?: string
 }
 
+export interface CompetitionLocation {
+  location_nickname: string | null
+  location_address: string | null
+  location_place_id: string | null
+  location_lat: number | null
+  location_lng: number | null
+}
+
 export interface Competition {
   id: string
   name: string
@@ -76,6 +84,11 @@ export interface Competition {
   ai_judge_count_in_results?: boolean
   active_ai_verdict_id?: string | null
   ai_last_model_id?: string | null
+  location_nickname?: string | null
+  location_address?: string | null
+  location_place_id?: string | null
+  location_lat?: number | null
+  location_lng?: number | null
   created_at?: string
 }
 
@@ -1706,4 +1719,196 @@ export function resolveModelFailureWarnings(
   }
 
   return warnings
+}
+
+// ============================================================================
+// Issue #71: Competition Location & Google Places API (New) helpers
+// ============================================================================
+
+export function normalizeCompetitionLocationInput(params: {
+  nickname?: string | null
+  address?: string | null
+  placeId?: string | null
+  lat?: number | string | null
+  lng?: number | string | null
+}): CompetitionLocation {
+  const nickname = (params.nickname ?? '').trim() || null
+  const address = (params.address ?? '').trim() || null
+  const placeId = (params.placeId ?? '').trim() || null
+
+  const parseCoord = (v: number | string | null | undefined): number | null => {
+    if (v === null || v === undefined || v === '') return null
+    const num = typeof v === 'number' ? v : Number(String(v).trim())
+    return Number.isFinite(num) ? num : null
+  }
+
+  const lat = parseCoord(params.lat)
+  const lng = parseCoord(params.lng)
+
+  return {
+    location_nickname: nickname,
+    location_address: address,
+    location_place_id: placeId,
+    location_lat: lat !== null && lng !== null ? lat : null,
+    location_lng: lat !== null && lng !== null ? lng : null,
+  }
+}
+
+export function resolveInitialCompetitionLocation(params: {
+  copySourceLocation?: Partial<CompetitionLocation> | null
+  mostRecentPreviousLocation?: Partial<CompetitionLocation> | null
+}): CompetitionLocation {
+  const hasAnyField = (loc?: Partial<CompetitionLocation> | null) =>
+    Boolean(
+      loc &&
+        (loc.location_nickname ||
+          loc.location_address ||
+          loc.location_place_id ||
+          loc.location_lat !== null ||
+          loc.location_lng !== null)
+    )
+
+  const chosen = hasAnyField(params.copySourceLocation)
+    ? params.copySourceLocation
+    : hasAnyField(params.mostRecentPreviousLocation)
+      ? params.mostRecentPreviousLocation
+      : null
+
+  return normalizeCompetitionLocationInput({
+    nickname: chosen?.location_nickname ?? null,
+    address: chosen?.location_address ?? null,
+    placeId: chosen?.location_place_id ?? null,
+    lat: chosen?.location_lat ?? null,
+    lng: chosen?.location_lng ?? null,
+  })
+}
+
+export interface PlaceAutocompleteSuggestion {
+  placeId: string
+  primaryText: string
+  secondaryText: string
+  fullText: string
+}
+
+export interface ResolvedPlaceDetails {
+  placeId: string
+  formattedAddress: string
+  lat: number | null
+  lng: number | null
+}
+
+export function buildGooglePlacesAutocompleteRequest(params: {
+  query: string
+  sessionToken?: string | null
+}): {
+  url: string
+  method: 'POST'
+  fieldMask: string
+  body: { input: string; sessionToken?: string }
+} | null {
+  const input = params.query.trim()
+  if (input.length < 2) return null
+
+  const sessionToken = params.sessionToken?.trim()
+  return {
+    url: 'https://places.googleapis.com/v1/places:autocomplete',
+    method: 'POST',
+    fieldMask:
+      'suggestions.placePrediction.placeId,suggestions.placePrediction.text.text,suggestions.placePrediction.structuredFormat.mainText.text,suggestions.placePrediction.structuredFormat.secondaryText.text',
+    body: {
+      input,
+      ...(sessionToken ? { sessionToken } : {}),
+    },
+  }
+}
+
+export function parseGooglePlacesAutocompleteResponse(
+  raw: unknown
+): PlaceAutocompleteSuggestion[] {
+  if (!raw || typeof raw !== 'object') return []
+  const suggestions = (raw as { suggestions?: unknown }).suggestions
+  if (!Array.isArray(suggestions)) return []
+
+  const results: PlaceAutocompleteSuggestion[] = []
+  for (const item of suggestions) {
+    if (!item || typeof item !== 'object') continue
+    const pred = (
+      item as {
+        placePrediction?: {
+          placeId?: unknown
+          text?: { text?: unknown }
+          structuredFormat?: {
+            mainText?: { text?: unknown }
+            secondaryText?: { text?: unknown }
+          }
+        }
+      }
+    ).placePrediction
+    if (!pred) continue
+    const placeId = String(pred.placeId ?? '').trim()
+    const fullText = String(pred.text?.text ?? '').trim()
+    const primaryText =
+      String(pred.structuredFormat?.mainText?.text ?? '').trim() || fullText
+    const secondaryText = String(
+      pred.structuredFormat?.secondaryText?.text ?? ''
+    ).trim()
+    if (placeId && primaryText) {
+      results.push({
+        placeId,
+        primaryText,
+        secondaryText,
+        fullText: fullText || primaryText,
+      })
+    }
+  }
+  return results
+}
+
+export function buildGooglePlaceDetailsRequest(params: {
+  placeId: string
+  sessionToken?: string | null
+}): {
+  url: string
+  method: 'GET'
+  fieldMask: string
+} | null {
+  const placeId = params.placeId.trim()
+  if (!placeId) return null
+  const sessionToken = params.sessionToken?.trim()
+  const qs = sessionToken
+    ? `?sessionToken=${encodeURIComponent(sessionToken)}`
+    : ''
+  return {
+    url: `https://places.googleapis.com/v1/places/${encodeURIComponent(placeId)}${qs}`,
+    method: 'GET',
+    fieldMask: 'id,formattedAddress,location',
+  }
+}
+
+export function parseGooglePlaceDetailsResponse(
+  raw: unknown
+): ResolvedPlaceDetails | null {
+  if (!raw || typeof raw !== 'object') return null
+  const obj = raw as {
+    id?: unknown
+    formattedAddress?: unknown
+    location?: { latitude?: unknown; longitude?: unknown }
+  }
+  const placeId = String(obj.id ?? '').trim()
+  const formattedAddress = String(obj.formattedAddress ?? '').trim()
+  if (!placeId && !formattedAddress) return null
+
+  const latRaw = obj.location?.latitude
+  const lngRaw = obj.location?.longitude
+  const lat =
+    typeof latRaw === 'number' && Number.isFinite(latRaw) ? latRaw : null
+  const lng =
+    typeof lngRaw === 'number' && Number.isFinite(lngRaw) ? lngRaw : null
+
+  return {
+    placeId,
+    formattedAddress,
+    lat,
+    lng,
+  }
 }

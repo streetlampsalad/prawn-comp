@@ -50,7 +50,9 @@ async function DashboardData() {
   ] = await Promise.all([
     supabase
       .from('competitions')
-      .select('id, name, year, deadline, rules, stage, created_at')
+      .select(
+        'id, name, year, deadline, rules, stage, location_nickname, location_address, location_place_id, location_lat, location_lng, created_at'
+      )
       .order('year', { ascending: false })
       .order('created_at', { ascending: false }),
     supabase

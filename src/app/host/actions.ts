@@ -7,17 +7,26 @@ import { randomBytes } from 'crypto'
 import { createClient } from '@/lib/supabase/server'
 import { isHostEmail } from '@/lib/auth/host'
 import {
+  buildGooglePlaceDetailsRequest,
+  buildGooglePlacesAutocompleteRequest,
   calculateCompetitionResults,
   canActivateAiVerdict,
   evaluateStartJudgingChecklist,
   formatPastWinConflictError,
+  normalizeCompetitionLocationInput,
+  parseGooglePlaceDetailsResponse,
+  parseGooglePlacesAutocompleteResponse,
+  resolveInitialCompetitionLocation,
   resolveInitialCompetitionSetup,
   suggestNextFreeLabel,
   validatePastWinYear,
   validatePrawnLabel,
   type AiVerdictStatus,
+  type CompetitionLocation,
   type CompetitionStage,
+  type PlaceAutocompleteSuggestion,
   type PrawnMedia,
+  type ResolvedPlaceDetails,
 } from '@/lib/competition/domain'
 import {
   buildRevealPlan,
@@ -432,6 +441,18 @@ export async function createCompetitionAction(formData: FormData) {
       sort_order: number
     }[]
   } | null = null
+  let copySourceLocation: Partial<CompetitionLocation> | null = null
+
+  // Always fetch the most recent previous competition's Location so a new competition starts with it filled in (#71)
+  const { data: mostRecentComp } = await supabase
+    .from('competitions')
+    .select(
+      'location_nickname, location_address, location_place_id, location_lat, location_lng'
+    )
+    .order('year', { ascending: false })
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle()
 
   // Issue #20 & #25: Copy Criteria, Weights and Rules from a previous Competition (never Prawns or Judges),
   // or seed the Starter Set when no copy source is chosen.
@@ -439,7 +460,9 @@ export async function createCompetitionAction(formData: FormData) {
     const [{ data: sourceComp }, { data: criteriaRows }] = await Promise.all([
       supabase
         .from('competitions')
-        .select('rules')
+        .select(
+          'rules, location_nickname, location_address, location_place_id, location_lat, location_lng'
+        )
         .eq('id', copyFromCompetitionId)
         .single(),
       supabase
@@ -459,10 +482,15 @@ export async function createCompetitionAction(formData: FormData) {
         sort_order: idx,
       })),
     }
+    copySourceLocation = sourceComp ?? null
   }
 
   const { rules: initialRules, criteria: sourceCriteria } =
     resolveInitialCompetitionSetup(copySource)
+  const initialLocation = resolveInitialCompetitionLocation({
+    copySourceLocation,
+    mostRecentPreviousLocation: mostRecentComp ?? null,
+  })
 
   const deadlineIso = deadlineRaw ? new Date(deadlineRaw).toISOString() : null
 
@@ -474,6 +502,11 @@ export async function createCompetitionAction(formData: FormData) {
       deadline: deadlineIso,
       rules: initialRules,
       stage: 'setup',
+      location_nickname: initialLocation.location_nickname,
+      location_address: initialLocation.location_address,
+      location_place_id: initialLocation.location_place_id,
+      location_lat: initialLocation.location_lat,
+      location_lng: initialLocation.location_lng,
     })
     .select('id')
     .single()
@@ -527,6 +560,183 @@ export async function updateCompetitionDetailsAction(formData: FormData) {
   revalidatePath(`/host/competitions/${competitionId}`)
   revalidatePath('/host')
   return { ok: true }
+}
+
+// ============================================================================
+// Issue #71: Competition Location (nickname + Google Places API (New) search)
+// ============================================================================
+
+export async function searchLocationAutocompleteAction(params: {
+  query: string
+  sessionToken?: string | null
+}): Promise<{
+  ok: boolean
+  suggestions?: PlaceAutocompleteSuggestion[]
+  error?: string
+}> {
+  await requireHostClient()
+
+  const apiKey = (process.env.GOOGLE_MAPS_API_KEY ?? '').trim()
+  if (!apiKey) {
+    return {
+      ok: false,
+      error:
+        'No Google Maps API key is configured. Set GOOGLE_MAPS_API_KEY in .env.local or Vercel Environment Variables.',
+    }
+  }
+
+  const req = buildGooglePlacesAutocompleteRequest({
+    query: params.query,
+    sessionToken: params.sessionToken,
+  })
+  if (!req) {
+    return { ok: true, suggestions: [] }
+  }
+
+  try {
+    const resp = await fetch(req.url, {
+      method: req.method,
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Goog-Api-Key': apiKey,
+        'X-Goog-FieldMask': req.fieldMask,
+      },
+      body: JSON.stringify(req.body),
+      cache: 'no-store',
+    })
+
+    if (!resp.ok) {
+      const errJson = (await resp.json().catch(() => null)) as {
+        error?: { message?: string }
+      } | null
+      return {
+        ok: false,
+        error:
+          errJson?.error?.message ??
+          `Google Places Autocomplete returned HTTP ${resp.status}.`,
+      }
+    }
+
+    const json = await resp.json()
+    return {
+      ok: true,
+      suggestions: parseGooglePlacesAutocompleteResponse(json),
+    }
+  } catch (err) {
+    return {
+      ok: false,
+      error: (err as Error).message || 'Could not reach Google Places API.',
+    }
+  }
+}
+
+export async function resolveLocationPlaceDetailsAction(params: {
+  placeId: string
+  sessionToken?: string | null
+}): Promise<{
+  ok: boolean
+  details?: ResolvedPlaceDetails
+  error?: string
+}> {
+  await requireHostClient()
+
+  const apiKey = (process.env.GOOGLE_MAPS_API_KEY ?? '').trim()
+  if (!apiKey) {
+    return {
+      ok: false,
+      error:
+        'No Google Maps API key is configured. Set GOOGLE_MAPS_API_KEY in .env.local or Vercel Environment Variables.',
+    }
+  }
+
+  const req = buildGooglePlaceDetailsRequest({
+    placeId: params.placeId,
+    sessionToken: params.sessionToken,
+  })
+  if (!req) {
+    return { ok: false, error: 'Missing Place ID.' }
+  }
+
+  try {
+    const resp = await fetch(req.url, {
+      method: req.method,
+      headers: {
+        'X-Goog-Api-Key': apiKey,
+        'X-Goog-FieldMask': req.fieldMask,
+      },
+      cache: 'no-store',
+    })
+
+    if (!resp.ok) {
+      const errJson = (await resp.json().catch(() => null)) as {
+        error?: { message?: string }
+      } | null
+      return {
+        ok: false,
+        error:
+          errJson?.error?.message ??
+          `Google Place Details returned HTTP ${resp.status}.`,
+      }
+    }
+
+    const json = await resp.json()
+    const details = parseGooglePlaceDetailsResponse(json)
+    if (!details) {
+      return {
+        ok: false,
+        error: 'Google Place Details returned an empty place record.',
+      }
+    }
+    return { ok: true, details }
+  } catch (err) {
+    return {
+      ok: false,
+      error: (err as Error).message || 'Could not reach Google Places API.',
+    }
+  }
+}
+
+export async function updateCompetitionLocationAction(params: {
+  competitionId: string
+  nickname?: string | null
+  address?: string | null
+  placeId?: string | null
+  lat?: number | string | null
+  lng?: number | string | null
+}) {
+  const supabase = await requireHostClient()
+  const competitionId = params.competitionId.trim()
+
+  if (!competitionId) {
+    return { ok: false, error: 'Missing Competition ID.' }
+  }
+
+  const normalized = normalizeCompetitionLocationInput({
+    nickname: params.nickname,
+    address: params.address,
+    placeId: params.placeId,
+    lat: params.lat,
+    lng: params.lng,
+  })
+
+  const { error } = await supabase
+    .from('competitions')
+    .update({
+      location_nickname: normalized.location_nickname,
+      location_address: normalized.location_address,
+      location_place_id: normalized.location_place_id,
+      location_lat: normalized.location_lat,
+      location_lng: normalized.location_lng,
+    })
+    .eq('id', competitionId)
+
+  if (error) {
+    return { ok: false, error: error.message }
+  }
+
+  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath('/host')
+  return { ok: true, location: normalized }
 }
 
 export async function updateCompetitionRulesAction(formData: FormData) {

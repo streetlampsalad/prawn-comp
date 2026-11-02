@@ -63,7 +63,7 @@ async function CompetitionDetailData({
     supabase
       .from('competitions')
       .select(
-        'id, name, year, deadline, rules, stage, welcome_banner_path, ai_judge_enabled, ai_judge_count_in_results, active_ai_verdict_id, ai_last_model_id, created_at'
+        'id, name, year, deadline, rules, stage, welcome_banner_path, ai_judge_enabled, ai_judge_count_in_results, active_ai_verdict_id, ai_last_model_id, location_nickname, location_address, location_place_id, location_lat, location_lng, created_at'
       )
       .eq('id', id)
       .single(),
