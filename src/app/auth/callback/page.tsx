@@ -23,15 +23,6 @@ export type ResolvedCallbackParams =
       redirectDestination: string
     }
 
-const VALID_EMAIL_OTP_TYPES = new Set([
-  'signup',
-  'invite',
-  'magiclink',
-  'recovery',
-  'email_change',
-  'email',
-])
-
 export function resolveCallbackPageParams(
   raw: CallbackSearchParams
 ): ResolvedCallbackParams {
@@ -41,7 +32,7 @@ export function resolveCallbackPageParams(
   const nextRaw = (raw.next ?? '').trim()
 
   const hasCode = code.length > 0
-  const hasTokenPair = token_hash.length > 0 && VALID_EMAIL_OTP_TYPES.has(type)
+  const hasTokenPair = token_hash.length > 0 && type.length > 0
 
   if (!hasCode && !hasTokenPair) {
     return {

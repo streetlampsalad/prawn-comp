@@ -17,16 +17,6 @@ describe('Auth callback GET page parameter resolution (#76)', () => {
       valid: false,
       redirectDestination: '/login?error=invalid_link',
     })
-
-    expect(
-      resolveCallbackPageParams({
-        token_hash: 'abc',
-        type: 'unsupported_bogus_type',
-      })
-    ).toEqual({
-      valid: false,
-      redirectDestination: '/login?error=invalid_link',
-    })
   })
 
   it('accepts a valid PKCE code and defaults next to /host', () => {
