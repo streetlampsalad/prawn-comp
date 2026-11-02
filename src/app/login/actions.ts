@@ -59,59 +59,9 @@ export async function requestMagicLink(
 
   return {
     status: 'sent',
-    message: `We've sent a 6-digit sign-in code and magic link to ${email}.`,
+    message: `We've sent a magic sign-in link to ${email}. Check your inbox and tap the link to enter the Host dashboard.`,
     submittedEmail: email,
   }
-}
-
-export async function verifyHostOtp(
-  _prevState: LoginActionState,
-  formData: FormData
-): Promise<LoginActionState> {
-  const rawEmail = formData.get('email')
-  const email = normalizeEmail(typeof rawEmail === 'string' ? rawEmail : '')
-  const rawToken = formData.get('token')
-  const token = typeof rawToken === 'string' ? rawToken.replace(/[\s-]+/g, '').trim() : ''
-
-  if (!email) {
-    return {
-      status: 'error',
-      message: 'Please enter your email address.',
-    }
-  }
-
-  if (!isHostEmail(email)) {
-    return {
-      status: 'error',
-      message: 'Access denied. Only registered Host emails can sign in.',
-      submittedEmail: email,
-    }
-  }
-
-  if (!token) {
-    return {
-      status: 'error',
-      message: 'Please enter the 6-digit sign-in code.',
-      submittedEmail: email,
-    }
-  }
-
-  const supabase = await createClient()
-  const { error } = await supabase.auth.verifyOtp({
-    email,
-    token,
-    type: 'email',
-  })
-
-  if (error) {
-    return {
-      status: 'error',
-      message: error.message,
-      submittedEmail: email,
-    }
-  }
-
-  redirect('/host')
 }
 
 export async function signOutHost(): Promise<void> {
