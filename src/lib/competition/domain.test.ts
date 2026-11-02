@@ -1507,3 +1507,108 @@ describe('Competition Location & Places API (New) helpers (Issue #71)', () => {
     })
   })
 })
+
+describe('Competition Moments validation, storage path, and ordering (Issue #74)', () => {
+  it('validates that a Moment has at least text or media, generates storage paths, and reorders Moments cleanly', async () => {
+    const {
+      validateCompetitionMomentInput,
+      generateCompetitionMomentStoragePath,
+      reorderCompetitionMoments,
+    } = await import('./domain')
+
+    // 1. Neither text nor media -> invalid
+    expect(
+      validateCompetitionMomentInput({
+        text: '   ',
+        mediaPath: null,
+        mediaKind: null,
+      })
+    ).toEqual({
+      valid: false,
+      error: 'A Moment must include a description, a photo/video, or both.',
+    })
+
+    // 2. Text only -> valid
+    expect(
+      validateCompetitionMomentInput({
+        text: '  Uncle Bob wore a giant foam prawn hat!  ',
+        mediaPath: null,
+        mediaKind: null,
+      })
+    ).toEqual({
+      valid: true,
+      normalizedText: 'Uncle Bob wore a giant foam prawn hat!',
+      mediaPath: null,
+      mediaKind: null,
+      mimeType: null,
+    })
+
+    // 3. Media only -> valid
+    expect(
+      validateCompetitionMomentInput({
+        text: '',
+        mediaPath: 'comp-1/moments/m1/clip.mp4',
+        mediaKind: 'video',
+        mimeType: 'video/mp4',
+      })
+    ).toEqual({
+      valid: true,
+      normalizedText: null,
+      mediaPath: 'comp-1/moments/m1/clip.mp4',
+      mediaKind: 'video',
+      mimeType: 'video/mp4',
+    })
+
+    // 4. Both text and media -> valid
+    expect(
+      validateCompetitionMomentInput({
+        text: 'Morning present handover chaos',
+        mediaPath: 'comp-1/moments/m1/photo.jpg',
+        mediaKind: 'photo',
+        mimeType: 'image/jpeg',
+      })
+    ).toEqual({
+      valid: true,
+      normalizedText: 'Morning present handover chaos',
+      mediaPath: 'comp-1/moments/m1/photo.jpg',
+      mediaKind: 'photo',
+      mimeType: 'image/jpeg',
+    })
+
+    // 5. Storage path generation
+    expect(
+      generateCompetitionMomentStoragePath({
+        competitionId: 'comp-2026',
+        momentId: 'mom-1',
+        mimeType: 'image/jpeg',
+        randomId: 'rnd123',
+      })
+    ).toBe('comp-2026/moments/mom-1/rnd123.jpg')
+
+    expect(
+      generateCompetitionMomentStoragePath({
+        competitionId: 'comp-2026',
+        momentId: 'mom-2',
+        mimeType: 'video/mp4',
+        randomId: 'rnd456',
+      })
+    ).toBe('comp-2026/moments/mom-2/rnd456.mp4')
+
+    // 6. Reorder helper
+    const items = [
+      { id: 'm1', sort_order: 0 },
+      { id: 'm2', sort_order: 1 },
+      { id: 'm3', sort_order: 2 },
+    ]
+    expect(reorderCompetitionMoments(items, 'm2', 'up')).toEqual([
+      { id: 'm2', sort_order: 0 },
+      { id: 'm1', sort_order: 1 },
+      { id: 'm3', sort_order: 2 },
+    ])
+    expect(reorderCompetitionMoments(items, 'm2', 'down')).toEqual([
+      { id: 'm1', sort_order: 0 },
+      { id: 'm3', sort_order: 1 },
+      { id: 'm2', sort_order: 2 },
+    ])
+  })
+})

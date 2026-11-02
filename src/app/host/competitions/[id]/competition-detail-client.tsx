@@ -14,6 +14,7 @@ import { useRouter } from 'next/navigation'
 import { PendingButton } from '@/components/pending-button'
 import { createClient } from '@/lib/supabase/client'
 import {
+  addCompetitionMomentAction,
   addCriterionAction,
   addJudgeAction,
   addPeelerPastWinAction,
@@ -22,10 +23,12 @@ import {
   closeCompetitionAction,
   createOrUpdateRevealAction,
   deleteCompetitionAction,
+  deleteCompetitionMomentAction,
   deleteCriterionAction,
   deleteJudgeAction,
   deletePrawnAction,
   deletePrawnMediaAction,
+  moveCompetitionMomentAction,
   moveCriterionAction,
   listAiJudgeModelsAction,
   recordPrawnMediaAction,
@@ -51,6 +54,7 @@ import {
   toggleHideCommentInRevealAction,
   updateCompetitionDetailsAction,
   updateCompetitionLocationAction,
+  updateCompetitionMomentAction,
   updateCompetitionRulesAction,
   updateCriterionAction,
   updatePrawnLabelAction,
@@ -67,6 +71,7 @@ import {
   evaluateStartJudgingChecklist,
   formatAiVerdictDuration,
   generateAnonymousStoragePath,
+  generateCompetitionMomentStoragePath,
   generateWelcomeBannerStoragePath,
   getAvailablePrawnLabels,
   resolveChampionPastWinStatus,
@@ -77,6 +82,8 @@ import {
   type AiVerdictComment,
   type AiVerdictScore,
   type Competition,
+  type CompetitionMoment,
+  type CompetitionMomentMediaKind,
   type Criterion,
   type Judge,
   type JudgeCapableModel,
@@ -185,6 +192,7 @@ export function CompetitionDetailClient({
   reveal = null,
   revealLines = [],
   revealClips = [],
+  moments = [],
   siteOrigin,
   geminiApiKeyConfigured = false,
 }: {
@@ -202,6 +210,7 @@ export function CompetitionDetailClient({
   reveal?: RevealRecord | null
   revealLines?: RevealLineRecord[]
   revealClips?: RevealClipRecord[]
+  moments?: CompetitionMoment[]
   siteOrigin: string
   geminiApiKeyConfigured?: boolean
 }) {
@@ -403,6 +412,204 @@ export function CompetitionDetailClient({
     setAddressQuery('')
     setAddressSuggestions([])
     setAddressSearchError(null)
+  }
+
+  // Issue #74: Moments of the Day state & handlers (usable in Setup, Judging, or Closed)
+  const [addingMoment, setAddingMoment] = useState(false)
+  const [newMomentText, setNewMomentText] = useState('')
+  const [editingMomentId, setEditingMomentId] = useState<string | null>(null)
+  const [editMomentText, setEditMomentText] = useState('')
+  const [editMomentRemoveMedia, setEditMomentRemoveMedia] = useState(false)
+  const [savingMomentEdit, setSavingMomentEdit] = useState(false)
+
+  async function uploadMomentMediaFile(
+    momentId: string,
+    file: File
+  ): Promise<{
+    mediaPath: string
+    mediaKind: CompetitionMomentMediaKind
+    mimeType: string
+  }> {
+    const isVideo = file.type.startsWith('video/')
+    const isPhoto = file.type.startsWith('image/')
+    if (!isVideo && !isPhoto) {
+      throw new Error(
+        `Unsupported file type (${file.type || 'unknown'}). Please upload a photo or video.`
+      )
+    }
+    if (isVideo && file.size > MAX_VIDEO_BYTES) {
+      const mb = (file.size / (1024 * 1024)).toFixed(1)
+      throw new Error(
+        `Video "${file.name}" is ${mb} MB, which exceeds the 50 MB video limit.`
+      )
+    }
+
+    let uploadBlob: Blob = file
+    let mimeType = file.type
+    if (isPhoto) {
+      const processed = await sanitizeAndShrinkPhoto(file)
+      uploadBlob = processed.blob
+      mimeType = processed.mimeType
+    }
+
+    const storagePath = generateCompetitionMomentStoragePath({
+      competitionId: competition.id,
+      momentId,
+      mimeType,
+      randomId: crypto.randomUUID(),
+    })
+
+    const supabase = createClient()
+    const { error: storageErr } = await supabase.storage
+      .from('competition-moments')
+      .upload(storagePath, uploadBlob, {
+        contentType: mimeType,
+        upsert: false,
+      })
+
+    if (storageErr) {
+      throw new Error(storageErr.message)
+    }
+
+    return {
+      mediaPath: storagePath,
+      mediaKind: isPhoto ? 'photo' : 'video',
+      mimeType,
+    }
+  }
+
+  async function handleAddMoment(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    if (addingMoment) return
+    setBannerError(null)
+    setBannerSuccess(null)
+
+    const form = e.currentTarget
+    const fileInput = form.elements.namedItem(
+      'moment_file'
+    ) as HTMLInputElement | null
+    const file = fileInput?.files?.[0] ?? null
+    const trimmedText = newMomentText.trim()
+
+    if (!trimmedText && !file) {
+      setBannerError(
+        'Each Moment needs a description, a photo/video, or both.'
+      )
+      return
+    }
+
+    setAddingMoment(true)
+    try {
+      const momentId = crypto.randomUUID()
+      let mediaPath: string | null = null
+      let mediaKind: CompetitionMomentMediaKind | null = null
+      let mimeType: string | null = null
+
+      if (file) {
+        const uploaded = await uploadMomentMediaFile(momentId, file)
+        mediaPath = uploaded.mediaPath
+        mediaKind = uploaded.mediaKind
+        mimeType = uploaded.mimeType
+      }
+
+      const res = await addCompetitionMomentAction({
+        id: momentId,
+        competitionId: competition.id,
+        text: trimmedText || null,
+        mediaPath,
+        mediaKind,
+        mimeType,
+      })
+
+      if (!res.ok) {
+        throw new Error(res.error ?? 'Failed to add Moment.')
+      }
+
+      setNewMomentText('')
+      form.reset()
+      setBannerSuccess('📸 Moment added to this competition.')
+      router.refresh()
+    } catch (err) {
+      setBannerError((err as Error).message)
+    } finally {
+      setAddingMoment(false)
+    }
+  }
+
+  function startEditingMoment(moment: CompetitionMoment) {
+    setEditingMomentId(moment.id)
+    setEditMomentText(moment.text ?? '')
+    setEditMomentRemoveMedia(false)
+  }
+
+  async function handleSaveMomentEdit(
+    e: React.FormEvent<HTMLFormElement>,
+    moment: CompetitionMoment
+  ) {
+    e.preventDefault()
+    if (savingMomentEdit) return
+    setBannerError(null)
+    setBannerSuccess(null)
+
+    const form = e.currentTarget
+    const fileInput = form.elements.namedItem(
+      'edit_moment_file'
+    ) as HTMLInputElement | null
+    const file = fileInput?.files?.[0] ?? null
+    const trimmedText = editMomentText.trim()
+
+    const willHaveMedia = Boolean(
+      file || (moment.media_path && !editMomentRemoveMedia)
+    )
+    if (!trimmedText && !willHaveMedia) {
+      setBannerError(
+        'Each Moment needs a description, a photo/video, or both.'
+      )
+      return
+    }
+
+    setSavingMomentEdit(true)
+    try {
+      let mediaPath: string | null = editMomentRemoveMedia
+        ? null
+        : moment.media_path
+      let mediaKind: CompetitionMomentMediaKind | null = editMomentRemoveMedia
+        ? null
+        : moment.media_kind
+      let mimeType: string | null = editMomentRemoveMedia
+        ? null
+        : moment.mime_type
+
+      if (file) {
+        const uploaded = await uploadMomentMediaFile(moment.id, file)
+        mediaPath = uploaded.mediaPath
+        mediaKind = uploaded.mediaKind
+        mimeType = uploaded.mimeType
+      }
+
+      const res = await updateCompetitionMomentAction({
+        id: moment.id,
+        competitionId: competition.id,
+        text: trimmedText || null,
+        mediaPath,
+        mediaKind,
+        mimeType,
+      })
+
+      if (!res.ok) {
+        throw new Error(res.error ?? 'Failed to update Moment.')
+      }
+
+      setEditingMomentId(null)
+      setEditMomentText('')
+      setEditMomentRemoveMedia(false)
+      setBannerSuccess('📸 Moment updated.')
+      router.refresh()
+    } catch (err) {
+      setBannerError((err as Error).message)
+    } finally {
+      setSavingMomentEdit(false)
+    }
   }
 
   // Issues #34, #35, #36: Active & running AI Verdict state
@@ -1350,6 +1557,306 @@ export function CompetitionDetailClient({
               </PendingButton>
             </div>
           </form>
+        </div>
+
+        {/* Optional Moments of the Day (Issue #74 — manageable in any stage; never flags Reveal out of date) */}
+        <div className="mt-5 border-t border-slate-100 pt-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">
+                📸 Moments of the Day (optional)
+              </h2>
+              <p className="text-xs text-slate-600">
+                Add competition-day stories, inside jokes, photos, or videos (e.g. a funny outfit or something that happened handing out presents). Shown in the Reveal right after the Intro and referenced by the announcer without spoiling any Prawn before its Unmask.
+              </p>
+            </div>
+            <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-semibold text-amber-900">
+              {moments.length} {moments.length === 1 ? 'Moment' : 'Moments'}
+            </span>
+          </div>
+
+          <form
+            onSubmit={handleAddMoment}
+            className="mt-3 space-y-2.5 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-3"
+          >
+            <div>
+              <label
+                htmlFor="new-moment-text"
+                className="block text-xs font-semibold text-slate-700"
+              >
+                Moment Description (optional if uploading a photo/video)
+              </label>
+              <textarea
+                id="new-moment-text"
+                rows={2}
+                value={newMomentText}
+                onChange={(e) => setNewMomentText(e.target.value)}
+                placeholder="e.g. Uncle Bob turned up in a full prawn costume during present handover…"
+                className="mt-1 block w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-amber-600 focus:outline-none"
+              />
+            </div>
+
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0 flex-1">
+                <label
+                  htmlFor="new-moment-file"
+                  className="sr-only"
+                >
+                  Optional Moment photo or video
+                </label>
+                <input
+                  id="new-moment-file"
+                  type="file"
+                  name="moment_file"
+                  accept="image/*,video/mp4,video/quicktime,video/webm"
+                  aria-label="Upload Moment photo or video"
+                  className="block w-full text-xs text-slate-700 file:mr-2 file:rounded-lg file:border-0 file:bg-amber-100 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-amber-900"
+                />
+              </div>
+
+              <PendingButton
+                type="submit"
+                pending={addingMoment}
+                disabled={addingMoment || isPending}
+                pendingLabel="Adding Moment…"
+                className="shrink-0 rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+              >
+                + Add Moment
+              </PendingButton>
+            </div>
+          </form>
+
+          {moments.length > 0 ? (
+            <ul className="mt-3 space-y-2.5">
+              {moments.map((moment, idx) => {
+                const isEditingThis = editingMomentId === moment.id
+                const isFirst = idx === 0
+                const isLast = idx === moments.length - 1
+
+                return (
+                  <li
+                    key={moment.id}
+                    className="rounded-xl border border-slate-200 bg-white p-3 text-xs"
+                  >
+                    {isEditingThis ? (
+                      <form
+                        onSubmit={(e) => void handleSaveMomentEdit(e, moment)}
+                        className="space-y-2.5"
+                      >
+                        <div>
+                          <label
+                            htmlFor={`edit-moment-text-${moment.id}`}
+                            className="block text-xs font-semibold text-slate-700"
+                          >
+                            Edit Moment Description
+                          </label>
+                          <textarea
+                            id={`edit-moment-text-${moment.id}`}
+                            rows={2}
+                            value={editMomentText}
+                            onChange={(e) => setEditMomentText(e.target.value)}
+                            placeholder="Describe what happened…"
+                            className="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-amber-600 focus:outline-none"
+                          />
+                        </div>
+
+                        {moment.media_path && !editMomentRemoveMedia ? (
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5">
+                            <span className="text-[11px] font-medium text-slate-700">
+                              Current media attached ({moment.media_kind ?? 'file'})
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setEditMomentRemoveMedia(true)}
+                              className="text-[11px] font-semibold text-rose-700 hover:underline"
+                            >
+                              Remove current media
+                            </button>
+                          </div>
+                        ) : moment.media_path && editMomentRemoveMedia ? (
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5">
+                            <span className="text-[11px] font-medium text-rose-800">
+                              Current media will be removed on save.
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setEditMomentRemoveMedia(false)}
+                              className="text-[11px] font-semibold text-slate-700 hover:underline"
+                            >
+                              Undo
+                            </button>
+                          </div>
+                        ) : null}
+
+                        <div>
+                          <label
+                            htmlFor={`edit-moment-file-${moment.id}`}
+                            className="block text-[11px] font-semibold text-slate-600"
+                          >
+                            {moment.media_path && !editMomentRemoveMedia
+                              ? 'Replace photo/video (optional)'
+                              : 'Attach photo/video (optional)'}
+                          </label>
+                          <input
+                            id={`edit-moment-file-${moment.id}`}
+                            type="file"
+                            name="edit_moment_file"
+                            accept="image/*,video/mp4,video/quicktime,video/webm"
+                            className="mt-1 block w-full text-xs text-slate-700 file:mr-2 file:rounded-lg file:border-0 file:bg-amber-100 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-amber-900"
+                          />
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            disabled={savingMomentEdit}
+                            onClick={() => {
+                              setEditingMomentId(null)
+                              setEditMomentText('')
+                              setEditMomentRemoveMedia(false)
+                            }}
+                            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                          >
+                            Cancel
+                          </button>
+                          <PendingButton
+                            type="submit"
+                            pending={savingMomentEdit}
+                            disabled={savingMomentEdit || isPending}
+                            pendingLabel="Saving…"
+                            className="rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-60"
+                          >
+                            Save Moment
+                          </PendingButton>
+                        </div>
+                      </form>
+                    ) : (
+                      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                        <div className="flex min-w-0 flex-1 flex-col gap-2.5 sm:flex-row sm:items-start">
+                          {moment.signed_url && moment.media_kind === 'photo' ? (
+                            <div className="h-20 w-28 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-slate-950">
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img
+                                src={moment.signed_url}
+                                alt={moment.text || `Moment ${idx + 1}`}
+                                className="h-full w-full object-cover"
+                              />
+                            </div>
+                          ) : moment.signed_url && moment.media_kind === 'video' ? (
+                            <div className="w-40 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-slate-950">
+                              <video
+                                src={moment.signed_url}
+                                controls
+                                preload="metadata"
+                                className="max-h-24 w-full object-contain"
+                              />
+                            </div>
+                          ) : null}
+
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700">
+                                #{idx + 1}
+                              </span>
+                              {moment.media_kind ? (
+                                <span className="rounded-md bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-900">
+                                  {moment.media_kind === 'photo' ? '📷 Photo' : '🎬 Video'}
+                                </span>
+                              ) : null}
+                            </div>
+                            {moment.text ? (
+                              <p className="mt-1 whitespace-pre-wrap text-xs text-slate-800">
+                                {moment.text}
+                              </p>
+                            ) : (
+                              <p className="mt-1 italic text-slate-400">
+                                Media-only Moment (no text caption)
+                              </p>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                          <PendingButton
+                            type="button"
+                            pending={isActionPending(`move-moment-up:${moment.id}`)}
+                            disabled={isFirst || isPending}
+                            pendingLabel="…"
+                            aria-label={`Move Moment ${idx + 1} up`}
+                            onClick={() =>
+                              runAction(
+                                `move-moment-up:${moment.id}`,
+                                () =>
+                                  moveCompetitionMomentAction({
+                                    id: moment.id,
+                                    competitionId: competition.id,
+                                    direction: 'up',
+                                  }),
+                                'Moment order updated.'
+                              )
+                            }
+                            className="rounded-lg border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                          >
+                            ↑
+                          </PendingButton>
+                          <PendingButton
+                            type="button"
+                            pending={isActionPending(`move-moment-down:${moment.id}`)}
+                            disabled={isLast || isPending}
+                            pendingLabel="…"
+                            aria-label={`Move Moment ${idx + 1} down`}
+                            onClick={() =>
+                              runAction(
+                                `move-moment-down:${moment.id}`,
+                                () =>
+                                  moveCompetitionMomentAction({
+                                    id: moment.id,
+                                    competitionId: competition.id,
+                                    direction: 'down',
+                                  }),
+                                'Moment order updated.'
+                              )
+                            }
+                            className="rounded-lg border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                          >
+                            ↓
+                          </PendingButton>
+                          <button
+                            type="button"
+                            disabled={isPending}
+                            onClick={() => startEditingMoment(moment)}
+                            className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                          >
+                            Edit
+                          </button>
+                          <PendingButton
+                            type="button"
+                            pending={isActionPending(`delete-moment:${moment.id}`)}
+                            disabled={isPending}
+                            pendingLabel="Deleting…"
+                            onClick={() =>
+                              runAction(
+                                `delete-moment:${moment.id}`,
+                                () =>
+                                  deleteCompetitionMomentAction({
+                                    id: moment.id,
+                                    competitionId: competition.id,
+                                  }),
+                                'Moment deleted.'
+                              )
+                            }
+                            className="rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                          >
+                            Delete
+                          </PendingButton>
+                        </div>
+                      </div>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
+          ) : null}
         </div>
 
         {/* Optional Welcome Banner (Issue #27 — editable in every stage) */}

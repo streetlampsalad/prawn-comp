@@ -13,6 +13,7 @@ import {
   type AiVerdictComment,
   type AiVerdictScore,
   type Competition,
+  type CompetitionMoment,
   type Criterion,
   type Judge,
   type Peeler,
@@ -59,6 +60,7 @@ async function CompetitionDetailData({
     { data: revealData },
     { data: revealLinesData },
     { data: revealClipsData },
+    { data: momentsData },
   ] = await Promise.all([
     supabase
       .from('competitions')
@@ -142,6 +144,14 @@ async function CompetitionDetailData({
       )
       .eq('competition_id', id)
       .order('place', { ascending: false }),
+    supabase
+      .from('competition_moments')
+      .select(
+        'id, competition_id, sort_order, text, media_path, media_kind, mime_type, created_at, updated_at'
+      )
+      .eq('competition_id', id)
+      .order('sort_order', { ascending: true })
+      .order('created_at', { ascending: true }),
   ])
 
   if (!compData) {
@@ -206,6 +216,26 @@ async function CompetitionDetailData({
       : null,
   }))
 
+  const rawMoments = (momentsData ?? []) as CompetitionMoment[]
+  const momentPathsToSign = rawMoments
+    .map((m) => m.media_path)
+    .filter((p): p is string => Boolean(p))
+  const momentSignedUrlByPath = new Map<string, string>()
+  if (momentPathsToSign.length > 0) {
+    const { data: signedMomentList } = await supabase.storage
+      .from('competition-moments')
+      .createSignedUrls(momentPathsToSign, 60 * 60 * 6)
+    for (const item of signedMomentList ?? []) {
+      if (item.path && item.signedUrl) {
+        momentSignedUrlByPath.set(item.path, item.signedUrl)
+      }
+    }
+  }
+  const moments: CompetitionMoment[] = rawMoments.map((m) => ({
+    ...m,
+    signed_url: m.media_path ? momentSignedUrlByPath.get(m.media_path) ?? null : null,
+  }))
+
   return (
     <CompetitionDetailClient
       competition={competitionWithBanner}
@@ -222,6 +252,7 @@ async function CompetitionDetailData({
       reveal={(revealData ?? null) as RevealRecord | null}
       revealLines={(revealLinesData ?? []) as RevealLineRecord[]}
       revealClips={(revealClipsData ?? []) as RevealClipRecord[]}
+      moments={moments}
       siteOrigin={siteOrigin}
       geminiApiKeyConfigured={hasGeminiApiKey()}
     />

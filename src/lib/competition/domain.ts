@@ -1912,3 +1912,104 @@ export function parseGooglePlaceDetailsResponse(
     lng,
   }
 }
+
+// ============================================================================
+// Issue #74: Competition Moments (optional day-of context notes & photos/videos)
+// ============================================================================
+
+export type CompetitionMomentMediaKind = 'photo' | 'video'
+
+export interface CompetitionMoment {
+  id: string
+  competition_id: string
+  sort_order: number
+  text: string | null
+  media_path: string | null
+  media_kind: CompetitionMomentMediaKind | null
+  mime_type: string | null
+  signed_url?: string | null
+  created_at?: string
+  updated_at?: string
+}
+
+export function validateCompetitionMomentInput(params: {
+  text?: string | null
+  mediaPath?: string | null
+  mediaKind?: CompetitionMomentMediaKind | string | null
+  mimeType?: string | null
+}):
+  | {
+      valid: true
+      normalizedText: string | null
+      mediaPath: string | null
+      mediaKind: CompetitionMomentMediaKind | null
+      mimeType: string | null
+    }
+  | {
+      valid: false
+      error: string
+    } {
+  const normalizedText = params.text?.trim() ? params.text.trim() : null
+  const mediaPath = params.mediaPath?.trim() ? params.mediaPath.trim() : null
+  const rawKind = params.mediaKind?.trim() || null
+  const mediaKind: CompetitionMomentMediaKind | null =
+    mediaPath && (rawKind === 'photo' || rawKind === 'video')
+      ? rawKind
+      : mediaPath
+        ? 'photo'
+        : null
+  const mimeType =
+    mediaPath && params.mimeType?.trim() ? params.mimeType.trim() : null
+
+  if (!normalizedText && !mediaPath) {
+    return {
+      valid: false,
+      error: 'A Moment must include a description, a photo/video, or both.',
+    }
+  }
+
+  return {
+    valid: true,
+    normalizedText,
+    mediaPath,
+    mediaKind,
+    mimeType,
+  }
+}
+
+export function generateCompetitionMomentStoragePath(params: {
+  competitionId: string
+  momentId: string
+  mimeType: string
+  randomId: string
+}): string {
+  const mime = params.mimeType.toLowerCase()
+  let ext = 'bin'
+  if (mime.includes('jpeg') || mime.includes('jpg')) ext = 'jpg'
+  else if (mime.includes('png')) ext = 'png'
+  else if (mime.includes('webp')) ext = 'webp'
+  else if (mime.includes('mp4')) ext = 'mp4'
+  else if (mime.includes('quicktime') || mime.includes('mov')) ext = 'mov'
+  else if (mime.includes('webm')) ext = 'webm'
+
+  return `${params.competitionId}/moments/${params.momentId}/${params.randomId}.${ext}`
+}
+
+export function reorderCompetitionMoments<
+  T extends { id: string; sort_order: number },
+>(items: readonly T[], momentId: string, direction: 'up' | 'down'): T[] {
+  const sorted = [...items].sort((a, b) => a.sort_order - b.sort_order)
+  const index = sorted.findIndex((item) => item.id === momentId)
+  if (index === -1) return sorted.map((item, idx) => ({ ...item, sort_order: idx }))
+
+  const targetIndex = direction === 'up' ? index - 1 : index + 1
+  if (targetIndex < 0 || targetIndex >= sorted.length) {
+    return sorted.map((item, idx) => ({ ...item, sort_order: idx }))
+  }
+
+  const copy = [...sorted]
+  const [moved] = copy.splice(index, 1)
+  copy.splice(targetIndex, 0, moved)
+  return copy.map((item, idx) => ({ ...item, sort_order: idx }))
+}
+
