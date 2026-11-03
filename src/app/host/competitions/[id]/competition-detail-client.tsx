@@ -2283,7 +2283,7 @@ export function CompetitionDetailClient({
                             <span className="rounded-md bg-amber-50 px-2 py-0.5 font-bold text-amber-900">
                               AI Total:{' '}
                               {aiJudgeTotal !== null
-                                ? aiJudgeTotal.toFixed(2)
+                                ? aiJudgeTotal.toFixed(0)
                                 : '—'}
                             </span>
                           </div>
@@ -2513,7 +2513,7 @@ export function CompetitionDetailClient({
                                             <span className="font-bold text-amber-900">
                                               Total:{' '}
                                               {pTotal !== null
-                                                ? pTotal.toFixed(2)
+                                                ? pTotal.toFixed(0)
                                                 : '—'}
                                             </span>
                                           </div>
@@ -3061,8 +3061,8 @@ export function CompetitionDetailClient({
                             >
                               {row.finalScore !== null
                                 ? isDq
-                                  ? `${row.finalScore.toFixed(2)} (DQ)`
-                                  : row.finalScore.toFixed(2)
+                                  ? `${row.finalScore.toFixed(0)} (DQ)`
+                                  : row.finalScore.toFixed(0)
                                 : '—'}
                             </td>
                             <td className="px-2.5 py-2.5 text-right font-semibold text-slate-800 sm:px-3">
@@ -3151,7 +3151,7 @@ export function CompetitionDetailClient({
                                               <span className="rounded-lg bg-amber-50 px-2.5 py-1 font-bold text-amber-900">
                                                 Judge Total:{' '}
                                                 {judgeTotal !== null
-                                                  ? judgeTotal.toFixed(2)
+                                                  ? judgeTotal.toFixed(0)
                                                   : '—'}
                                               </span>
                                             </div>
@@ -3268,7 +3268,7 @@ export function CompetitionDetailClient({
                                         <span className="rounded-lg bg-white px-2.5 py-1 font-bold text-amber-900">
                                           AI Judge Total:{' '}
                                           {prawnAiTotal !== null
-                                            ? prawnAiTotal.toFixed(2)
+                                            ? prawnAiTotal.toFixed(0)
                                             : '—'}
                                         </span>
                                       </div>

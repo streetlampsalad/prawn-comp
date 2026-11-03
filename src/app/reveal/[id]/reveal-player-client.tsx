@@ -200,7 +200,7 @@ function CountUpScore({
   }, [target, beatKey])
 
   if (target === null) return <span>—</span>
-  return <span>{displayValue.toFixed(2)}</span>
+  return <span>{displayValue.toFixed(0)}</span>
 }
 
 function ConfettiShower() {
@@ -1261,7 +1261,7 @@ export function RevealPlayerClient({
                           <div className="text-right">
                             <p className="text-xs text-rose-300">Raw Score</p>
                             <p className="text-xl font-bold text-rose-200">
-                              {dq.finalScore.toFixed(2)} (DQ)
+                              {dq.finalScore.toFixed(0)} (DQ)
                             </p>
                           </div>
                         ) : null}
@@ -1320,7 +1320,7 @@ export function RevealPlayerClient({
                     <p className="mt-2 text-lg font-semibold text-amber-200">
                       Prawn {currentBeat.segment.winner.prawnLabel}
                       {currentBeat.segment.winner.finalScore !== null
-                        ? ` · Final Score ${currentBeat.segment.winner.finalScore.toFixed(2)}`
+                        ? ` · Final Score ${currentBeat.segment.winner.finalScore.toFixed(0)}`
                         : ''}
                     </p>
                     {currentBeat.segment.winner.pastWinFlair.badgeText ? (
@@ -1441,7 +1441,7 @@ export function RevealPlayerClient({
                           </td>
                           <td className="px-4 py-3 text-right font-mono font-bold text-amber-300">
                             {r.finalScore !== null
-                              ? r.finalScore.toFixed(2)
+                              ? r.finalScore.toFixed(0)
                               : '—'}
                           </td>
                           <td className="px-4 py-3 text-right">
@@ -2573,7 +2573,7 @@ function PlaceBeatView({
                   {jt.isAiJudge ? '🤖 Robo-Prawn' : jt.judgeName}
                 </p>
                 <p className="mt-1 font-mono text-2xl font-bold text-amber-300">
-                  {jt.total !== null ? jt.total.toFixed(2) : '—'}
+                  {jt.total !== null ? jt.total.toFixed(0) : '—'}
                 </p>
                 {jt.isTopPick ? (
                   <span className="mt-1 inline-block rounded-full bg-emerald-500/25 px-2.5 py-0.5 text-[10px] font-bold text-emerald-200">
@@ -2645,7 +2645,7 @@ function PlaceBeatView({
                   </h3>
                   {placeBeat.finalScore !== null ? (
                     <p className="text-base font-semibold text-amber-200 sm:text-lg">
-                      Final Score {placeBeat.finalScore.toFixed(2)}
+                      Final Score {placeBeat.finalScore.toFixed(0)}
                     </p>
                   ) : null}
                   {placeBeat.pastWinFlair.badgeText ? (

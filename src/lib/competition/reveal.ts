@@ -754,7 +754,7 @@ export function buildRevealPlan(params: {
       }),
       defaultText:
         row.finalScore !== null
-          ? `Our ${ordinalPlace}-place Mystery Prawn locks in a Final Score of ${row.finalScore.toFixed(2)}${row.settledByTiebreak ? ' — decided by a dramatic Host Tie-break!' : '!'}`
+          ? `Our ${ordinalPlace}-place Mystery Prawn locks in a Final Score of ${row.finalScore.toFixed(0)}${row.settledByTiebreak ? ' — decided by a dramatic Host Tie-break!' : '!'}`
           : `Scores are in for our ${ordinalPlace}-place Mystery Prawn!`,
       judgeTotals: judgeTotalsList,
       finalScore: row.finalScore,
@@ -1234,7 +1234,7 @@ export function buildRevealScriptPrompt(params: {
       const dqLines = seg.disqualifiedPrawns
         .map(
           (d) =>
-            `Prawn ${d.label} (Peeled by ${d.peelerName}, raw score ${d.finalScore !== null ? d.finalScore.toFixed(2) : 'N/A'} — DISQUALIFIED)`
+            `Prawn ${d.label} (Peeled by ${d.peelerName}, raw score ${d.finalScore !== null ? d.finalScore.toFixed(0) : 'N/A'} — DISQUALIFIED)`
         )
         .join('; ')
       sections.push(`\n=== HALL OF SHAME (Disqualified) ===\n${dqLines}`)
@@ -1247,7 +1247,7 @@ export function buildRevealScriptPrompt(params: {
           `\n--- ${pl.ordinalPlace} Place (PRE-UNMASK BEATS [teaser, judgeComment, roboComment, scores]: call it "this prawn" or "our ${pl.ordinalPlace}-place Mystery Prawn" — DO NOT mention letter or Peeler! UNMASK BEAT [place-${pl.place}/unmask]: reveal Prawn ${pl.prawnLabel} peeled by ${pl.peelerName}) ---`
         )
         sections.push(
-          `Final Score: ${pl.finalScore !== null ? pl.finalScore.toFixed(2) : 'N/A'} | Top Picks: ${pl.topPickCount} | Decided by Host Tie-break: ${pl.settledByTiebreak ? 'YES' : 'NO'} | Past Win Flair: ${pl.pastWinFlair.badgeText ?? 'None'}`
+          `Final Score: ${pl.finalScore !== null ? pl.finalScore.toFixed(0) : 'N/A'} | Top Picks: ${pl.topPickCount} | Decided by Host Tie-break: ${pl.settledByTiebreak ? 'YES' : 'NO'} | Past Win Flair: ${pl.pastWinFlair.badgeText ?? 'None'}`
         )
         for (const b of pl.beats) {
           if (b.kind === 'judgeComment') {
@@ -1262,7 +1262,7 @@ export function buildRevealScriptPrompt(params: {
             const totalsStr = b.judgeTotals
               .map(
                 (jt) =>
-                  `${jt.judgeName}: ${jt.total !== null ? jt.total.toFixed(2) : '—'}${jt.isTopPick ? ' (★ Top Pick)' : ''}`
+                  `${jt.judgeName}: ${jt.total !== null ? jt.total.toFixed(0) : '—'}${jt.isTopPick ? ' (★ Top Pick)' : ''}`
               )
               .join(', ')
             sections.push(`  - Judge Totals [${b.beatKey}]: ${totalsStr}`)
@@ -1272,7 +1272,7 @@ export function buildRevealScriptPrompt(params: {
     } else if (seg.kind === 'finale') {
       if (seg.winner) {
         sections.push(
-          `\n=== FINALE ===\nChampion: ${seg.winner.peelerName} (Prawn ${seg.winner.prawnLabel}, Final Score ${seg.winner.finalScore !== null ? seg.winner.finalScore.toFixed(2) : 'N/A'}, Past Wins: ${seg.winner.pastWinFlair.badgeText ?? 'First-time Champion'})`
+          `\n=== FINALE ===\nChampion: ${seg.winner.peelerName} (Prawn ${seg.winner.prawnLabel}, Final Score ${seg.winner.finalScore !== null ? seg.winner.finalScore.toFixed(0) : 'N/A'}, Past Wins: ${seg.winner.pastWinFlair.badgeText ?? 'First-time Champion'})`
         )
       }
     }
