@@ -43,6 +43,7 @@ import {
   type ClassifiedGeminiError,
   type GeminiErrorCategory,
 } from './errors'
+import { runInteractionWithRetry } from './interaction-retry'
 import { createKeyedAsyncCache, pickReusableGeminiFileHandle } from './file-cache'
 import {
   HISTORICAL_YEAR_SCHEMES,
@@ -619,113 +620,72 @@ export async function runVerdictGenerationJob(params: {
     }
 
     // Retry loop (Issues #45, #47): reuses uploaded inputParts without re-uploading media
-    for (let attempt = 1; ; attempt++) {
-      await supabase
-        .from('ai_verdicts')
-        .update({ attempt_count: attempt })
-        .eq('id', verdictId)
-
-      let interaction: Awaited<ReturnType<typeof ai.interactions.create>>
-      try {
-        interaction = await ai.interactions.create(baseInteractionRequest)
-
-        if (interaction.id) {
-          await supabase
-            .from('ai_verdicts')
-            .update({ gemini_interaction_id: interaction.id, attempt_count: attempt })
-            .eq('id', verdictId)
-        }
-
-        // Poll background interaction until terminal status or retryBudgetCutoffMs (Issue #47)
-        while (
-          interaction.id &&
-          (interaction.status === 'in_progress' || interaction.status === 'queued') &&
-          Date.now() - runStartedAt < retryBudgetCutoffMs
-        ) {
-          await new Promise((r) => setTimeout(r, 2000))
-          interaction = await ai.interactions.get(interaction.id)
-        }
-      } catch (attemptErr) {
-        const classified = classifyGeminiError(attemptErr)
-        const decision = evaluateGeminiRetryPolicy({
-          category: classified.category,
-          attemptNumber: attempt,
-        })
-        if (
-          decision.shouldRetry &&
-          Date.now() - runStartedAt + decision.delayMs < retryBudgetCutoffMs
-        ) {
-          await supabase
-            .from('ai_verdicts')
-            .update({ gemini_interaction_id: null })
-            .eq('id', verdictId)
-          await new Promise((r) => setTimeout(r, decision.delayMs))
-          continue
-        }
-        throw attemptErr
-      }
-
-      if (interaction.status === 'completed') {
-        const outputText = interaction.output_text ?? ''
-        const tokensUsed = interaction.usage?.total_tokens ?? null
-        await finalizeVerdictFromOutput({
-          supabase,
-          verdictId,
-          competitionId,
-          outputText,
-          tokensUsed,
-        })
-        for (const name of uploadedFileNames) {
-          await ai.files.delete({ name }).catch(() => undefined)
-        }
-        return
-      }
-
-      if (
-        interaction.status === 'failed' ||
-        interaction.status === 'cancelled' ||
-        interaction.status === 'incomplete'
-      ) {
-        const classified = classifyGeminiError(interaction)
-        const decision = evaluateGeminiRetryPolicy({
-          category: classified.category,
-          attemptNumber: attempt,
-        })
-        if (
-          decision.shouldRetry &&
-          Date.now() - runStartedAt + decision.delayMs < retryBudgetCutoffMs
-        ) {
-          await supabase
-            .from('ai_verdicts')
-            .update({ gemini_interaction_id: null })
-            .eq('id', verdictId)
-          await new Promise((r) => setTimeout(r, decision.delayMs))
-          continue
-        }
-
-        const errDetail =
-          interaction.errors?.[0]?.message ??
-          `Gemini interaction ended with status "${interaction.status}".`
+    const outcome = await runInteractionWithRetry({
+      startedAt: runStartedAt,
+      budgetMs: retryBudgetCutoffMs,
+      pollIntervalMs: 2000,
+      startAttempt: async (attempt) => {
         await supabase
           .from('ai_verdicts')
-          .update({
-            status: 'failed',
-            finished_at: new Date().toISOString(),
-            error_message: formatGeminiErrorPlainly(interaction),
-            raw_error_code: classified.rawCode,
-            raw_error_status: classified.rawStatus,
-            raw_error_message: errDetail,
-          })
+          .update({ attempt_count: attempt })
           .eq('id', verdictId)
-        for (const name of uploadedFileNames) {
-          await ai.files.delete({ name }).catch(() => undefined)
+        const created = await ai.interactions.create(baseInteractionRequest)
+        if (created.id) {
+          await supabase
+            .from('ai_verdicts')
+            .update({ gemini_interaction_id: created.id, attempt_count: attempt })
+            .eq('id', verdictId)
         }
-        return
-      }
+        return created
+      },
+      poll: (interactionId) => ai.interactions.get(interactionId),
+      onRetry: async () => {
+        await supabase
+          .from('ai_verdicts')
+          .update({ gemini_interaction_id: null })
+          .eq('id', verdictId)
+      },
+    })
 
-      // Otherwise still in_progress after retryBudgetCutoffMs: refreshVerdict() will continue polling
+    if (outcome.kind === 'completed') {
+      const { interaction } = outcome
+      await finalizeVerdictFromOutput({
+        supabase,
+        verdictId,
+        competitionId,
+        outputText: interaction.output_text ?? '',
+        tokensUsed: interaction.usage?.total_tokens ?? null,
+      })
+      for (const name of uploadedFileNames) {
+        await ai.files.delete({ name }).catch(() => undefined)
+      }
       return
     }
+
+    if (outcome.kind === 'failed') {
+      const { interaction, classified } = outcome
+      const errDetail =
+        interaction.errors?.[0]?.message ??
+        `Gemini interaction ended with status "${interaction.status}".`
+      await supabase
+        .from('ai_verdicts')
+        .update({
+          status: 'failed',
+          finished_at: new Date().toISOString(),
+          error_message: formatGeminiErrorPlainly(interaction),
+          raw_error_code: classified.rawCode,
+          raw_error_status: classified.rawStatus,
+          raw_error_message: errDetail,
+        })
+        .eq('id', verdictId)
+      for (const name of uploadedFileNames) {
+        await ai.files.delete({ name }).catch(() => undefined)
+      }
+      return
+    }
+
+    // Otherwise still in_progress after retryBudgetCutoffMs: refreshVerdict() will continue polling
+    return
   } catch (err) {
     const classified = classifyGeminiError(err)
     await supabase
@@ -1055,9 +1015,12 @@ export async function runRevealScriptGenerationJob(params: {
       }
     }
 
-    for (let attempt = 1; ; attempt++) {
-      try {
-        let interaction = await ai.interactions.create({
+    const scriptOutcome = await runInteractionWithRetry({
+      startedAt: runStartedAt,
+      budgetMs: retryBudgetCutoffMs,
+      pollIntervalMs: 1500,
+      startAttempt: () =>
+        ai.interactions.create({
           model: modelId,
           system_instruction: prompt.systemInstruction,
           input: inputParts,
@@ -1066,52 +1029,13 @@ export async function runRevealScriptGenerationJob(params: {
             mime_type: 'application/json',
             schema: prompt.responseSchema,
           },
-        })
-
-        while (
-          interaction.id &&
-          (interaction.status === 'in_progress' ||
-            interaction.status === 'queued') &&
-          Date.now() - runStartedAt < retryBudgetCutoffMs
-        ) {
-          await new Promise((r) => setTimeout(r, 1500))
-          interaction = await ai.interactions.get(interaction.id)
-        }
-
-        if (interaction.status === 'completed') {
-          outputText = interaction.output_text ?? ''
-          break
-        }
-
-        const classified = classifyGeminiError(interaction)
-        const decision = evaluateGeminiRetryPolicy({
-          category: classified.category,
-          attemptNumber: attempt,
-        })
-        if (
-          decision.shouldRetry &&
-          Date.now() - runStartedAt + decision.delayMs < retryBudgetCutoffMs
-        ) {
-          await new Promise((r) => setTimeout(r, decision.delayMs))
-          continue
-        }
-        throw new Error(formatGeminiErrorPlainly(interaction))
-      } catch (attemptErr) {
-        const classified = classifyGeminiError(attemptErr)
-        const decision = evaluateGeminiRetryPolicy({
-          category: classified.category,
-          attemptNumber: attempt,
-        })
-        if (
-          decision.shouldRetry &&
-          Date.now() - runStartedAt + decision.delayMs < retryBudgetCutoffMs
-        ) {
-          await new Promise((r) => setTimeout(r, decision.delayMs))
-          continue
-        }
-        throw attemptErr
-      }
+        }),
+      poll: (interactionId) => ai.interactions.get(interactionId),
+    })
+    if (scriptOutcome.kind !== 'completed') {
+      throw new Error(formatGeminiErrorPlainly(scriptOutcome.interaction))
     }
+    outputText = scriptOutcome.interaction.output_text ?? ''
 
     const parsed = parseRevealScriptResponse({
       rawJson: outputText,
@@ -1234,61 +1158,24 @@ export async function generateSingleRevealLineTts(params: {
 
   try {
     let base64Audio = ''
-    for (let attempt = 1; ; attempt++) {
-      try {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        let interaction = await ai.interactions.create(ttsReq as any)
-
-        while (
-          interaction.id &&
-          (interaction.status === 'in_progress' ||
-            interaction.status === 'queued') &&
-          Date.now() - runStartedAt < retryBudgetCutoffMs
-        ) {
-          await new Promise((r) => setTimeout(r, 1000))
-          interaction = await ai.interactions.get(interaction.id)
-        }
-
-        const outAudio = (
-          interaction as unknown as {
-            output_audio?: { data?: string } | null
-          }
-        ).output_audio
-
-        if (interaction.status === 'completed' && outAudio?.data) {
-          base64Audio = outAudio.data
-          break
-        }
-
-        const classified = classifyGeminiError(interaction)
-        const decision = evaluateGeminiRetryPolicy({
-          category: classified.category,
-          attemptNumber: attempt,
-        })
-        if (
-          decision.shouldRetry &&
-          Date.now() - runStartedAt + decision.delayMs < retryBudgetCutoffMs
-        ) {
-          await new Promise((r) => setTimeout(r, decision.delayMs))
-          continue
-        }
-        throw new Error(formatGeminiErrorPlainly(interaction))
-      } catch (attemptErr) {
-        const classified = classifyGeminiError(attemptErr)
-        const decision = evaluateGeminiRetryPolicy({
-          category: classified.category,
-          attemptNumber: attempt,
-        })
-        if (
-          decision.shouldRetry &&
-          Date.now() - runStartedAt + decision.delayMs < retryBudgetCutoffMs
-        ) {
-          await new Promise((r) => setTimeout(r, decision.delayMs))
-          continue
-        }
-        throw attemptErr
-      }
+    const ttsAudioOf = (interaction: unknown) =>
+      (interaction as { output_audio?: { data?: string } | null }).output_audio
+        ?.data
+    const ttsOutcome = await runInteractionWithRetry({
+      startedAt: runStartedAt,
+      budgetMs: retryBudgetCutoffMs,
+      pollIntervalMs: 1000,
+      // A completed interaction without audio is a failure, as before.
+      isCompleted: (interaction) =>
+        interaction.status === 'completed' && Boolean(ttsAudioOf(interaction)),
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      startAttempt: () => ai.interactions.create(ttsReq as any),
+      poll: (interactionId) => ai.interactions.get(interactionId),
+    })
+    if (ttsOutcome.kind !== 'completed') {
+      throw new Error(formatGeminiErrorPlainly(ttsOutcome.interaction))
     }
+    base64Audio = ttsAudioOf(ttsOutcome.interaction) ?? ''
 
     const audioBuffer = Buffer.from(base64Audio, 'base64')
     const contentHash = computeDeterministicHash({
@@ -1742,81 +1629,54 @@ export async function generateRevealClipJob(params: {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     let finalInteraction: any = null
 
-    for (let attempt = 1; !finalInteraction; attempt++) {
-      await patchClipRow({ attempt_count: attempt })
-
-      try {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        let interaction: any
+    const clipOutcome = await runInteractionWithRetry({
+      startedAt: runStartedAt,
+      budgetMs: timeBudgetMs,
+      pollIntervalMs: 2500,
+      startAttempt: async (attempt) => {
+        await patchClipRow({ attempt_count: attempt })
         if (interactionId && attempt === 1) {
-          interaction = await ai.interactions.get(interactionId)
-        } else {
-          interaction = await ai.interactions.create({
-            model: promptPlan.model,
-            input: await buildCreateInput(),
-            response_format: {
-              type: 'video',
-              aspect_ratio: promptPlan.aspectRatio,
-              resolution: promptPlan.resolution,
-              duration: `${turn.durationSeconds}s`,
-            },
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          } as any)
-          if (interaction.id) {
-            interactionId = interaction.id
-            await patchClipRow({ gemini_interaction_id: interaction.id })
-          }
+          return ai.interactions.get(interactionId)
         }
-
-        while (
-          interaction.id &&
-          (interaction.status === 'in_progress' ||
-            interaction.status === 'queued') &&
-          Date.now() - runStartedAt < timeBudgetMs
-        ) {
-          await new Promise((r) => setTimeout(r, 2500))
-          interaction = await ai.interactions.get(interaction.id)
-          await clipHeartbeat()
+        // A failed or unusable interaction cannot be resumed: a retry creates a new one.
+        const created = await ai.interactions.create({
+          model: promptPlan.model,
+          input: await buildCreateInput(),
+          response_format: {
+            type: 'video',
+            aspect_ratio: promptPlan.aspectRatio,
+            resolution: promptPlan.resolution,
+            duration: `${turn.durationSeconds}s`,
+          },
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        } as any)
+        if (created.id) {
+          interactionId = created.id
+          await patchClipRow({ gemini_interaction_id: created.id })
         }
-
-        if (
-          interaction.status === 'in_progress' ||
-          interaction.status === 'queued'
-        ) {
-          // Time budget exhausted while Gemini is still working: yield; the stored
-          // gemini_interaction_id lets the next invocation pick it up.
-          return { ok: true, status: 'generating' }
-        }
-
-        if (interaction.status === 'completed') {
-          finalInteraction = interaction
-          await patchClipRow({
-            completed_turns: 1,
-            last_completed_interaction_id: interaction.id ?? null,
-            gemini_interaction_id: interaction.id ?? null,
-          })
-          break
-        }
-
-        throw interaction
-      } catch (attemptErr) {
-        // A failed or unusable interaction cannot be resumed: the retry creates a new one.
+        return created
+      },
+      poll: (pollId) => ai.interactions.get(pollId),
+      onPoll: () => clipHeartbeat(),
+      onRetry: () => {
         interactionId = null
-        const classified = classifyGeminiError(attemptErr)
-        const decision = evaluateGeminiRetryPolicy({
-          category: classified.category,
-          attemptNumber: attempt,
-        })
-        if (
-          decision.shouldRetry &&
-          Date.now() - runStartedAt + decision.delayMs < timeBudgetMs
-        ) {
-          await new Promise((r) => setTimeout(r, decision.delayMs))
-          continue
-        }
-        throw attemptErr
-      }
+      },
+    })
+
+    if (clipOutcome.kind === 'running') {
+      // Time budget exhausted while Gemini is still working: yield; the stored
+      // gemini_interaction_id lets the next invocation pick it up.
+      return { ok: true, status: 'generating' }
     }
+    if (clipOutcome.kind === 'failed') {
+      throw clipOutcome.interaction
+    }
+    finalInteraction = clipOutcome.interaction
+    await patchClipRow({
+      completed_turns: 1,
+      last_completed_interaction_id: finalInteraction.id ?? null,
+      gemini_interaction_id: finalInteraction.id ?? null,
+    })
 
     const videoBuffer = await extractVideoBufferFromInteraction({
       interaction: finalInteraction,
@@ -2390,35 +2250,32 @@ export async function generateLocationBriefingJob(params: {
       })
     }
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    let interaction: any = null
-    try {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      interaction = await (ai.interactions as any).create({
-        model: modelId,
-        system_instruction: briefingPrompt.systemInstruction,
-        input: [{ type: 'text', text: briefingPrompt.prompt }],
-        tools,
-      })
-    } catch {
-      // Fall back to standard text call if a tool is unsupported on the selected model
-      interaction = await ai.interactions.create({
-        model: modelId,
-        system_instruction: briefingPrompt.systemInstruction,
-        input: [{ type: 'text', text: briefingPrompt.prompt }],
-      })
-    }
-
-    const startedAt = Date.now()
-    while (
-      interaction?.id &&
-      (interaction.status === 'in_progress' ||
-        interaction.status === 'queued') &&
-      Date.now() - startedAt < 45_000
-    ) {
-      await new Promise((r) => setTimeout(r, 1500))
-      interaction = await ai.interactions.get(interaction.id)
-    }
+    // One attempt (no retry policy): a tool the model rejects falls back to a plain call.
+    const briefingOutcome = await runInteractionWithRetry({
+      budgetMs: 45_000,
+      pollIntervalMs: 1500,
+      maxAttempts: 1,
+      startAttempt: async () => {
+        try {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          return await (ai.interactions as any).create({
+            model: modelId,
+            system_instruction: briefingPrompt.systemInstruction,
+            input: [{ type: 'text', text: briefingPrompt.prompt }],
+            tools,
+          })
+        } catch {
+          // Fall back to standard text call if a tool is unsupported on the selected model
+          return await ai.interactions.create({
+            model: modelId,
+            system_instruction: briefingPrompt.systemInstruction,
+            input: [{ type: 'text', text: briefingPrompt.prompt }],
+          })
+        }
+      },
+      poll: (interactionId) => ai.interactions.get(interactionId),
+    })
+    const interaction = briefingOutcome.interaction
 
     const briefingText = String(interaction?.output_text ?? '').trim()
     if (!briefingText) {
