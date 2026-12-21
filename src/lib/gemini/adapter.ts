@@ -21,6 +21,7 @@ import {
   buildRevealScriptPrompt,
   buildRevealTtsRequest,
   computeDeterministicHash,
+  computeLocationBriefingFingerprint,
   formatGoogleWeatherSummary,
   generatePeelerCartoonStoragePath,
   generateRevealCartoonSnapshotPath,
@@ -2633,13 +2634,21 @@ export async function generateLocationBriefingJob(params: {
   competitionDisplayName: string
   year: number
   modelId?: string
-}): Promise<{ ok: boolean; briefing?: string | null; error?: string }> {
+  /** Regenerate even when the location, name and year are unchanged since the stored briefing. */
+  force?: boolean
+}): Promise<{
+  ok: boolean
+  briefing?: string | null
+  error?: string
+  skipped?: boolean
+}> {
   const {
     supabase,
     revealId,
     competitionId,
     competitionDisplayName,
     year,
+    force = false,
   } = params
   const modelId = (params.modelId || 'gemini-3.8-flash')
     .replace(/^models\//i, '')
@@ -2685,6 +2694,31 @@ export async function generateLocationBriefingJob(params: {
       })
       .eq('id', revealId)
     return { ok: true, briefing: null }
+  }
+
+  // Grounded Gemini calls are billed, and the briefing only depends on the name, year
+  // and location: skip when nothing changed since the stored briefing was written.
+  const briefingFingerprint = computeLocationBriefingFingerprint({
+    competitionDisplayName,
+    year,
+    nickname,
+    lat,
+    lng,
+  })
+  if (!force) {
+    const { data: storedReveal, error: storedErr } = await supabase
+      .from('reveals')
+      .select('location_briefing, briefing_fingerprint')
+      .eq('id', revealId)
+      .maybeSingle()
+    const storedBriefing = storedReveal?.location_briefing?.trim()
+    if (
+      !storedErr &&
+      storedBriefing &&
+      storedReveal?.briefing_fingerprint === briefingFingerprint
+    ) {
+      return { ok: true, briefing: storedBriefing, skipped: true }
+    }
   }
 
   await supabase
@@ -2790,15 +2824,20 @@ export async function generateLocationBriefingJob(params: {
       )
     }
 
-    await supabase
+    const briefingUpdate = {
+      location_briefing: briefingText,
+      briefing_status: 'ready',
+      briefing_error: null,
+      updated_at: new Date().toISOString(),
+    }
+    const { error: fpWriteErr } = await supabase
       .from('reveals')
-      .update({
-        location_briefing: briefingText,
-        briefing_status: 'ready',
-        briefing_error: null,
-        updated_at: new Date().toISOString(),
-      })
+      .update({ ...briefingUpdate, briefing_fingerprint: briefingFingerprint })
       .eq('id', revealId)
+    if (fpWriteErr) {
+      // The fingerprint column (migration 202612210022) may not exist yet: still save the text.
+      await supabase.from('reveals').update(briefingUpdate).eq('id', revealId)
+    }
 
     return { ok: true, briefing: briefingText }
   } catch (err) {

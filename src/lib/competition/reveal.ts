@@ -296,6 +296,30 @@ export interface RevealPlan {
 /**
  * Deterministic string hash (FNV-1a 64-bit formatted as 16-char hex) for Reveal fingerprints.
  */
+/**
+ * Fingerprint of everything the Location Briefing is generated from. When it is
+ * unchanged since the stored briefing was written, regenerating (a grounded, billed
+ * Gemini call) is skipped unless the Host explicitly asks for a fresh one.
+ */
+export function computeLocationBriefingFingerprint(params: {
+  competitionDisplayName: string
+  year: number
+  nickname: string | null | undefined
+  lat: number | null | undefined
+  lng: number | null | undefined
+}): string {
+  const round = (n: number | null | undefined) =>
+    typeof n === 'number' && Number.isFinite(n) ? Math.round(n * 1e5) / 1e5 : null
+  return computeDeterministicHash({
+    kind: 'location-briefing',
+    name: params.competitionDisplayName.trim(),
+    year: params.year,
+    nickname: params.nickname?.trim() || null,
+    lat: round(params.lat),
+    lng: round(params.lng),
+  })
+}
+
 export function computeDeterministicHash(payload: unknown): string {
   const str = JSON.stringify(payload)
   let h1 = 0xdeadbeef ^ str.length

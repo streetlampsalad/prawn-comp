@@ -21,6 +21,7 @@ import {
   generateRevealClipStoragePath,
   generateRevealOpeningClipStoragePath,
   generateRevealTtsStoragePath,
+  computeLocationBriefingFingerprint,
   isRevealClipHeartbeatOnlyChange,
   selectClipPlacesToRegenerate,
   isRevealClipStuckGenerating,
@@ -2246,5 +2247,39 @@ describe('selectClipPlacesToRegenerate (audit: full regenerate re-bills unchange
     expect(
       selectClipPlacesToRegenerate({ existingClips: [], desiredClips: desired }).regeneratePlaces
     ).toEqual([0, 1, 2, 3])
+  })
+})
+
+describe('computeLocationBriefingFingerprint (audit: skip unchanged Location Briefing)', () => {
+  const base = {
+    competitionDisplayName: 'Prawn Peeling 2026',
+    year: 2026,
+    nickname: 'The Shed',
+    lat: -33.8688,
+    lng: 151.2093,
+  }
+
+  it('is stable for identical inputs and ignores whitespace and sub-metre coordinate noise', () => {
+    const fp = computeLocationBriefingFingerprint(base)
+    expect(computeLocationBriefingFingerprint({ ...base })).toBe(fp)
+    expect(computeLocationBriefingFingerprint({ ...base, nickname: '  The Shed  ' })).toBe(fp)
+    expect(computeLocationBriefingFingerprint({ ...base, lat: -33.868800001 })).toBe(fp)
+  })
+
+  it('changes when the nickname, coordinates, year or name change', () => {
+    const fp = computeLocationBriefingFingerprint(base)
+    expect(computeLocationBriefingFingerprint({ ...base, nickname: 'The Deck' })).not.toBe(fp)
+    expect(computeLocationBriefingFingerprint({ ...base, lat: -33.9 })).not.toBe(fp)
+    expect(computeLocationBriefingFingerprint({ ...base, lng: 151.3 })).not.toBe(fp)
+    expect(computeLocationBriefingFingerprint({ ...base, year: 2027 })).not.toBe(fp)
+    expect(
+      computeLocationBriefingFingerprint({ ...base, competitionDisplayName: 'Prawn Peeling 2027' })
+    ).not.toBe(fp)
+  })
+
+  it('treats a missing nickname and missing coordinates consistently', () => {
+    const a = computeLocationBriefingFingerprint({ ...base, nickname: null, lat: null, lng: null })
+    const b = computeLocationBriefingFingerprint({ ...base, nickname: '', lat: undefined, lng: undefined })
+    expect(a).toBe(b)
   })
 })

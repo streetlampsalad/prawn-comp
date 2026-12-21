@@ -3681,6 +3681,8 @@ export async function regenerateRevealLocationBriefingAction(params: {
       year: comp.year,
     }),
     year: comp.year,
+    // The Host clicked "Regenerate": always make a fresh briefing.
+    force: true,
   })
 
   revalidatePath(`/host/competitions/${competitionId}`)
