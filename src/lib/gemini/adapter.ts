@@ -1632,15 +1632,11 @@ export async function generateSinglePodiumClipJob(params: {
               interaction.status === 'queued') &&
             Date.now() - runStartedAt < timeBudgetMs
           ) {
+            // No per-poll heartbeat write: `reveal_clips` is a realtime table, so each
+            // write would trigger a full host-page refresh. Only real state changes
+            // (turn started, turn completed, status change) are persisted.
             await new Promise((r) => setTimeout(r, 2500))
             interaction = await ai.interactions.get(interaction.id)
-            await supabase
-              .from('reveal_clips')
-              .update({
-                updated_at: new Date().toISOString(),
-              })
-              .eq('reveal_id', revealId)
-              .eq('place', placeEntry.place)
           }
 
           if (
@@ -2126,15 +2122,9 @@ export async function generateOpeningClipJob(params: {
               interaction.status === 'queued') &&
             Date.now() - runStartedAt < timeBudgetMs
           ) {
+            // No per-poll heartbeat write (see generateSinglePodiumClipJob).
             await new Promise((r) => setTimeout(r, 2500))
             interaction = await ai.interactions.get(interaction.id)
-            await supabase
-              .from('reveal_clips')
-              .update({
-                updated_at: new Date().toISOString(),
-              })
-              .eq('reveal_id', revealId)
-              .eq('place', 0)
           }
 
           if (
