@@ -4,7 +4,7 @@ import { useState, useTransition } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { PendingButton } from '@/components/pending-button'
-import { submitHostBehalfScorecardAction } from '@/app/host/actions'
+import { submitHostBehalfScorecardAction } from '@/app/host/actions/judging'
 import {
   evaluateJudgeScorecardReview,
   type Criterion,
@@ -89,7 +89,7 @@ export function HostJudgeScorecardClient({
       if (!res.ok) {
         setError(res.error ?? 'Failed to submit Scorecard on behalf of Judge.')
       } else {
-        router.push(`/host/competitions/${competitionId}`)
+        router.push(`/host/competitions/${competitionId}/judges`)
       }
     })
   }
@@ -98,7 +98,7 @@ export function HostJudgeScorecardClient({
     <div className="space-y-5">
       <div className="flex items-center justify-between">
         <Link
-          href={`/host/competitions/${competitionId}`}
+          href={`/host/competitions/${competitionId}/judges`}
           className="text-xs font-semibold text-amber-800 hover:underline"
         >
           ← Back to {competitionName}

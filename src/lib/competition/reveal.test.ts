@@ -7,6 +7,8 @@ import {
   buildOpeningClipPrompts,
   buildPeelerCartoonPortraitPrompt,
   buildPodiumClipPrompts,
+  computeTargetClipSeconds,
+  selectPodiumClipPlaces,
   buildRevealPlan,
   buildRevealScriptPrompt,
   buildRevealTtsRequest,
@@ -21,10 +23,18 @@ import {
   generateRevealClipStoragePath,
   generateRevealOpeningClipStoragePath,
   generateRevealTtsStoragePath,
+  AI_VERDICT_POLL_FALLBACK_MS,
+  AI_VERDICT_POLL_NO_REALTIME_MS,
+  computeLocationBriefingFingerprint,
+  resolveAiVerdictPollIntervalMs,
+  isRevealClipHeartbeatOnlyChange,
+  selectClipPlacesToRegenerate,
   isRevealClipStuckGenerating,
+  REVEAL_CLIP_HEARTBEAT_INTERVAL_MS,
+  REVEAL_CLIP_STUCK_THRESHOLD_MS,
   maskPrawnLabelsInComment,
   parseRevealScriptResponse,
-  planNextRevealClipStep,
+  resolveRevealClipResumeInteractionId,
   reducePlaybackArrival,
   resolveBeatSoundEffect,
   resolveCompetitionLiveSubscriptionPolicy,
@@ -395,19 +405,19 @@ describe('buildRevealPlan (Issue #58)', () => {
         place: 3,
         prawnId: 'p3',
         settledByTiebreak: true,
-        targetClipSeconds: 10,
+        targetClipSeconds: null,
       },
       {
         place: 2,
         prawnId: 'p2',
         settledByTiebreak: true,
-        targetClipSeconds: 20,
+        targetClipSeconds: null,
       },
       {
         place: 1,
         prawnId: 'p1',
         settledByTiebreak: false,
-        targetClipSeconds: 30,
+        targetClipSeconds: 10,
       },
     ])
 
@@ -748,38 +758,40 @@ describe('buildRevealPlan (Issue #58)', () => {
     const place2 = podiumSeg.places.find((p) => p.place === 2)!
     const place1 = podiumSeg.places.find((p) => p.place === 1)!
 
-    // 3rd place: 10s, 1 turn
-    const plan3 = buildPodiumClipPrompts(place3, 2026)
-    expect(plan3.model).toBe('gemini-omni-1.1-flash')
-    expect(plan3.aspectRatio).toBe('16:9')
-    expect(plan3.resolution).toBe('1080p')
-    expect(plan3.targetSeconds).toBe(10)
-    expect(plan3.turns).toHaveLength(1)
-    expect(plan3.turns[0].durationSeconds).toBe(10)
-    expect(plan3.turns[0].prompt).toContain('<IMAGE_REF_0>')
-    expect(plan3.turns[0].prompt).toContain(place3.peelerName)
-    expect(plan3.turns[0].prompt).toMatch(/3rd|bronze/i)
-    expect(plan3.turns[0].prompt).toMatch(/no human faces|do not show any human/i)
+    // SPEC-v9: only 1st place has a Podium Clip; 2nd and 3rd use the no-clip unmask
+    expect(place3.targetClipSeconds).toBeNull()
+    expect(place3.clipSourceFingerprint).toBeNull()
+    expect(place2.targetClipSeconds).toBeNull()
+    expect(place2.clipSourceFingerprint).toBeNull()
+    expect(place1.targetClipSeconds).toBe(10)
+    expect(place1.clipSourceFingerprint).toBeTruthy()
+    expect(selectPodiumClipPlaces(podiumSeg.places).map((p) => p.place)).toEqual([1])
+    expect(computeTargetClipSeconds(1)).toBe(10)
+    expect(computeTargetClipSeconds(2)).toBeNull()
+    expect(computeTargetClipSeconds(3)).toBeNull()
 
-    // 2nd place: 20s, 2 turns (initial 10s + 1 extension of 10s)
-    const plan2 = buildPodiumClipPrompts(place2, 2026)
-    expect(plan2.targetSeconds).toBe(20)
-    expect(plan2.turns).toHaveLength(2)
-    expect(plan2.turns[0].prompt).toContain('<IMAGE_REF_0>')
-    expect(plan2.turns[1].prompt).toMatch(/Extend this video/i)
-    expect(plan2.turns[1].prompt).toContain(place2.peelerName)
-    expect(plan2.turns[1].prompt).toMatch(/2nd|silver/i)
-
-    // 1st place: 30s, 3 turns (initial 10s + 2 extensions of 10s)
+    // 1st place: one 720p 10s turn (no chained extensions), title text in the same shot
     const plan1 = buildPodiumClipPrompts(place1, 2026)
-    expect(plan1.targetSeconds).toBe(30)
-    expect(plan1.turns).toHaveLength(3)
+    expect(plan1.model).toBe('gemini-omni-1.1-flash')
+    expect(plan1.aspectRatio).toBe('16:9')
+    expect(plan1.resolution).toBe('720p')
+    expect(plan1.targetSeconds).toBe(10)
+    expect(plan1.turns).toHaveLength(1)
+    expect(plan1.turns[0].durationSeconds).toBe(10)
     expect(plan1.turns[0].prompt).toContain('<IMAGE_REF_0>')
-    expect(plan1.turns[1].prompt).toMatch(/Extend this video/i)
-    expect(plan1.turns[2].prompt).toMatch(/Extend this video/i)
-    expect(plan1.turns[2].prompt).toContain(place1.peelerName)
-    expect(plan1.turns[2].prompt).toMatch(/CHAMPION|1st|golden/i)
-    expect(plan1.turns[2].prompt).toContain('Defending Champion')
+    expect(plan1.turns[0].prompt).not.toMatch(/Extend this video/i)
+    expect(plan1.turns[0].prompt).toContain(place1.peelerName)
+    expect(plan1.turns[0].prompt).toContain('2026 CHAMPION')
+    expect(plan1.turns[0].prompt).toContain('Defending Champion')
+    expect(plan1.turns[0].prompt).toMatch(/no human faces|do not show any human/i)
+
+    // With a Cartoon Portrait the second reference is the cartoon Peeler
+    const plan1Cartoon = buildPodiumClipPrompts(place1, 2026, {
+      hasCartoonPortrait: true,
+    })
+    expect(plan1Cartoon.turns).toHaveLength(1)
+    expect(plan1Cartoon.turns[0].prompt).toContain('<IMAGE_REF_1>')
+    expect(plan1Cartoon.turns[0].prompt).toMatch(/no real people/i)
 
     // Storage path
     const clipPath = generateRevealClipStoragePath({
@@ -918,8 +930,8 @@ describe('buildRevealPlan (Issue #58)', () => {
     expect(swappedReport.staleBeatKeys).toContain('place-3/unmask')
     expect(swappedReport.staleBeatKeys).toContain('place-2/unmask')
     expect(swappedReport.staleBeatKeys).toContain('finale')
-    // Podium clips for 2nd and 3rd are stale, while 1st place clip is NOT stale
-    expect(swappedReport.staleClipPlaces).toEqual([3, 2])
+    // 2nd and 3rd place have no clip (SPEC-v9), and the 1st place clip is NOT stale
+    expect(swappedReport.staleClipPlaces).toEqual([])
     expect(swappedReport.summaryText).toMatch(/out of date/i)
   })
 
@@ -1219,111 +1231,68 @@ describe('buildRevealPlan (Issue #58)', () => {
     })
   })
 
-  it('plans resumable Podium Clip turn steps and detects stuck generating clips (Issue #66)', () => {
-    const results = calculateCompetitionResults({
-      prawns: fivePrawns,
-      criteria,
-      judges: baseJudges,
-      scores: baseScores,
-      countedAiVerdict: null,
-    })
-    const plan = buildRevealPlan({
-      competition: {
-        id: 'comp-2026',
-        name: '2026 Bares Family Prawn Peeling Competition',
-        year: 2026,
-        welcomeBannerUrl: null,
-        aiJudgeCountInResults: false,
-      },
-      results,
-      prawns: fivePrawns,
-      judges: baseJudges,
-      comments: baseComments,
-      activeAiVerdict: null,
-      pastWins,
-      referencePrawns: [],
-      referenceBucketPublicUrlBase: '',
-    })
-    const podiumSeg = plan.segments.find((s) => s.kind === 'podium')!
-    expect(podiumSeg.kind).toBe('podium')
-    if (podiumSeg.kind !== 'podium') return
-    const place1 = podiumSeg.places.find((p) => p.place === 1)!
-    const promptPlan1 = buildPodiumClipPrompts(place1, 2026)
+  it('resolves which Gemini interaction a single-turn clip should resume, and detects stuck generating clips (Issue #66, SPEC-v9)', () => {
+    const base = {
+      resumeExisting: true,
+      sourceFingerprint: 'fp-1',
+    }
 
-    // 1. Fresh clip (completed_turns=0, no interaction id) -> create turn 0
+    // 1. Fresh clip, or no stored row -> start a new interaction
     expect(
-      planNextRevealClipStep({
-        promptPlan: promptPlan1,
-        completedTurns: 0,
-        lastCompletedInteractionId: null,
-        inFlightInteractionId: null,
-      })
-    ).toEqual({
-      kind: 'create_turn',
-      turnIndex: 0,
-      turn: promptPlan1.turns[0],
-      previousInteractionId: null,
-    })
-
-    // 2. Turn 0 created and in flight -> poll turn 0 instead of starting over
+      resolveRevealClipResumeInteractionId({ ...base, existingRow: null })
+    ).toBeNull()
     expect(
-      planNextRevealClipStep({
-        promptPlan: promptPlan1,
-        completedTurns: 0,
-        lastCompletedInteractionId: null,
-        inFlightInteractionId: 'int-turn-0',
+      resolveRevealClipResumeInteractionId({
+        ...base,
+        existingRow: { source_fingerprint: 'fp-1', gemini_interaction_id: null },
       })
-    ).toEqual({
-      kind: 'poll_turn',
-      turnIndex: 0,
-      turn: promptPlan1.turns[0],
-      interactionId: 'int-turn-0',
-    })
+    ).toBeNull()
 
-    // 3. Turn 0 completed -> create turn 1 chained to int-turn-0
+    // 2. Created and in flight -> keep polling it instead of starting over
     expect(
-      planNextRevealClipStep({
-        promptPlan: promptPlan1,
-        completedTurns: 1,
-        lastCompletedInteractionId: 'int-turn-0',
-        inFlightInteractionId: null,
+      resolveRevealClipResumeInteractionId({
+        ...base,
+        existingRow: {
+          source_fingerprint: 'fp-1',
+          gemini_interaction_id: ' int-1 ',
+        },
       })
-    ).toEqual({
-      kind: 'create_turn',
-      turnIndex: 1,
-      turn: promptPlan1.turns[1],
-      previousInteractionId: 'int-turn-0',
-    })
+    ).toBe('int-1')
 
-    // 4. Legacy stuck clip from 1 Nov (completed_turns=0, gemini_interaction_id set, last_completed_interaction_id null) -> polls in-flight interaction
+    // 3. Legacy chained row with only last_completed_interaction_id -> reuse that finished video
     expect(
-      planNextRevealClipStep({
-        promptPlan: promptPlan1,
-        completedTurns: 0,
-        lastCompletedInteractionId: null,
-        inFlightInteractionId: 'v1_legacy_1st_place',
+      resolveRevealClipResumeInteractionId({
+        ...base,
+        existingRow: {
+          source_fingerprint: 'fp-1',
+          gemini_interaction_id: null,
+          last_completed_interaction_id: 'int-legacy-turn-0',
+        },
       })
-    ).toEqual({
-      kind: 'poll_turn',
-      turnIndex: 0,
-      turn: promptPlan1.turns[0],
-      interactionId: 'v1_legacy_1st_place',
-    })
+    ).toBe('int-legacy-turn-0')
 
-    // 5. All 3 turns completed -> finalize download & upload
+    // 4. Changed inputs or an explicit "start over" never resume
     expect(
-      planNextRevealClipStep({
-        promptPlan: promptPlan1,
-        completedTurns: 3,
-        lastCompletedInteractionId: 'int-turn-2',
-        inFlightInteractionId: null,
+      resolveRevealClipResumeInteractionId({
+        ...base,
+        existingRow: {
+          source_fingerprint: 'fp-OLD',
+          gemini_interaction_id: 'int-1',
+        },
       })
-    ).toEqual({
-      kind: 'finalize',
-      finalInteractionId: 'int-turn-2',
-    })
+    ).toBeNull()
+    expect(
+      resolveRevealClipResumeInteractionId({
+        ...base,
+        resumeExisting: false,
+        existingRow: {
+          source_fingerprint: 'fp-1',
+          gemini_interaction_id: 'int-1',
+        },
+      })
+    ).toBeNull()
 
-    // 6. Stuck detection based on staleness threshold (e.g. 20s)
+    // 5. Stuck detection based on staleness threshold (e.g. 20s)
     const nowMs = Date.parse('2026-11-01T08:50:00Z')
     expect(
       isRevealClipStuckGenerating({
@@ -1870,13 +1839,12 @@ describe('buildRevealPlan (Issue #58)', () => {
       locationNickname: "Nan's backyard",
       locationBriefing: "Sunny 28°C afternoon at Nan's backyard.",
       cartoonCount: 3,
-      targetSeconds: 20,
     })
     expect(withThreeCartoons.place).toBe(0)
-    expect(withThreeCartoons.targetSeconds).toBe(20)
+    expect(withThreeCartoons.targetSeconds).toBe(10)
     expect(withThreeCartoons.aspectRatio).toBe('16:9')
-    expect(withThreeCartoons.resolution).toBe('1080p')
-    expect(withThreeCartoons.turns).toHaveLength(2)
+    expect(withThreeCartoons.resolution).toBe('720p')
+    expect(withThreeCartoons.turns).toHaveLength(1)
     expect(withThreeCartoons.turns[0].prompt).toContain(
       '2026 Bares Family Prawn Peeling Competition'
     )
@@ -1898,7 +1866,6 @@ describe('buildRevealPlan (Issue #58)', () => {
       year: 2026,
       locationNickname: "Nan's backyard",
       cartoonCount: 5,
-      targetSeconds: 10,
     })
     expect(withFiveCartoons.turns).toHaveLength(1)
     expect(withFiveCartoons.turns[0].prompt).not.toContain('<IMAGE_REF_0>')
@@ -2144,5 +2111,247 @@ describe('buildRevealPlan (Issue #58)', () => {
     expect(stalenessAfterAddingMoments.isOutOfDate).toBe(false)
     expect(stalenessAfterAddingMoments.planFingerprintChanged).toBe(false)
     expect(stalenessAfterAddingMoments.staleBeatKeys).toEqual([])
+  })
+})
+
+describe('Reveal clip liveness heartbeat (audit: refresh storm)', () => {
+  it('keeps the stuck threshold well above the heartbeat interval so healthy clips are never resumed', () => {
+    expect(REVEAL_CLIP_STUCK_THRESHOLD_MS).toBeGreaterThanOrEqual(
+      REVEAL_CLIP_HEARTBEAT_INTERVAL_MS * 2
+    )
+    const nowMs = Date.parse('2026-11-01T08:50:00Z')
+    // Last heartbeat 29s ago: healthy.
+    expect(
+      isRevealClipStuckGenerating({
+        status: 'generating',
+        updatedAt: new Date(nowMs - 29_000).toISOString(),
+        nowMs,
+      })
+    ).toBe(false)
+    // No write for longer than the threshold: stuck.
+    expect(
+      isRevealClipStuckGenerating({
+        status: 'generating',
+        updatedAt: new Date(nowMs - REVEAL_CLIP_STUCK_THRESHOLD_MS).toISOString(),
+        nowMs,
+      })
+    ).toBe(true)
+  })
+
+  it('treats an updated_at-only realtime change as a heartbeat but any progress change as real', () => {
+    const base = {
+      id: 'c1',
+      status: 'generating',
+      completed_turns: 0,
+      last_completed_interaction_id: null,
+      gemini_interaction_id: 'int-1',
+      storage_path: null,
+      error_message: null,
+      attempt_count: 1,
+      source_fingerprint: 'fp',
+      target_seconds: 10,
+      updated_at: '2026-11-01T08:50:00Z',
+    }
+    expect(
+      isRevealClipHeartbeatOnlyChange(base, {
+        ...base,
+        updated_at: '2026-11-01T08:50:30Z',
+      })
+    ).toBe(true)
+    expect(
+      isRevealClipHeartbeatOnlyChange(base, { ...base, status: 'ready' })
+    ).toBe(false)
+    expect(
+      isRevealClipHeartbeatOnlyChange(base, { ...base, completed_turns: 1 })
+    ).toBe(false)
+    expect(
+      isRevealClipHeartbeatOnlyChange(base, { ...base, storage_path: 'a/b.mp4' })
+    ).toBe(false)
+    expect(isRevealClipHeartbeatOnlyChange(undefined, base)).toBe(false)
+  })
+})
+
+describe('selectClipPlacesToRegenerate (audit: full regenerate re-bills unchanged video)', () => {
+  const existing = [
+    { place: 0, status: 'ready', storage_path: 'c/open.mp4', source_fingerprint: 'fp-open' },
+    { place: 1, status: 'ready', storage_path: 'c/p1.mp4', source_fingerprint: 'fp-1' },
+    { place: 2, status: 'ready', storage_path: 'c/p2.mp4', source_fingerprint: 'old-fp-2' },
+    { place: 3, status: 'failed', storage_path: null, source_fingerprint: 'fp-3' },
+    { place: 4, status: 'ready', storage_path: 'c/p4.mp4', source_fingerprint: 'fp-4' },
+  ]
+  const desired = [
+    { place: 0, sourceFingerprint: 'fp-open' },
+    { place: 1, sourceFingerprint: 'fp-1' },
+    { place: 2, sourceFingerprint: 'fp-2' },
+    { place: 3, sourceFingerprint: 'fp-3' },
+  ]
+
+  it('keeps only ready clips whose fingerprint still matches; redoes changed, failed and missing ones', () => {
+    const res = selectClipPlacesToRegenerate({ existingClips: existing, desiredClips: desired })
+    expect(res.keepPlaces).toEqual([0, 1])
+    expect(res.regeneratePlaces).toEqual([2, 3])
+    expect(res.dropPlaces).toEqual([4])
+  })
+
+  it('regenerates a clip that has no stored video even if status says ready', () => {
+    const res = selectClipPlacesToRegenerate({
+      existingClips: [{ place: 1, status: 'ready', storage_path: null, source_fingerprint: 'fp-1' }],
+      desiredClips: [{ place: 1, sourceFingerprint: 'fp-1' }],
+    })
+    expect(res.regeneratePlaces).toEqual([1])
+  })
+
+  it('regenerates everything when forced and when there are no existing clips', () => {
+    expect(
+      selectClipPlacesToRegenerate({ existingClips: existing, desiredClips: desired, force: true })
+        .regeneratePlaces
+    ).toEqual([0, 1, 2, 3])
+    expect(
+      selectClipPlacesToRegenerate({ existingClips: [], desiredClips: desired }).regeneratePlaces
+    ).toEqual([0, 1, 2, 3])
+  })
+})
+
+describe('computeLocationBriefingFingerprint (audit: skip unchanged Location Briefing)', () => {
+  const base = {
+    competitionDisplayName: 'Prawn Peeling 2026',
+    year: 2026,
+    nickname: 'The Shed',
+    lat: -33.8688,
+    lng: 151.2093,
+  }
+
+  it('is stable for identical inputs and ignores whitespace and sub-metre coordinate noise', () => {
+    const fp = computeLocationBriefingFingerprint(base)
+    expect(computeLocationBriefingFingerprint({ ...base })).toBe(fp)
+    expect(computeLocationBriefingFingerprint({ ...base, nickname: '  The Shed  ' })).toBe(fp)
+    expect(computeLocationBriefingFingerprint({ ...base, lat: -33.868800001 })).toBe(fp)
+  })
+
+  it('changes when the nickname, coordinates, year or name change', () => {
+    const fp = computeLocationBriefingFingerprint(base)
+    expect(computeLocationBriefingFingerprint({ ...base, nickname: 'The Deck' })).not.toBe(fp)
+    expect(computeLocationBriefingFingerprint({ ...base, lat: -33.9 })).not.toBe(fp)
+    expect(computeLocationBriefingFingerprint({ ...base, lng: 151.3 })).not.toBe(fp)
+    expect(computeLocationBriefingFingerprint({ ...base, year: 2027 })).not.toBe(fp)
+    expect(
+      computeLocationBriefingFingerprint({ ...base, competitionDisplayName: 'Prawn Peeling 2027' })
+    ).not.toBe(fp)
+  })
+
+  it('treats a missing nickname and missing coordinates consistently', () => {
+    const a = computeLocationBriefingFingerprint({ ...base, nickname: null, lat: null, lng: null })
+    const b = computeLocationBriefingFingerprint({ ...base, nickname: '', lat: undefined, lng: undefined })
+    expect(a).toBe(b)
+  })
+})
+
+describe('resolveCompetitionLiveSubscriptionPolicy per Host tab (audit #103)', () => {
+  const base = { reveal: null, revealLines: [], revealClips: [] }
+  const judging = (tab: 'setup' | 'judges' | 'results' | 'reveal' | 'settings') =>
+    resolveCompetitionLiveSubscriptionPolicy({ stage: 'judging', ...base, tab })
+
+  it('does not refresh Setup, Reveal or Settings on a Scorecard event', () => {
+    for (const tab of ['setup', 'reveal', 'settings'] as const) {
+      const tables = judging(tab).tables
+      expect(tables).not.toContain('scores')
+      expect(tables).not.toContain('prawn_comments')
+      expect(tables).toContain('competitions')
+    }
+  })
+
+  it('Judges follows Scorecards; Results follows everything that changes the ranking', () => {
+    expect(judging('judges').tables).toEqual(['competitions', 'prawns', 'judges', 'scores'])
+    const results = judging('results').tables
+    for (const t of ['scores', 'prawn_comments', 'ai_verdicts', 'ai_verdict_scores', 'ai_verdict_comments'] as const) {
+      expect(results).toContain(t)
+    }
+  })
+
+  it('only the Judges and Results tabs keep the Judging polling fallback', () => {
+    expect(judging('judges').enablePollingFallback).toBe(true)
+    expect(judging('results').enablePollingFallback).toBe(true)
+    expect(judging('setup').enablePollingFallback).toBe(false)
+    expect(judging('settings').enablePollingFallback).toBe(false)
+  })
+
+  it('Reveal progress tables are only watched on the Reveal tab', () => {
+    const generating = {
+      reveal: {
+        id: 'rev-1',
+        competition_id: 'c',
+        status: 'generating',
+        plan_fingerprint: 'fp',
+        created_at: '',
+        updated_at: '',
+      },
+      revealLines: [],
+      revealClips: [],
+    } as const
+    const onReveal = resolveCompetitionLiveSubscriptionPolicy({
+      stage: 'closed',
+      ...generating,
+      revealLines: [],
+      revealClips: [],
+      tab: 'reveal',
+    })
+    expect(onReveal.subscribeRevealProgress).toBe(true)
+    expect(onReveal.tables).toEqual(['reveals', 'reveal_lines', 'reveal_clips'])
+    const onResults = resolveCompetitionLiveSubscriptionPolicy({
+      stage: 'closed',
+      ...generating,
+      revealLines: [],
+      revealClips: [],
+      tab: 'results',
+    })
+    expect(onResults.tables).toEqual([])
+  })
+
+  it('without a tab it keeps the full per-stage list', () => {
+    expect(
+      resolveCompetitionLiveSubscriptionPolicy({ stage: 'judging', ...base }).tables
+    ).toEqual(judging('results').tables)
+  })
+})
+
+describe('resolveAiVerdictPollIntervalMs (audit: verdict poll duplicates realtime)', () => {
+  it('uses the slow fallback when ai_verdicts is covered by realtime', () => {
+    const policy = resolveCompetitionLiveSubscriptionPolicy({
+      stage: 'judging',
+      reveal: null,
+      revealLines: [],
+      revealClips: [],
+    })
+    expect(policy.tables).toContain('ai_verdicts')
+    expect(resolveAiVerdictPollIntervalMs(policy.tables)).toBe(AI_VERDICT_POLL_FALLBACK_MS)
+    expect(AI_VERDICT_POLL_FALLBACK_MS).toBeGreaterThanOrEqual(15_000)
+  })
+
+  it('polls faster only when no realtime channel would report the result', () => {
+    const policy = resolveCompetitionLiveSubscriptionPolicy({
+      stage: 'setup',
+      reveal: null,
+      revealLines: [],
+      revealClips: [],
+    })
+    expect(policy.tables).not.toContain('ai_verdicts')
+    expect(resolveAiVerdictPollIntervalMs(policy.tables)).toBe(AI_VERDICT_POLL_NO_REALTIME_MS)
+  })
+})
+
+describe('Staleness with legacy 2nd/3rd place clips (SPEC-v9)', () => {
+  it('ignores stored clip rows for places that are no longer in the plan', async () => {
+    const { REVEAL_CLIP_RESOLUTION, REVEAL_CLIP_SECONDS } = await import('./reveal')
+    expect(REVEAL_CLIP_SECONDS).toBe(10)
+    expect(REVEAL_CLIP_RESOLUTION).toBe('720p')
+    // Plan places without a clip are dropped from clip selection, so an old Reveal's
+    // extra rows can never be reported as stale or force regeneration.
+    expect(
+      selectPodiumClipPlaces([
+        { place: 3, targetClipSeconds: null },
+        { place: 2, targetClipSeconds: null },
+        { place: 1, targetClipSeconds: 10 },
+      ])
+    ).toEqual([{ place: 1, targetClipSeconds: 10 }])
   })
 })

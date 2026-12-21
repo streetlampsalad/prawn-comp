@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useOptimistic,
   useReducer,
   useRef,
   useState,
@@ -12,8 +13,8 @@ import {
 import { flushSync } from 'react-dom'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
+import { addPeelerPastWinAction } from '@/app/host/actions/peelers'
 import {
-  addPeelerPastWinAction,
   regenerateEntireRevealAction,
   regenerateRevealLocationBriefingAction,
   regenerateSingleRevealClipAction,
@@ -23,7 +24,7 @@ import {
   toggleHideCommentInRevealAction,
   updateRevealLineTextAction,
   updateRevealLocationBriefingAction,
-} from '@/app/host/actions'
+} from '@/app/host/actions/reveal'
 import type {
   ChampionPastWinStatus,
   Competition,
@@ -36,6 +37,7 @@ import {
   evaluateRevealGenerationInProgress,
   evaluateRevealStaleness,
   isRevealClipStuckGenerating,
+  selectPodiumClipPlaces,
   reducePlaybackArrival,
   resolveBeatSoundEffect,
   resolvePodiumUnmaskPlaybackMode,
@@ -244,7 +246,7 @@ export function RevealPlayerClient({
   eligibility,
   championPastWinStatus,
   reveal,
-  revealLines,
+  revealLines: serverRevealLines,
   revealClips,
   comments = [],
   judges = [],
@@ -264,6 +266,23 @@ export function RevealPlayerClient({
   initialPreviewOpen?: boolean
 }) {
   const router = useRouter()
+  // A saved script line shows its new text at once, with its audio marked pending until
+  // the voice is regenerated; the server's rows replace this when the action settles.
+  const [revealLines, addOptimisticLineEdit] = useOptimistic(
+    serverRevealLines,
+    (lines, edit: { beatKey: string; text: string }) =>
+      lines.map((line) =>
+        line.beat_key === edit.beatKey
+          ? {
+              ...line,
+              text: edit.text,
+              edited_by_host: true,
+              audio_status: 'pending' as const,
+              audio_error: null,
+            }
+          : line
+      )
+  )
   const stageContainerRef = useRef<HTMLDivElement | null>(null)
   const announcerAudioRef = useRef<HTMLAudioElement | null>(null)
   const totalBeats = plan.flatBeats.length
@@ -726,7 +745,7 @@ export function RevealPlayerClient({
           <p className="text-sm text-slate-300">{eligibility.reason}</p>
           <div className="pt-2">
             <Link
-              href={`/host/competitions/${competition.id}`}
+              href={`/host/competitions/${competition.id}/reveal`}
               className="inline-flex items-center gap-2 rounded-xl bg-amber-500 px-5 py-2.5 text-sm font-bold text-slate-950 hover:bg-amber-400"
             >
               ← Return to Competition Dashboard
@@ -750,7 +769,7 @@ export function RevealPlayerClient({
       <header className="relative z-30 flex items-center justify-between gap-4 border-b border-white/10 bg-slate-950/70 px-6 py-3 backdrop-blur-md">
         <div className="flex items-center gap-3">
           <Link
-            href={`/host/competitions/${competition.id}`}
+            href={`/host/competitions/${competition.id}/reveal`}
             className="rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:bg-white/10 hover:text-white"
           >
             ← Host Dashboard
@@ -1718,16 +1737,22 @@ export function RevealPlayerClient({
                     if (
                       typeof window !== 'undefined' &&
                       !window.confirm(
-                        'Regenerate the entire Reveal from scratch? This will overwrite any host-edited script lines and regenerate all Podium Clips.'
+                        'Regenerate the entire Reveal? This rewrites the script and voices and overwrites any host-edited script lines. Video clips that have not changed are kept.'
                       )
                     ) {
                       return
                     }
+                    const forceClips =
+                      typeof window !== 'undefined' &&
+                      window.confirm(
+                        'Also redo video clips that have not changed? This costs extra. OK = redo all videos, Cancel = keep the existing videos.'
+                      )
                     setActionError(null)
                     setActionMessage(null)
                     startTransition(async () => {
                       const res = await regenerateEntireRevealAction({
                         competitionId: competition.id,
+                        forceClips,
                       })
                       if (!res.ok) {
                         setActionError(
@@ -1932,6 +1957,10 @@ export function RevealPlayerClient({
                     setActionError(null)
                     setActionMessage(null)
                     startTransition(async () => {
+                      addOptimisticLineEdit({
+                        beatKey: currentBeat.beatKey,
+                        text: editingLineText.trim(),
+                      })
                       const res = await updateRevealLineTextAction({
                         competitionId: competition.id,
                         beatKey: currentBeat.beatKey,
@@ -2045,14 +2074,6 @@ export function RevealPlayerClient({
             }
             const openingClip = clipByPlace.get(0)
             const openingStatus = openingClip?.status ?? 'pending'
-            const openingTotalTurns = Math.max(
-              1,
-              Math.round((openingClip?.target_seconds ?? 20) / 10)
-            )
-            const openingCompletedTurns = Math.min(
-              openingTotalTurns,
-              Math.max(0, Number(openingClip?.completed_turns ?? 0))
-            )
             const openingIsStuck = isRevealClipStuckGenerating({
               status: openingClip?.status,
               updatedAt: openingClip?.updated_at,
@@ -2063,7 +2084,7 @@ export function RevealPlayerClient({
                   🎬 Opening &amp; Podium Clips (Gemini Omni Flash)
                 </h3>
                 <p className="text-[11px] text-slate-400">
-                  1080p AI broadcast intro and Podium unmask videos. Falls back automatically to the web view if a clip is still generating or fails.
+                  720p, 10 s AI broadcast intro and a 1st-place Podium unmask video. 2nd and 3rd place unmask with the fanfare and name card. Falls back automatically to the web view if a clip is still generating or fails.
                 </p>
                 <div className="space-y-2">
                   {/* Opening Clip (place = 0, kind = 'opening') */}
@@ -2071,7 +2092,7 @@ export function RevealPlayerClient({
                     <div className="flex items-center justify-between gap-2">
                       <div>
                         <span className="font-bold text-amber-200">
-                          Opening Clip ({openingClip?.target_seconds ?? 20}s)
+                          Opening Clip ({openingClip?.target_seconds ?? 10}s)
                         </span>{' '}
                         <span className="text-slate-300">
                           · Intro Broadcast
@@ -2083,11 +2104,11 @@ export function RevealPlayerClient({
                         </span>
                       ) : openingStatus === 'generating' && openingIsStuck ? (
                         <span className="rounded-full bg-amber-500/25 px-2 py-0.5 text-[10px] font-bold text-amber-200">
-                          ⏸️ Paused ({openingCompletedTurns}/{openingTotalTurns} turns)
+                          ⏸️ Paused
                         </span>
                       ) : openingStatus === 'generating' ? (
                         <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-200">
-                          ⏳ Generating ({openingCompletedTurns}/{openingTotalTurns} turns)…
+                          ⏳ Generating…
                         </span>
                       ) : openingStatus === 'failed' ? (
                         <span className="rounded-full bg-rose-500/20 px-2 py-0.5 text-[10px] font-bold text-rose-200">
@@ -2150,17 +2171,9 @@ export function RevealPlayerClient({
                     </div>
                   </div>
 
-                  {podiumSeg.places.map((p) => {
+                  {selectPodiumClipPlaces(podiumSeg.places).map((p) => {
                     const clip = clipByPlace.get(p.place)
                     const status = clip?.status ?? 'pending'
-                    const totalTurns = Math.max(
-                      1,
-                      Math.round((p.targetClipSeconds ?? 10) / 10)
-                    )
-                    const completedTurns = Math.min(
-                      totalTurns,
-                      Math.max(0, Number(clip?.completed_turns ?? 0))
-                    )
                     const isStuck = isRevealClipStuckGenerating({
                       status: clip?.status,
                       updatedAt: clip?.updated_at,
@@ -2185,11 +2198,11 @@ export function RevealPlayerClient({
                             </span>
                           ) : status === 'generating' && isStuck ? (
                             <span className="rounded-full bg-amber-500/25 px-2 py-0.5 text-[10px] font-bold text-amber-200">
-                              ⏸️ Paused ({completedTurns}/{totalTurns} turns)
+                              ⏸️ Paused
                             </span>
                           ) : status === 'generating' ? (
                             <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-200">
-                              ⏳ Generating ({completedTurns}/{totalTurns} turns)…
+                              ⏳ Generating…
                             </span>
                           ) : status === 'failed' ? (
                             <span className="rounded-full bg-rose-500/20 px-2 py-0.5 text-[10px] font-bold text-rose-200">

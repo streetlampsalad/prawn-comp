@@ -11,6 +11,7 @@ import {
   type PrawnMedia,
   type ScoreRecord,
 } from '@/lib/competition/domain'
+import { JUDGE_SIGNED_URL_SECONDS } from '@/lib/supabase/signed-urls'
 
 function createAnonJudgeSupabase(token: string) {
   return createSupabaseClient(
@@ -132,7 +133,7 @@ async function JudgeSessionContent({
   if (allPaths.length > 0) {
     const { data: signedList } = await supabase.storage
       .from('prawn-media')
-      .createSignedUrls(allPaths, 3600)
+      .createSignedUrls(allPaths, JUDGE_SIGNED_URL_SECONDS)
     for (const item of signedList ?? []) {
       if (item.path && item.signedUrl) {
         signedUrlByPath.set(item.path, item.signedUrl)

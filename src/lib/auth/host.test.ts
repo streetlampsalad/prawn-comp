@@ -1,8 +1,12 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { isHostEmail, normalizeEmail, parseHostEmails } from '@/lib/auth/host'
 import { resolveHostRouteDecision } from '@/proxy'
 
 describe('Host email allowlist verification', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
   it('normalizes whitespace and case', () => {
     expect(normalizeEmail('  JackBares@Gmail.com ')).toBe('jackbares@gmail.com')
   })
@@ -16,7 +20,12 @@ describe('Host email allowlist verification', () => {
       parseHostEmails('  JackBares@gmail.com ; JACK.BARES@bunnings.com.au  ')
     ).toEqual(['jackbares@gmail.com', 'jack.bares@bunnings.com.au'])
     expect(parseHostEmails('')).toEqual([])
+    // With no argument it reads the environment, so pin that: CI sets HOST_EMAIL for the build.
+    vi.stubEnv('HOST_EMAILS', undefined)
+    vi.stubEnv('HOST_EMAIL', undefined)
     expect(parseHostEmails(undefined)).toEqual([])
+    vi.stubEnv('HOST_EMAIL', 'Env@Example.com')
+    expect(parseHostEmails(undefined)).toEqual(['env@example.com'])
   })
 
   it('accepts only the configured Host email regardless of case', () => {

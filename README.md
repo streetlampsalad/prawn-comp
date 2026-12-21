@@ -1,41 +1,91 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Prawn Peeling Judging
 
-## Getting Started
+A family prawn peeling competition app. Each Peeler peels one prawn; independently nominated Judges score the anonymised prawns from photos and videos; an optional AI Judge ("Judge Robo-Prawn") scores them too; and the Host can present the results as a TV-style **Reveal**.
 
-First, run the development server:
+Terms in **bold** (Host, Peeler, Prawn, Reveal, Moment, ...) are defined in [GLOSSARY.md](./GLOSSARY.md).
+
+## Stack
+
+- [Next.js](https://nextjs.org) (App Router, React 19, Cache Components), deployed on Vercel
+- [Supabase](https://supabase.com) for Postgres, Auth, Storage and Realtime
+- [Google Gemini](https://ai.google.dev) for the AI Judge, Reveal script, voices, video clips, Cartoon Portraits and Location Briefing
+- Tailwind CSS 4, Vitest
+
+> This repo uses a recent Next.js with breaking changes from older versions. Read the relevant guide in `node_modules/next/dist/docs/` before changing framework-level code (see [AGENTS.md](./AGENTS.md)).
+
+## Getting started
+
+Requires Node.js 20.9 or newer.
 
 ```bash
+npm ci
+cp .env.example .env.local   # then fill in the values below
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open <http://localhost:3000>.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+### Environment variables
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+| Variable | Required | Used for |
+|---|---|---|
+| `NEXT_PUBLIC_SUPABASE_URL` | yes | Supabase project URL |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | yes | Supabase publishable (anon) key, safe for the browser |
+| `HOST_EMAIL` (or `HOST_EMAILS`) | yes | Email address(es) allowed to sign in as Host. Comma, semicolon or space separated. All Host emails share one dashboard |
+| `NEXT_PUBLIC_SITE_URL` | recommended | Public site origin, used for magic links and invite links. Falls back to the request host, then Vercel's URL, then `http://localhost:3000` |
+| `GEMINI_API_KEY` | optional | Enables the AI Judge and all Reveal generation. Server-only. Without it the app works but AI features are disabled |
+| `GOOGLE_MAPS_API_KEY` | optional | Competition Location search and the weather part of the Location Briefing. Enable "Places API (New)" and "Weather API" |
+| `SUPABASE_SERVICE_ROLE_KEY` | scripts only | Only for `scripts/seed-reference-prawns.mjs`. **Never expose to the browser or commit it** |
 
-## Learn More
+On Vercel, set the same variables under Project Settings, Environment Variables.
 
-To learn more about Next.js, take a look at the following resources:
+### Database
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+Schema changes live in `supabase/migrations/`, named `YYYYMMDDNNNN_description.sql`, and are applied in filename order. Apply them to your Supabase project with the Supabase CLI (`supabase link` then `supabase db push`) or by running each file in the SQL editor. The migrations also create the Storage buckets and enable Realtime on the tables the Host dashboard watches.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+#### Database types
 
-## Deploy on Vercel
+`src/lib/supabase/database.types.ts` is generated from the schema and must not be edited by hand. After adding or changing a migration, regenerate it from a local database that has every migration applied (Docker must be running):
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+```
+supabase start
+npm run db:types
+```
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+`src/lib/supabase/database.ts` narrows the check-constrained `text` columns (such as `competitions.stage`) to the domain unions, and both Supabase clients are typed with it, so renaming or dropping a column fails `npm run type-check` wherever it is used. `supabase/config.toml` uses ports 553xx so it can run beside another local Supabase project.
 
-## Reference Prawns Seed Script
+## Scripts
+
+| Command | What it does |
+|---|---|
+| `npm run dev` | Start the dev server |
+| `npm run build` / `npm start` | Production build / serve it |
+| `npm run lint` | ESLint |
+| `npm run db:types` | Regenerate the Supabase types from the local database |
+| `npm run type-check` | Generate Next route types, then `tsc --noEmit` |
+| `npm test` | Unit tests (Vitest) |
+
+CI ([.github/workflows/ci.yml](./.github/workflows/ci.yml)) runs lint, type-check, tests and a build on every pull request, using placeholder public env values only.
+
+## Project layout
+
+```
+src/app/host/       Host dashboard (competitions, judges, results, Reveal builder), server actions
+src/app/judge/      Judge scoring flow, reached by a private invite link
+src/app/reveal/     TV-style Reveal player
+src/lib/competition Pure domain logic: scoring, ranking, Reveal plan (well covered by tests)
+src/lib/gemini/     Gemini adapter, prompts and calibration, error classification and retry policy
+src/lib/supabase/   Supabase clients
+supabase/           SQL migrations
+docs/               Specs, ADRs and the audit (see below)
+scripts/            One-off scripts (reference prawn seeding, AI Judge backtest)
+```
+
+## How changes are specified
+
+Features are written up as numbered specs (`docs/SPEC-vN.md`), hard-to-reverse decisions are recorded as ADRs (`docs/adr/`), and terms live in the glossary. See [docs/README.md](./docs/README.md) for the workflow and templates, and [docs/AUDIT.md](./docs/AUDIT.md) for the current improvement roadmap.
+
+## Reference Prawns seed script
 
 To extract video frames, downscale reference stills, and upload them to the public `reference-prawns` Supabase Storage bucket:
 
@@ -49,7 +99,7 @@ node scripts/seed-reference-prawns.mjs --frame 2024-A=1.5
 
 Requires `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in `.env.local` (or environment) when uploading.
 
-## AI Judge Backtest Script
+## AI Judge backtest script
 
 To replay the 2020–2025 competitions locally against `gemini-3.8-flash` (comparing the uncalibrated `old` prompt vs the calibrated `new` prompt with leave-one-year-out Reference Prawns) without writing anything to Supabase:
 

@@ -8,19 +8,10 @@ import {
   calculateCompetitionResults,
   resolveChampionPastWinStatus,
   sortPastWinsAscending,
-  type AiVerdict,
-  type AiVerdictComment,
-  type AiVerdictScore,
   type Competition,
-  type CompetitionMoment,
-  type Criterion,
   type Judge,
   type Peeler,
-  type PeelerPastWin,
   type Prawn,
-  type PrawnCommentRecord,
-  type PrawnMedia,
-  type ScoreRecord,
 } from '@/lib/competition/domain'
 import {
   buildRevealPlan,
@@ -29,9 +20,9 @@ import {
   isRevealClipStuckGenerating,
   type RevealClipRecord,
   type RevealLineRecord,
-  type RevealRecord,
 } from '@/lib/competition/reveal'
 import { RevealPlayerClient } from './reveal-player-client'
+import { REVEAL_SIGNED_URL_SECONDS } from '@/lib/supabase/signed-urls'
 
 export const maxDuration = 300
 
@@ -178,9 +169,9 @@ async function RevealPageData({
   }
 
   const allPastWins = sortPastWinsAscending(
-    (pastWinsData ?? []) as PeelerPastWin[]
+    (pastWinsData ?? [])
   )
-  const peelers: Peeler[] = ((peelersData ?? []) as Peeler[]).map((peeler) => ({
+  const peelers: Peeler[] = ((peelersData ?? [])).map((peeler) => ({
     ...peeler,
     past_wins: allPastWins.filter((w) => w.peeler_id === peeler.id),
   }))
@@ -197,7 +188,7 @@ async function RevealPageData({
   }
 
   // Sign URLs for prawn-media + welcome banner
-  const allMediaRows = (mediaData ?? []) as PrawnMedia[]
+  const allMediaRows = (mediaData ?? [])
   const signedPrawnMediaUrls = new Map<string, string>()
   const prawnPathsToSign = [
     ...allMediaRows.map((m) => m.storage_path),
@@ -207,7 +198,7 @@ async function RevealPageData({
   if (prawnPathsToSign.length > 0) {
     const { data: signedList } = await supabase.storage
       .from('prawn-media')
-      .createSignedUrls(prawnPathsToSign, 14400)
+      .createSignedUrls(prawnPathsToSign, REVEAL_SIGNED_URL_SECONDS)
     for (const item of signedList ?? []) {
       if (item.path && item.signedUrl) {
         signedPrawnMediaUrls.set(item.path, item.signedUrl)
@@ -216,8 +207,8 @@ async function RevealPageData({
   }
 
   // Sign URLs for reveal-media (TTS audio, Podium Clips, & snapshot Cartoon Portraits)
-  const rawLines = (revealLinesData ?? []) as RevealLineRecord[]
-  const rawClips = (revealClipsData ?? []) as RevealClipRecord[]
+  const rawLines = (revealLinesData ?? [])
+  const rawClips = (revealClipsData ?? [])
   const revealMediaPaths = [
     ...rawLines.map((l) => l.audio_path ?? ''),
     ...rawClips.map((c) => c.storage_path ?? ''),
@@ -228,7 +219,7 @@ async function RevealPageData({
   if (revealMediaPaths.length > 0) {
     const { data: signedRevealList } = await supabase.storage
       .from('reveal-media')
-      .createSignedUrls(revealMediaPaths, 14400)
+      .createSignedUrls(revealMediaPaths, REVEAL_SIGNED_URL_SECONDS)
     for (const item of signedRevealList ?? []) {
       if (item.path && item.signedUrl) {
         signedRevealMediaUrls.set(item.path, item.signedUrl)
@@ -237,7 +228,7 @@ async function RevealPageData({
   }
 
   // Sign URLs for competition-moments (photos & videos)
-  const rawMoments = (momentsData ?? []) as CompetitionMoment[]
+  const rawMoments = (momentsData ?? [])
   const momentPathsToSign = rawMoments
     .map((m) => m.media_path)
     .filter((p): p is string => Boolean(p))
@@ -245,7 +236,7 @@ async function RevealPageData({
   if (momentPathsToSign.length > 0) {
     const { data: signedMomentList } = await supabase.storage
       .from('competition-moments')
-      .createSignedUrls(momentPathsToSign, 14400)
+      .createSignedUrls(momentPathsToSign, REVEAL_SIGNED_URL_SECONDS)
     for (const item of signedMomentList ?? []) {
       if (item.path && item.signedUrl) {
         signedMomentUrls.set(item.path, item.signedUrl)
@@ -258,7 +249,7 @@ async function RevealPageData({
     : null
 
   const competition: Competition = {
-    ...(compData as Competition),
+    ...compData,
     welcome_banner_url: welcomeBannerUrl,
   }
 
@@ -285,12 +276,12 @@ async function RevealPageData({
       : null,
   }))
 
-  const criteria = (criteriaData ?? []) as Criterion[]
-  const scores = (scoresData ?? []) as ScoreRecord[]
-  const comments = (commentsData ?? []) as PrawnCommentRecord[]
-  const aiVerdicts = (aiVerdictsData ?? []) as AiVerdict[]
-  const aiVerdictScores = (aiVerdictScoresData ?? []) as AiVerdictScore[]
-  const aiVerdictComments = (aiVerdictCommentsData ?? []) as AiVerdictComment[]
+  const criteria = (criteriaData ?? [])
+  const scores = (scoresData ?? [])
+  const comments = (commentsData ?? [])
+  const aiVerdicts = (aiVerdictsData ?? [])
+  const aiVerdictScores = (aiVerdictScoresData ?? [])
+  const aiVerdictComments = (aiVerdictCommentsData ?? [])
 
   const activeAiVerdict =
     aiVerdicts.find(
@@ -481,7 +472,7 @@ async function RevealPageData({
       plan={plan}
       eligibility={eligibility}
       championPastWinStatus={championPastWinStatus}
-      reveal={(revealData ?? null) as RevealRecord | null}
+      reveal={revealData ?? null}
       revealLines={revealLines}
       revealClips={revealClips}
       comments={comments}

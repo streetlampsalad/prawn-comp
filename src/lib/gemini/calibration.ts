@@ -381,17 +381,16 @@ export function buildVerdictPrompt(params: {
     }
   }
 
-  const inputParts: VerdictPromptInputPart[] = [
-    {
-      type: 'text',
-      text: `COMPETITION RULES:\n${params.rules}\n\nJUDGING CRITERIA (score every Prawn 1–10 whole numbers on each Criterion using its exact criterion_id):\n${criteriaDescriptionLines}`,
-    },
-  ]
+  // Prompt order matters for cost: Gemini's implicit caching matches on a shared
+  // *prefix*, so everything that is identical between runs (system instruction,
+  // Judging Guide, Reference Prawns) comes first and everything competition-specific
+  // (rules, criteria, Prawn labels, media) comes last.
+  const inputParts: VerdictPromptInputPart[] = []
 
   if (trimmedGuide) {
     inputParts.push({
       type: 'text',
-      text: `\n${trimmedGuide}`,
+      text: trimmedGuide,
     })
   }
 
@@ -417,14 +416,23 @@ export function buildVerdictPrompt(params: {
 
     inputParts.push({
       type: 'text',
-      text: `\n--- END OF REFERENCE PRAWNS — now judge THIS competition (Prawns ${prawnLabels.join(', ')}) ---`,
-    })
-  } else {
-    inputParts.push({
-      type: 'text',
-      text: `\nPRAWNS TO JUDGE BLIND (${prawnLabels.join(', ')}):`,
+      text: '\n--- END OF REFERENCE PRAWNS ---',
     })
   }
+
+  // Competition-specific part starts here (never cached across competitions).
+  inputParts.push({
+    type: 'text',
+    text: `\nCOMPETITION RULES:\n${params.rules}\n\nJUDGING CRITERIA (score every Prawn 1–10 whole numbers on each Criterion using its exact criterion_id):\n${criteriaDescriptionLines}`,
+  })
+
+  inputParts.push({
+    type: 'text',
+    text:
+      validReferences.length > 0
+        ? `\nNow judge THIS competition. PRAWNS TO JUDGE BLIND (${prawnLabels.join(', ')}):`
+        : `\nPRAWNS TO JUDGE BLIND (${prawnLabels.join(', ')}):`,
+  })
 
   for (const prawn of sortedPrawns) {
     const label = (prawn.label ?? '?').trim().toUpperCase()

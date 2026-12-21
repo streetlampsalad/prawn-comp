@@ -6,9 +6,8 @@ import {
   formatCompetitionDisplayName,
   sortPastWinsAscending,
   type Competition,
-  type Peeler,
-  type PeelerPastWin,
 } from '@/lib/competition/domain'
+import { HOST_SIGNED_URL_SECONDS } from '@/lib/supabase/signed-urls'
 
 function formatBytes(bytes: number): string {
   if (bytes <= 0) return '0 MB'
@@ -68,9 +67,9 @@ async function DashboardData() {
     supabase.rpc('host_storage_bytes_used'),
   ])
 
-  const competitions = (competitionsData ?? []) as Competition[]
-  const allPastWins = (pastWinsData ?? []) as PeelerPastWin[]
-  const rawPeelers = (peelersData ?? []) as Peeler[]
+  const competitions = (competitionsData ?? [])
+  const allPastWins = (pastWinsData ?? [])
+  const rawPeelers = (peelersData ?? [])
 
   const portraitPathsToSign = rawPeelers
     .flatMap((p) => [p.portrait_path ?? '', p.cartoon_portrait_path ?? ''])
@@ -79,7 +78,7 @@ async function DashboardData() {
   if (portraitPathsToSign.length > 0) {
     const { data: signedList } = await supabase.storage
       .from('peeler-portraits')
-      .createSignedUrls(portraitPathsToSign, 3600)
+      .createSignedUrls(portraitPathsToSign, HOST_SIGNED_URL_SECONDS)
     for (const item of signedList ?? []) {
       if (item.path && item.signedUrl) {
         signedPortraitUrls.set(item.path, item.signedUrl)

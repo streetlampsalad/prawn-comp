@@ -296,6 +296,30 @@ export interface RevealPlan {
 /**
  * Deterministic string hash (FNV-1a 64-bit formatted as 16-char hex) for Reveal fingerprints.
  */
+/**
+ * Fingerprint of everything the Location Briefing is generated from. When it is
+ * unchanged since the stored briefing was written, regenerating (a grounded, billed
+ * Gemini call) is skipped unless the Host explicitly asks for a fresh one.
+ */
+export function computeLocationBriefingFingerprint(params: {
+  competitionDisplayName: string
+  year: number
+  nickname: string | null | undefined
+  lat: number | null | undefined
+  lng: number | null | undefined
+}): string {
+  const round = (n: number | null | undefined) =>
+    typeof n === 'number' && Number.isFinite(n) ? Math.round(n * 1e5) / 1e5 : null
+  return computeDeterministicHash({
+    kind: 'location-briefing',
+    name: params.competitionDisplayName.trim(),
+    year: params.year,
+    nickname: params.nickname?.trim() || null,
+    lat: round(params.lat),
+    lng: round(params.lng),
+  })
+}
+
 export function computeDeterministicHash(payload: unknown): string {
   const str = JSON.stringify(payload)
   let h1 = 0xdeadbeef ^ str.length
@@ -351,10 +375,24 @@ export function computePodiumSize(rankedPrawnCount: number): number {
   return 0
 }
 
-export function computeTargetClipSeconds(place: number): number {
-  if (place === 1) return 30
-  if (place === 2) return 20
-  return 10
+/** Every Reveal clip (Opening and 1st-place Podium Clip) is one 10 s generation (SPEC-v9). */
+export const REVEAL_CLIP_SECONDS = 10
+/** Clips are generated at 720p; the Reveal page itself is still designed for a 1080p TV. */
+export const REVEAL_CLIP_RESOLUTION = '720p'
+
+/**
+ * Only 1st place gets a Podium Clip (SPEC-v9, ADR 0006). 2nd and 3rd place unmask with
+ * the fanfare and a name card, so they have no target length.
+ */
+export function computeTargetClipSeconds(place: number): number | null {
+  return place === 1 ? REVEAL_CLIP_SECONDS : null
+}
+
+/** The podium places of a plan that actually have a clip to generate. */
+export function selectPodiumClipPlaces<
+  T extends { targetClipSeconds: number | null },
+>(places: readonly T[]): T[] {
+  return places.filter((p) => p.targetClipSeconds !== null)
 }
 
 function escapeRegExp(str: string): string {
@@ -798,7 +836,8 @@ export function buildRevealPlan(params: {
       targetClipSeconds,
     })
 
-    const clipSourceFingerprint = isPodium
+    const clipSourceFingerprint =
+      isPodium && targetClipSeconds !== null
       ? computeDeterministicHash({
           place: row.place,
           prawnId: row.prawnId,
@@ -1091,7 +1130,7 @@ export function buildRevealPlan(params: {
         k: b.beatKey,
         fp: b.sourceFingerprint,
       })),
-    clips: podiumPlaces.map((p) => ({
+    clips: selectPodiumClipPlaces(podiumPlaces).map((p) => ({
       place: p.place,
       fp: p.clipSourceFingerprint,
     })),
@@ -1482,7 +1521,7 @@ export interface PodiumClipPromptPlan {
   targetSeconds: number
   model: string
   aspectRatio: '16:9'
-  resolution: '1080p'
+  resolution: typeof REVEAL_CLIP_RESOLUTION
   turns: PodiumClipTurn[]
 }
 
@@ -1491,11 +1530,6 @@ export function buildPodiumClipPrompts(
   competitionYear: number,
   options?: { hasCartoonPortrait?: boolean }
 ): PodiumClipPromptPlan {
-  const targetSeconds = Math.min(
-    40,
-    Math.max(10, placeEntry.targetClipSeconds ?? (placeEntry.place === 1 ? 30 : placeEntry.place === 2 ? 20 : 10))
-  )
-  const turnCount = Math.max(1, Math.min(4, Math.round(targetSeconds / 10)))
   const flairSuffix = placeEntry.pastWinFlair.badgeText
     ? ` Include on-screen subtitle badge text "${placeEntry.pastWinFlair.badgeText}".`
     : ''
@@ -1503,62 +1537,12 @@ export function buildPodiumClipPrompts(
     options?.hasCartoonPortrait ??
       (placeEntry.peelerCartoonStoragePath || placeEntry.peelerCartoonUrl)
   )
+  const titleText = `${competitionYear} CHAMPION — ${placeEntry.peelerName} (Prawn ${placeEntry.prawnLabel})`
 
-  const turns: PodiumClipTurn[] = []
-
-  if (placeEntry.place === 3) {
-    turns.push({
-      turnIndex: 0,
-      durationSeconds: 10,
-      prompt: hasCartoonPortrait
-        ? `Broadcast television sports-arena celebration starring the peeled prawn in <IMAGE_REF_0> as the hero character alongside the stylized cartoon Peeler in <IMAGE_REF_1> celebrating together on a gleaming bronze 3rd-place podium. Plucky, lighthearted confetti bursts around the bronze pedestal while bold, readable on-screen text displays "3rd Place — ${placeEntry.peelerName} (Prawn ${placeEntry.prawnLabel})".${flairSuffix} Upbeat celebratory brass fanfare music and cheerful crowd applause. No real people; only show the cartoon character from <IMAGE_REF_1> and the prawn from <IMAGE_REF_0>. No spoken dialogue.`
-        : `Broadcast television sports-arena celebration starring the peeled prawn in <IMAGE_REF_0> as the hero character on a gleaming bronze 3rd-place podium. Plucky, lighthearted confetti bursts around the bronze pedestal while bold, readable on-screen text displays "3rd Place — ${placeEntry.peelerName} (Prawn ${placeEntry.prawnLabel})".${flairSuffix} Upbeat celebratory brass fanfare music and cheerful crowd applause. Do not show any human faces or people; the prawn in <IMAGE_REF_0> is the sole hero character. No spoken dialogue.`,
-    })
-  } else if (placeEntry.place === 2) {
-    turns.push({
-      turnIndex: 0,
-      durationSeconds: 10,
-      prompt: hasCartoonPortrait
-        ? `Dramatic championship broadcast showcase starring the peeled prawn in <IMAGE_REF_0> and the stylized cartoon Peeler in <IMAGE_REF_1> celebrating together on a polished silver 2nd-place podium under sweeping stadium spotlights. Dynamic slow-motion camera orbit with silver sparks and building orchestral drumroll and brass music. No real people; only show the cartoon character from <IMAGE_REF_1> and the prawn from <IMAGE_REF_0>. No spoken dialogue.`
-        : `Dramatic championship broadcast showcase starring the peeled prawn in <IMAGE_REF_0> rising onto a polished silver 2nd-place podium under sweeping stadium spotlights. Dynamic slow-motion camera orbit with silver sparks and building orchestral drumroll and brass music. Do not show any human faces or people; the prawn in <IMAGE_REF_0> is the sole hero character. No spoken dialogue.`,
-    })
-    for (let t = 1; t < turnCount; t += 1) {
-      turns.push({
-        turnIndex: t,
-        durationSeconds: 10,
-        prompt: hasCartoonPortrait
-          ? `Extend this video. The silver-medal celebration reaches a dramatic crescendo as bold, readable on-screen text displays "2nd Place — ${placeEntry.peelerName} (Prawn ${placeEntry.prawnLabel})"${flairSuffix} with shimmering silver fireworks and roaring stadium applause. Keep both the prawn hero and the cartoon Peeler character consistent, with no real people, and include no spoken dialogue.`
-          : `Extend this video. The silver-medal celebration reaches a dramatic crescendo as bold, readable on-screen text displays "2nd Place — ${placeEntry.peelerName} (Prawn ${placeEntry.prawnLabel})"${flairSuffix} with shimmering silver fireworks and roaring stadium applause. Keep the prawn hero consistent, do not show any human faces, and include no spoken dialogue.`,
-      })
-    }
-  } else {
-    // 1st place (default 30s = 3 turns of 10s, up to 40s)
-    turns.push({
-      turnIndex: 0,
-      durationSeconds: 10,
-      prompt: hasCartoonPortrait
-        ? `Epic grand-final stadium broadcast entrance starring the peeled prawn in <IMAGE_REF_0> as the supreme champion alongside the stylized cartoon Peeler in <IMAGE_REF_1> celebrating together on a glittering golden 1st-place throne under golden laser beams and theatrical smoke. Triumphant championship brass and orchestral anthem builds with stadium crowd excitement. No real people; only show the cartoon character from <IMAGE_REF_1> and the prawn from <IMAGE_REF_0>. No spoken dialogue.`
-        : `Epic grand-final stadium broadcast entrance starring the peeled prawn in <IMAGE_REF_0> as the supreme champion rising onto a glittering golden 1st-place throne under golden laser beams and theatrical smoke. Triumphant championship brass and orchestral anthem builds with stadium crowd excitement. Do not show any human faces or people; the prawn in <IMAGE_REF_0> is the sole hero character. No spoken dialogue.`,
-    })
-    if (turnCount >= 2) {
-      turns.push({
-        turnIndex: 1,
-        durationSeconds: 10,
-        prompt: hasCartoonPortrait
-          ? `Extend this video. A miniature jeweled golden crown descends onto the champion prawn on the golden throne as the cartoon Peeler cheers beside it and massive gold confetti cannons and pyrotechnics erupt across the arena. The triumphant championship anthem swells into its main chorus. No real people and include no spoken dialogue.`
-          : `Extend this video. A miniature jeweled golden crown descends onto the champion prawn on the golden throne as massive gold confetti cannons and pyrotechnics erupt across the arena. The triumphant championship anthem swells into its main chorus. Do not show any human faces and include no spoken dialogue.`,
-      })
-    }
-    for (let t = 2; t < turnCount; t += 1) {
-      turns.push({
-        turnIndex: t,
-        durationSeconds: 10,
-        prompt: hasCartoonPortrait
-          ? `Extend this video. Grand finale coronation shot with bold, readable on-screen championship title text: "${competitionYear} CHAMPION — ${placeEntry.peelerName} (Prawn ${placeEntry.prawnLabel})"${flairSuffix}, surrounded by golden fireworks, falling confetti, and roaring crowd cheers. Keep the crowned prawn hero and cartoon Peeler front and center, with no real people, and include no spoken dialogue.`
-          : `Extend this video. Grand finale coronation shot with bold, readable on-screen championship title text: "${competitionYear} CHAMPION — ${placeEntry.peelerName} (Prawn ${placeEntry.prawnLabel})"${flairSuffix}, surrounded by golden fireworks, falling confetti, and roaring crowd cheers. Keep the crowned prawn hero front and center, do not show any human faces, and include no spoken dialogue.`,
-      })
-    }
-  }
+  // One 10 s generation: the champion's entrance and the title card in a single shot.
+  const prompt = hasCartoonPortrait
+    ? `Epic grand-final stadium broadcast entrance starring the peeled prawn in <IMAGE_REF_0> as the supreme champion alongside the stylized cartoon Peeler in <IMAGE_REF_1> celebrating together on a glittering golden 1st-place throne under golden laser beams and theatrical smoke. A miniature jeweled golden crown descends onto the champion prawn as gold confetti cannons and pyrotechnics erupt, and bold, readable on-screen championship title text displays "${titleText}".${flairSuffix} Triumphant championship brass and orchestral anthem swells with stadium crowd excitement. No real people; only show the cartoon character from <IMAGE_REF_1> and the prawn from <IMAGE_REF_0>. No spoken dialogue.`
+    : `Epic grand-final stadium broadcast entrance starring the peeled prawn in <IMAGE_REF_0> as the supreme champion rising onto a glittering golden 1st-place throne under golden laser beams and theatrical smoke. A miniature jeweled golden crown descends onto the champion prawn as gold confetti cannons and pyrotechnics erupt, and bold, readable on-screen championship title text displays "${titleText}".${flairSuffix} Triumphant championship brass and orchestral anthem swells with stadium crowd excitement. Do not show any human faces or people; the prawn in <IMAGE_REF_0> is the sole hero character. No spoken dialogue.`
 
   return {
     place: placeEntry.place,
@@ -1566,11 +1550,11 @@ export function buildPodiumClipPrompts(
     prawnId: placeEntry.prawnId,
     prawnLabel: placeEntry.prawnLabel,
     peelerName: placeEntry.peelerName,
-    targetSeconds: turns.length * 10,
+    targetSeconds: REVEAL_CLIP_SECONDS,
     model: REVEAL_PODIUM_CLIP_MODEL_ID,
     aspectRatio: '16:9',
-    resolution: '1080p',
-    turns,
+    resolution: REVEAL_CLIP_RESOLUTION,
+    turns: [{ turnIndex: 0, durationSeconds: REVEAL_CLIP_SECONDS, prompt }],
   }
 }
 
@@ -1604,6 +1588,25 @@ export interface RevealStalenessReport {
   summaryText: string | null
 }
 
+/** The report for a competition with no Reveal (or when no plan was built for this view). */
+export function emptyRevealStalenessReport(
+  hasUnsettledSharedPlace = false
+): RevealStalenessReport {
+  return {
+    hasReveal: false,
+    isOutOfDate: false,
+    planFingerprintChanged: false,
+    blockedByUnsettledSharedPlace: Boolean(hasUnsettledSharedPlace),
+    staleBeatKeys: [],
+    staleHostEditedBeatKeys: [],
+    staleBeatLabels: [],
+    staleClipPlaces: [],
+    failedVoiceBeatKeys: [],
+    failedClipPlaces: [],
+    summaryText: null,
+  }
+}
+
 export function evaluateRevealStaleness(params: {
   plan: RevealPlan
   reveal: RevealRecord | null
@@ -1620,19 +1623,7 @@ export function evaluateRevealStaleness(params: {
   } = params
 
   if (!reveal) {
-    return {
-      hasReveal: false,
-      isOutOfDate: false,
-      planFingerprintChanged: false,
-      blockedByUnsettledSharedPlace: Boolean(hasUnsettledSharedPlace),
-      staleBeatKeys: [],
-      staleHostEditedBeatKeys: [],
-      staleBeatLabels: [],
-      staleClipPlaces: [],
-      failedVoiceBeatKeys: [],
-      failedClipPlaces: [],
-      summaryText: null,
-    }
+    return emptyRevealStalenessReport(hasUnsettledSharedPlace)
   }
 
   const lineByBeatKey = new Map(revealLines.map((l) => [l.beat_key, l]))
@@ -1665,7 +1656,7 @@ export function evaluateRevealStaleness(params: {
   const failedClipPlaces: number[] = []
   const podiumSeg = plan.segments.find((s) => s.kind === 'podium')
   if (podiumSeg && podiumSeg.kind === 'podium') {
-    for (const p of podiumSeg.places) {
+    for (const p of selectPodiumClipPlaces(podiumSeg.places)) {
       const storedClip = clipByPlace.get(p.place)
       if (
         !storedClip ||
@@ -1869,33 +1860,58 @@ export type CompetitionLiveSubscriptionPolicy = {
   tables: CompetitionLiveSubscriptionTable[]
 }
 
+/**
+ * Which live tables each Host dashboard tab shows. An event on a table the active tab
+ * does not render must not refresh it (a Judge's Scorecard should not reload Setup).
+ * `competitions` is on every tab so a stage change is always picked up.
+ */
+const HOST_TAB_LIVE_TABLES: Record<
+  'setup' | 'judges' | 'results' | 'reveal' | 'settings',
+  readonly CompetitionLiveSubscriptionTable[]
+> = {
+  setup: ['competitions', 'prawns', 'judges', 'ai_verdicts'],
+  judges: ['competitions', 'prawns', 'judges', 'scores'],
+  results: [
+    'competitions',
+    'prawns',
+    'judges',
+    'scores',
+    'prawn_comments',
+    'ai_verdicts',
+    'ai_verdict_scores',
+    'ai_verdict_comments',
+  ],
+  reveal: ['competitions'],
+  settings: ['competitions'],
+}
+
+/** Tabs that keep the 15 s polling fallback during Judging (the ones showing live results). */
+const HOST_TABS_WITH_POLLING_FALLBACK: readonly string[] = ['judges', 'results']
+
 export function resolveCompetitionLiveSubscriptionPolicy(params: {
   stage: 'setup' | 'judging' | 'closed' | string
   reveal: RevealRecord | null
   revealLines: RevealLineRecord[]
   revealClips: RevealClipRecord[]
+  /** The Host dashboard tab being viewed. Omit to watch every table for the stage. */
+  tab?: keyof typeof HOST_TAB_LIVE_TABLES
 }): CompetitionLiveSubscriptionPolicy {
-  const { stage, reveal, revealLines, revealClips } = params
+  const { stage, reveal, revealLines, revealClips, tab } = params
 
   if (stage === 'judging') {
+    const tables = tab
+      ? [...HOST_TAB_LIVE_TABLES[tab]]
+      : [...HOST_TAB_LIVE_TABLES.results]
     return {
       subscribeLiveResults: true,
-      enablePollingFallback: true,
+      enablePollingFallback:
+        !tab || HOST_TABS_WITH_POLLING_FALLBACK.includes(tab),
       subscribeRevealProgress: false,
-      tables: [
-        'competitions',
-        'prawns',
-        'judges',
-        'scores',
-        'prawn_comments',
-        'ai_verdicts',
-        'ai_verdict_scores',
-        'ai_verdict_comments',
-      ],
+      tables,
     }
   }
 
-  if (stage === 'closed') {
+  if (stage === 'closed' && (!tab || tab === 'reveal')) {
     const genReport = evaluateRevealGenerationInProgress({
       reveal,
       revealLines,
@@ -1919,63 +1935,135 @@ export function resolveCompetitionLiveSubscriptionPolicy(params: {
   }
 }
 
-export type RevealClipStepPlan =
-  | {
-      kind: 'create_turn'
-      turnIndex: number
-      turn: PodiumClipTurn
-      previousInteractionId: string | null
-    }
-  | {
-      kind: 'poll_turn'
-      turnIndex: number
-      turn: PodiumClipTurn
-      interactionId: string
-    }
-  | {
-      kind: 'finalize'
-      finalInteractionId: string
-    }
+/**
+ * How often the host page asks the server to advance a running AI Verdict. The poll is
+ * what finalizes a verdict that Gemini completed in the background, so it is never
+ * removed; but when `ai_verdicts` is covered by realtime the UI already hears about the
+ * result, and the poll only needs to be a slow fallback.
+ */
+export const AI_VERDICT_POLL_FALLBACK_MS = 15_000
+export const AI_VERDICT_POLL_NO_REALTIME_MS = 5_000
 
-export function planNextRevealClipStep(params: {
-  promptPlan: PodiumClipPromptPlan
-  completedTurns: number | null | undefined
-  lastCompletedInteractionId: string | null | undefined
-  inFlightInteractionId: string | null | undefined
-}): RevealClipStepPlan {
-  const { promptPlan } = params
-  const completedTurns = Math.max(0, Number(params.completedTurns ?? 0))
-  const lastCompleted = params.lastCompletedInteractionId?.trim() || null
-  const inFlight = params.inFlightInteractionId?.trim() || null
-  const totalTurns = promptPlan.turns.length
-
-  if (completedTurns >= totalTurns) {
-    const finalId = lastCompleted ?? inFlight ?? ''
-    return {
-      kind: 'finalize',
-      finalInteractionId: finalId,
-    }
-  }
-
-  const currentTurn = promptPlan.turns[completedTurns]
-  if (inFlight && inFlight !== lastCompleted) {
-    return {
-      kind: 'poll_turn',
-      turnIndex: completedTurns,
-      turn: currentTurn,
-      interactionId: inFlight,
-    }
-  }
-
-  return {
-    kind: 'create_turn',
-    turnIndex: completedTurns,
-    turn: currentTurn,
-    previousInteractionId: completedTurns > 0 ? lastCompleted : null,
-  }
+export function resolveAiVerdictPollIntervalMs(
+  subscribedTables: readonly string[]
+): number {
+  return subscribedTables.includes('ai_verdicts')
+    ? AI_VERDICT_POLL_FALLBACK_MS
+    : AI_VERDICT_POLL_NO_REALTIME_MS
 }
 
-export const REVEAL_CLIP_STUCK_THRESHOLD_MS = 20_000
+/**
+ * Which Gemini interaction a clip job should keep polling instead of starting a new one.
+ * A clip is a single interaction, so this is the stored `gemini_interaction_id`. Rows
+ * written by the old chained multi-turn jobs may only have `last_completed_interaction_id`,
+ * which is itself a finished video and is reused. A changed fingerprint, or a request not
+ * to resume, always starts fresh.
+ */
+export function resolveRevealClipResumeInteractionId(params: {
+  resumeExisting: boolean
+  existingRow:
+    | {
+        source_fingerprint?: string | null
+        gemini_interaction_id?: string | null
+        last_completed_interaction_id?: string | null
+      }
+    | null
+    | undefined
+  sourceFingerprint: string
+}): string | null {
+  const { existingRow } = params
+  if (
+    !params.resumeExisting ||
+    !existingRow ||
+    (existingRow.source_fingerprint ?? '') !== params.sourceFingerprint
+  ) {
+    return null
+  }
+  return (
+    existingRow.gemini_interaction_id?.trim() ||
+    existingRow.last_completed_interaction_id?.trim() ||
+    null
+  )
+}
+
+/**
+ * Clip jobs write a liveness heartbeat (`updated_at`) at most this often while a
+ * Gemini turn is polling. Kept coarse because `reveal_clips` is a realtime table.
+ */
+export const REVEAL_CLIP_HEARTBEAT_INTERVAL_MS = 30_000
+
+/**
+ * A `generating` clip with no state or heartbeat write for this long is treated as
+ * interrupted and is resumed. Must stay comfortably above the heartbeat interval.
+ */
+export const REVEAL_CLIP_STUCK_THRESHOLD_MS = 90_000
+
+/**
+ * Decides which clips a "regenerate entire Reveal" must redo. A clip is kept (not
+ * deleted, not regenerated, not re-billed) only when it is `ready`, has a stored
+ * video, and its source fingerprint still matches the current plan. `force` redoes
+ * everything. Existing rows for places no longer in the plan are always dropped.
+ */
+export function selectClipPlacesToRegenerate(params: {
+  existingClips: ReadonlyArray<{
+    place: number
+    status: string | null
+    storage_path: string | null
+    source_fingerprint: string | null
+  }>
+  desiredClips: ReadonlyArray<{ place: number; sourceFingerprint: string }>
+  force?: boolean
+}): { keepPlaces: number[]; regeneratePlaces: number[]; dropPlaces: number[] } {
+  const existingByPlace = new Map(
+    params.existingClips.map((c) => [Number(c.place), c])
+  )
+  const desiredPlaces = new Set(params.desiredClips.map((c) => c.place))
+  const keepPlaces: number[] = []
+  const regeneratePlaces: number[] = []
+
+  for (const desired of params.desiredClips) {
+    const existing = existingByPlace.get(desired.place)
+    const reusable =
+      !params.force &&
+      existing?.status === 'ready' &&
+      Boolean(existing.storage_path) &&
+      (existing.source_fingerprint ?? '') === desired.sourceFingerprint
+    if (reusable) keepPlaces.push(desired.place)
+    else regeneratePlaces.push(desired.place)
+  }
+
+  const dropPlaces = Array.from(existingByPlace.keys()).filter(
+    (place) => !desiredPlaces.has(place)
+  )
+  return { keepPlaces, regeneratePlaces, dropPlaces }
+}
+
+const REVEAL_CLIP_PROGRESS_FIELDS = [
+  'status',
+  'completed_turns',
+  'last_completed_interaction_id',
+  'gemini_interaction_id',
+  'storage_path',
+  'error_message',
+  'attempt_count',
+  'source_fingerprint',
+  'target_seconds',
+] as const
+
+/**
+ * True when a realtime `reveal_clips` update only touched the liveness heartbeat
+ * (`updated_at`), so the host UI has nothing new to show and can skip a refresh.
+ * Returns false when the previous row is unknown.
+ */
+export function isRevealClipHeartbeatOnlyChange(
+  previous: Record<string, unknown> | null | undefined,
+  next: Record<string, unknown> | null | undefined
+): boolean {
+  if (!previous || !next) return false
+  return REVEAL_CLIP_PROGRESS_FIELDS.every(
+    (field) => (previous[field] ?? null) === (next[field] ?? null)
+  )
+}
 
 export function isRevealClipStuckGenerating(params: {
   status: RevealClipStatus | string | null | undefined
@@ -2211,7 +2299,7 @@ export function buildLocationBriefingPrompt(params: {
 }
 
 // ============================================================================
-// Issue #73: Opening Clip (Omni Flash 10-20s sports-broadcast intro)
+// Issue #73: Opening Clip (Omni Flash 10s sports-broadcast intro)
 // ============================================================================
 
 export const OPENING_CLIP_MAX_CARTOON_REFS = 4
@@ -2233,10 +2321,7 @@ export function buildOpeningClipPrompts(params: {
   locationNickname?: string | null
   locationBriefing?: string | null
   cartoonCount: number
-  targetSeconds?: 10 | 20
 }): PodiumClipPromptPlan {
-  const targetSeconds = params.targetSeconds === 10 ? 10 : 20
-  const turnCount = targetSeconds === 10 ? 1 : 2
   const nickname = params.locationNickname?.trim() || null
   const briefing = params.locationBriefing?.trim() || null
   const includeLineup =
@@ -2267,32 +2352,16 @@ export function buildOpeningClipPrompts(params: {
     },
   ]
 
-  if (turnCount >= 2) {
-    turns.push({
-      turnIndex: 1,
-      durationSeconds: 10,
-      prompt: includeLineup
-        ? `Extend this video. The camera sweeps across the illuminated arena banners reading ${bannerText} as confetti and stadium spotlights frame the contender line-up of cartoon Peelers on equal footing with no hint of placings. Triumphant broadcast fanfare swells with crowd cheers. No real people and no spoken dialogue.`
-        : `Extend this video. The camera sweeps toward the center-stage championship prawn crest under the illuminated arena banners reading ${bannerText} with golden pyrotechnics, confetti, and triumphant broadcast fanfare. Do not show any human faces and include no spoken dialogue.`,
-    })
-  }
-
   return {
     place: 0,
     ordinalPlace: 'Opening',
     prawnId: '',
     prawnLabel: '',
     peelerName: params.competitionDisplayName,
-    targetSeconds: turns.length * 10,
+    targetSeconds: REVEAL_CLIP_SECONDS,
     model: REVEAL_PODIUM_CLIP_MODEL_ID,
     aspectRatio: '16:9',
-    resolution: '1080p',
+    resolution: REVEAL_CLIP_RESOLUTION,
     turns,
   }
 }
-
-
-
-
-
-
