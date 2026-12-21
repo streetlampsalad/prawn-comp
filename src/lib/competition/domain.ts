@@ -1,4 +1,5 @@
 import { formatGeminiErrorPlainly } from '@/lib/gemini/errors'
+import { GEMINI_MODELS, normalizeModelId } from '@/lib/gemini/models'
 
 export type CompetitionStage = 'setup' | 'judging' | 'closed'
 
@@ -1078,7 +1079,30 @@ function formatContextSizeLabel(limit: number | null | undefined): string {
   return `${limit} tokens`
 }
 
+/**
+ * Gemini 4 models are named, not numbered: `gemini-4-carbon`, `gemini-4-neon`,
+ * `gemini-helium`, `gemini-4-hydrogen` (and the retired `gemini-4-argon`).
+ * `gemini-helium` has no "4" in its id, so the family name is matched too.
+ */
+const GEMINI_4_FAMILY_RANKS: ReadonlyArray<readonly [string, number]> = [
+  ['argon', 4.5],
+  ['carbon', 4],
+  ['neon', 3.5],
+  ['helium', 2.5],
+  ['hydrogen', 2.5],
+]
+
+function findGemini4Family(id: string): number | null {
+  const lower = id.toLowerCase()
+  if (!/^gemini-(?:4-)?(?:argon|carbon|neon|helium|hydrogen)(?:-|$)/.test(lower)) {
+    return null
+  }
+  const hit = GEMINI_4_FAMILY_RANKS.find(([name]) => lower.includes(name))
+  return hit ? hit[1] : null
+}
+
 function extractModelVersionScore(id: string): number {
+  if (findGemini4Family(id) !== null) return 4
   const match = id.match(/^gemini-(\d+(?:\.\d+)?)/i)
   if (!match) return 0
   const parsed = Number.parseFloat(match[1])
@@ -1086,8 +1110,10 @@ function extractModelVersionScore(id: string): number {
 }
 
 function extractModelTierRank(id: string): number {
+  const gemini4 = findGemini4Family(id)
+  if (gemini4 !== null) return gemini4
   const lower = id.toLowerCase()
-  if (lower.includes('argon') || lower.includes('ultra')) return 4
+  if (lower.includes('ultra')) return 4
   if (lower.includes('pro')) return 3
   if (lower.includes('flash') && !lower.includes('lite')) return 2
   if (lower.includes('flash-lite') || lower.includes('lite')) return 1
@@ -1110,7 +1136,7 @@ export function filterAndSortJudgeCapableModels(
     const rawName = (raw.name ?? '').trim()
     if (!rawName) continue
 
-    const id = rawName.replace(/^models\//i, '').trim()
+    const id = normalizeModelId(rawName)
     if (!id || seenIds.has(id)) continue
 
     const lowerId = id.toLowerCase()
@@ -1189,7 +1215,8 @@ export function filterAndSortJudgeCapableModels(
 /**
  * Selects the default model for the AI Judge model picker (Issue #33):
  * - Pre-selects `lastUsedModelId` if it exists in the available list
- * - Otherwise selects the latest non-lite Flash model (or any Flash model)
+ * - Otherwise selects the configured default (`GEMINI_MODELS.judgeDefault`) if available
+ * - Otherwise the latest non-lite Flash model (or any Flash model)
  * - Falls back to the first model in the sorted list
  */
 export function selectDefaultJudgeModel(
@@ -1199,10 +1226,13 @@ export function selectDefaultJudgeModel(
   if (models.length === 0) return ''
 
   if (lastUsedModelId) {
-    const normalizedLast = lastUsedModelId.replace(/^models\//i, '').trim()
+    const normalizedLast = normalizeModelId(lastUsedModelId)
     const match = models.find((m) => m.id === normalizedLast)
     if (match) return match.id
   }
+
+  const configured = models.find((m) => m.id === GEMINI_MODELS.judgeDefault)
+  if (configured) return configured.id
 
   const latestStandardFlash = models.find(
     (m) =>
