@@ -6,14 +6,15 @@
  * and Criteria, comparing the uncalibrated ("old") prompt against the calibrated ("new") prompt
  * with leave-one-year-out Reference Prawns and the Judging Guide.
  *
- * Writes NOTHING to Supabase.
+ * Writes NOTHING to Supabase. Keep the default model in step with `GEMINI_MODELS.judgeDefault`
+ * in src/lib/gemini/models.ts (this script is plain Node and cannot import it).
  *
  * Usage:
  *   node scripts/backtest-ai-judge.mjs [options] [year-folder...]
  *
  * Options:
  *   --mode <old|new|both>   Prompt mode to run (default: both)
- *   --model <model-id>      Gemini model ID (default: gemini-3.8-flash)
+ *   --model <model-id>      Gemini model ID (default: gemini-helium)
  *   --out <path>            Markdown report output path (default: .scratch/backtest-report.md)
  *   --help                  Show usage information
  */
@@ -52,7 +53,7 @@ function printHelp() {
 
 Options:
   --mode <old|new|both>   Prompt mode to run (default: both)
-  --model <model-id>      Gemini model ID (default: gemini-3.8-flash)
+  --model <model-id>      Gemini model ID (default: gemini-helium)
   --out <path>            Markdown report output path (default: .scratch/backtest-report.md)
   --help                  Show this help message
 `)
@@ -279,7 +280,7 @@ async function main() {
 
   const args = process.argv.slice(2)
   let mode = 'both'
-  let modelId = 'gemini-3.8-flash'
+  let modelId = 'gemini-helium'
   let outPath = path.resolve(process.cwd(), '.scratch', 'backtest-report.md')
   const folders = []
 
@@ -297,7 +298,7 @@ async function main() {
       continue
     }
     if (arg === '--model') {
-      modelId = (args[++i] ?? 'gemini-3.8-flash').replace(/^models\//i, '').trim()
+      modelId = (args[++i] ?? 'gemini-helium').replace(/^models\//i, '').trim()
       continue
     }
     if (arg === '--out') {

@@ -6,11 +6,14 @@
  * `judgeDefault`.
  */
 export const GEMINI_MODELS = {
-  /** AI Judge model pre-selected in the picker when nothing was used before. */
-  judgeDefault: 'gemini-3.8-flash',
-  /** Reveal announcer script. Candidate for `gemini-3.5-flash-lite` (ADR 0007). */
-  revealScript: 'gemini-3.8-flash',
-  /** Location Briefing with Google Search and Maps grounding. Same candidate as the script. */
+  /** AI Judge model pre-selected in the picker when nothing was used before (backtest in ADR 0007). */
+  judgeDefault: 'gemini-helium',
+  /** Reveal announcer script. Lite is as good here and several times cheaper (ADR 0007). */
+  revealScript: 'gemini-3.5-flash-lite',
+  /**
+   * Location Briefing with Google Search and Maps grounding. Must stay on a model that
+   * accepts both tools in one request: `gemini-3.5-flash-lite` returns a 400 (ADR 0007).
+   */
   locationBriefing: 'gemini-3.8-flash',
   /** Announcer voice. */
   tts: 'gemini-3.8-flash-tts',

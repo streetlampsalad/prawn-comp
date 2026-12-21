@@ -17,7 +17,7 @@ Builds on [SPEC-v9.md](./SPEC-v9.md). Terms in **bold** are defined in [GLOSSARY
 - One registry (`src/lib/gemini/models.ts`) names the model for every feature. Call sites and the **Reveal** prompt builders read from it.
 - Video moves to `gemini-omni-1.2-flash`. Video prompts describe each attached image by position and role instead of using `<IMAGE_REF_n>` tags, and are rebuilt from the images that actually loaded.
 - The AI Judge picker understands the Gemini 4 family and prefers the configured default.
-- The default AI Judge model and the cheaper Lite model for the script and briefing are chosen by measurement (backtest and a side-by-side read), not assumed.
+- The default AI Judge model and the cheaper Lite model for the script are chosen by measurement (backtest and a side-by-side read), not assumed. Result: `gemini-helium` for the judge, `gemini-3.5-flash-lite` for the script, and the Location Briefing stays on `gemini-3.8-flash` because the Lite model cannot combine Search and Maps.
 - Not changing: the Interactions API usage, single 10 s 720p clips, `gemini-3.8-flash-tts` for the announcer, `gemini-nano-banana-2.1` for Cartoon Portraits.
 
 ## User Stories
@@ -27,7 +27,7 @@ Builds on [SPEC-v9.md](./SPEC-v9.md). Terms in **bold** are defined in [GLOSSARY
 1. As a **Host**, I want the **Reveal** video to keep working after Google retires an older video model, so that the **Opening Clip** and **Podium Clip** are still generated.
 2. As a **Host**, I want the newest Gemini models listed first in the AI Judge model picker, so that I can pick a current model without scrolling.
 3. As a **Host**, I want the default AI Judge model to be the cheapest one that still agrees with past results, so that re-judging costs little.
-4. As a **Host**, I want the Reveal script and Location Briefing to use a cheaper model when the output is just as good, so that a Reveal costs less.
+4. As a **Host**, I want the Reveal script to use a cheaper model when the output is just as good, so that a Reveal costs less.
 
 ### Maintainer
 
@@ -59,6 +59,6 @@ Builds on [SPEC-v9.md](./SPEC-v9.md). Terms in **bold** are defined in [GLOSSARY
 1. `npm run lint`, `npm run type-check` and `npm test` pass.
 2. The AI Judge picker lists Gemini 4 models first and pre-selects the configured default.
 3. Generate a **Reveal**: both clips use `gemini-omni-1.2-flash` (`reveal_clips.model_id`), are 10 s at 720p, and show the prawn and cartoon correctly.
-4. Run the backtest for `gemini-3.8-flash`, `gemini-helium` and `gemini-3.5-flash-lite`; record the numbers in ADR 0007 and update `judgeDefault`.
-5. Compare one script and briefing from `gemini-3.5-flash-lite` with `gemini-3.8-flash`; switch `revealScript` and `locationBriefing` if the Lite output is as good and grounding still works.
+4. Done: backtest for `gemini-3.8-flash`, `gemini-helium` and `gemini-3.5-flash-lite`; numbers are in ADR 0007 and `judgeDefault` is `gemini-helium`.
+5. Done: script and briefing compared on `gemini-3.5-flash-lite` and `gemini-3.8-flash`; `revealScript` moved, `locationBriefing` kept (see ADR 0007).
 6. Regenerate one Cartoon Portrait and confirm a square 1K image.
