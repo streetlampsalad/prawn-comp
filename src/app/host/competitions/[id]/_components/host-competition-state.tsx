@@ -171,7 +171,7 @@ export function useHostCompetitionState({
   tab,
   competition: serverCompetition,
   peelers,
-  criteria,
+  criteria: serverCriteria,
   prawns: serverPrawns,
   judges: serverJudges,
   scores,
@@ -183,7 +183,7 @@ export function useHostCompetitionState({
   reveal = null,
   revealLines = [],
   revealClips = [],
-  moments = [],
+  moments: serverMoments = [],
   siteOrigin,
   geminiApiKeyConfigured = false,
 }: HostCompetitionProps) {
@@ -195,14 +195,24 @@ export function useHostCompetitionState({
       prawns: serverPrawns,
       judges: serverJudges,
       comments: serverComments,
+      criteria: serverCriteria,
+      moments: serverMoments,
     }),
-    [serverCompetition, serverPrawns, serverJudges, serverComments],
+    [
+      serverCompetition,
+      serverPrawns,
+      serverJudges,
+      serverComments,
+      serverCriteria,
+      serverMoments,
+    ],
   )
   const [optimisticState, addOptimisticPatch] = useOptimistic(
     serverOptimisticBase,
     applyHostOptimisticPatch,
   )
-  const { competition, prawns, judges, comments } = optimisticState
+  const { competition, prawns, judges, comments, criteria, moments } =
+    optimisticState
 
   const isSetup = competition.stage === 'setup'
   const isJudging = competition.stage === 'judging'

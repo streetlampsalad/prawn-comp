@@ -646,6 +646,12 @@ export function SetupTab() {
                                 `label-prawn:${prawn.id}`,
                                 () => updatePrawnLabelAction(fd),
                                 `Updated ${prawn.peeler_name}'s Prawn to Prawn ${nextLabel}.`,
+                                undefined,
+                                {
+                                  type: 'prawn-label',
+                                  prawnId: prawn.id,
+                                  label: nextLabel,
+                                },
                               )
                             }}
                             className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-bold text-slate-900 focus:border-amber-600 focus:outline-none disabled:opacity-60"
@@ -1005,16 +1011,22 @@ export function SetupTab() {
                       <div className="flex items-center gap-1.5">
                         <PendingButton
                           type="button"
-                          pending={isActionPending(`move-crit:${c.id}:up`)}
                           disabled={idx === 0 || isPending}
-                          pendingLabel="…"
                           onClick={() => {
                             const fd = new FormData()
                             fd.set('competition_id', competition.id)
                             fd.set('criterion_id', c.id)
                             fd.set('direction', 'up')
-                            runAction(`move-crit:${c.id}:up`, () =>
-                              moveCriterionAction(fd),
+                            runAction(
+                              `move-crit:${c.id}:up`,
+                              () => moveCriterionAction(fd),
+                              undefined,
+                              undefined,
+                              {
+                                type: 'criterion-moved',
+                                criterionId: c.id,
+                                direction: 'up',
+                              },
                             )
                           }}
                           className="rounded-lg border border-slate-200 px-2 py-1 text-xs disabled:opacity-40"
@@ -1024,16 +1036,22 @@ export function SetupTab() {
                         </PendingButton>
                         <PendingButton
                           type="button"
-                          pending={isActionPending(`move-crit:${c.id}:down`)}
                           disabled={idx === criteria.length - 1 || isPending}
-                          pendingLabel="…"
                           onClick={() => {
                             const fd = new FormData()
                             fd.set('competition_id', competition.id)
                             fd.set('criterion_id', c.id)
                             fd.set('direction', 'down')
-                            runAction(`move-crit:${c.id}:down`, () =>
-                              moveCriterionAction(fd),
+                            runAction(
+                              `move-crit:${c.id}:down`,
+                              () => moveCriterionAction(fd),
+                              undefined,
+                              undefined,
+                              {
+                                type: 'criterion-moved',
+                                criterionId: c.id,
+                                direction: 'down',
+                              },
                             )
                           }}
                           className="rounded-lg border border-slate-200 px-2 py-1 text-xs disabled:opacity-40"

@@ -266,11 +266,7 @@ export function RevealTab() {
                         <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                           <PendingButton
                             type="button"
-                            pending={isActionPending(
-                              `move-moment-up:${moment.id}`,
-                            )}
                             disabled={isFirst || isPending}
-                            pendingLabel="…"
                             aria-label={`Move Moment ${idx + 1} up`}
                             onClick={() =>
                               runAction(
@@ -282,6 +278,12 @@ export function RevealTab() {
                                     direction: 'up',
                                   }),
                                 'Moment order updated.',
+                                undefined,
+                                {
+                                  type: 'moment-moved',
+                                  momentId: moment.id,
+                                  direction: 'up',
+                                },
                               )
                             }
                             className="rounded-lg border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
@@ -290,11 +292,7 @@ export function RevealTab() {
                           </PendingButton>
                           <PendingButton
                             type="button"
-                            pending={isActionPending(
-                              `move-moment-down:${moment.id}`,
-                            )}
                             disabled={isLast || isPending}
-                            pendingLabel="…"
                             aria-label={`Move Moment ${idx + 1} down`}
                             onClick={() =>
                               runAction(
@@ -306,6 +304,12 @@ export function RevealTab() {
                                     direction: 'down',
                                   }),
                                 'Moment order updated.',
+                                undefined,
+                                {
+                                  type: 'moment-moved',
+                                  momentId: moment.id,
+                                  direction: 'down',
+                                },
                               )
                             }
                             className="rounded-lg border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"

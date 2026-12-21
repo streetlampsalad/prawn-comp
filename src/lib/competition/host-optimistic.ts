@@ -1,5 +1,7 @@
 import type {
   Competition,
+  CompetitionMoment,
+  Criterion,
   Judge,
   Prawn,
   PrawnCommentRecord,
@@ -17,6 +19,8 @@ export interface HostOptimisticState {
   prawns: Prawn[]
   judges: Judge[]
   comments: PrawnCommentRecord[]
+  criteria: Criterion[]
+  moments: CompetitionMoment[]
 }
 
 export type HostOptimisticPatch =
@@ -30,6 +34,29 @@ export type HostOptimisticPatch =
     }
   | { type: 'ai-count-in-results'; value: boolean }
   | { type: 'active-ai-verdict'; verdictId: string }
+  | { type: 'prawn-label'; prawnId: string; label: string }
+  | { type: 'criterion-moved'; criterionId: string; direction: 'up' | 'down' }
+  | { type: 'moment-moved'; momentId: string; direction: 'up' | 'down' }
+
+/**
+ * Swaps an item with its neighbour (and their `sort_order` values, so anything that
+ * re-sorts by it agrees). Returns the same array when the move is not possible, which
+ * is also what the server does at either end of the list.
+ */
+export function moveItemById<T extends { id: string; sort_order: number }>(
+  list: readonly T[],
+  id: string,
+  direction: 'up' | 'down'
+): T[] {
+  const idx = list.findIndex((item) => item.id === id)
+  const swapIdx = direction === 'up' ? idx - 1 : idx + 1
+  if (idx === -1 || swapIdx < 0 || swapIdx >= list.length) return [...list]
+  const next = [...list]
+  // The neighbour takes the moved item's slot and sort_order, and vice versa.
+  next[idx] = { ...list[swapIdx], sort_order: list[idx].sort_order }
+  next[swapIdx] = { ...list[idx], sort_order: list[swapIdx].sort_order }
+  return next
+}
 
 export function applyHostOptimisticPatch(
   state: HostOptimisticState,
@@ -66,6 +93,23 @@ export function applyHostOptimisticPatch(
           ...state.competition,
           ai_judge_count_in_results: patch.value,
         },
+      }
+    case 'prawn-label':
+      return {
+        ...state,
+        prawns: state.prawns.map((p) =>
+          p.id === patch.prawnId ? { ...p, label: patch.label } : p
+        ),
+      }
+    case 'criterion-moved':
+      return {
+        ...state,
+        criteria: moveItemById(state.criteria, patch.criterionId, patch.direction),
+      }
+    case 'moment-moved':
+      return {
+        ...state,
+        moments: moveItemById(state.moments, patch.momentId, patch.direction),
       }
     case 'active-ai-verdict':
       return {

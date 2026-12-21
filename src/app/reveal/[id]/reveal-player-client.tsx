@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useOptimistic,
   useReducer,
   useRef,
   useState,
@@ -245,7 +246,7 @@ export function RevealPlayerClient({
   eligibility,
   championPastWinStatus,
   reveal,
-  revealLines,
+  revealLines: serverRevealLines,
   revealClips,
   comments = [],
   judges = [],
@@ -265,6 +266,23 @@ export function RevealPlayerClient({
   initialPreviewOpen?: boolean
 }) {
   const router = useRouter()
+  // A saved script line shows its new text at once, with its audio marked pending until
+  // the voice is regenerated; the server's rows replace this when the action settles.
+  const [revealLines, addOptimisticLineEdit] = useOptimistic(
+    serverRevealLines,
+    (lines, edit: { beatKey: string; text: string }) =>
+      lines.map((line) =>
+        line.beat_key === edit.beatKey
+          ? {
+              ...line,
+              text: edit.text,
+              edited_by_host: true,
+              audio_status: 'pending' as const,
+              audio_error: null,
+            }
+          : line
+      )
+  )
   const stageContainerRef = useRef<HTMLDivElement | null>(null)
   const announcerAudioRef = useRef<HTMLAudioElement | null>(null)
   const totalBeats = plan.flatBeats.length
@@ -1939,6 +1957,10 @@ export function RevealPlayerClient({
                     setActionError(null)
                     setActionMessage(null)
                     startTransition(async () => {
+                      addOptimisticLineEdit({
+                        beatKey: currentBeat.beatKey,
+                        text: editingLineText.trim(),
+                      })
                       const res = await updateRevealLineTextAction({
                         competitionId: competition.id,
                         beatKey: currentBeat.beatKey,

@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useTransition } from 'react'
+import { useOptimistic, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { PendingButton } from '@/components/pending-button'
 import {
@@ -21,7 +21,13 @@ import {
   type Peeler,
 } from '@/lib/competition/domain'
 
-export function PeelersManager({ peelers }: { peelers: Peeler[] }) {
+export function PeelersManager({ peelers: serverPeelers }: { peelers: Peeler[] }) {
+  // A rename shows at once and falls back to the server's name if the action fails.
+  const [peelers, addOptimisticRename] = useOptimistic(
+    serverPeelers,
+    (list, patch: { id: string; name: string }) =>
+      list.map((p) => (p.id === patch.id ? { ...p, name: patch.name } : p)),
+  )
   const [newName, setNewName] = useState('')
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editingName, setEditingName] = useState('')
@@ -56,7 +62,9 @@ export function PeelersManager({ peelers }: { peelers: Peeler[] }) {
     const fd = new FormData()
     fd.set('id', id)
     fd.set('name', editingName)
+    const nextName = editingName.trim()
     startTransition(async () => {
+      if (nextName) addOptimisticRename({ id, name: nextName })
       const res = await renamePeelerAction(fd)
       if (!res.ok) {
         setError(res.error ?? 'Failed to rename Peeler.')
