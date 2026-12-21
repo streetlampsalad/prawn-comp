@@ -1,6 +1,6 @@
 import { CompetitionTabPage } from '../competition-detail-data'
 
-// The Competition page loads Gemini-backed work in the background (Reveal, AI Judge).
+// Setup hosts the AI Judge panel, whose Server Actions start long Gemini jobs.
 export const maxDuration = 300
 
 export default function SetupTab({

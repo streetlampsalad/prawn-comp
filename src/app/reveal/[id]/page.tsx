@@ -32,6 +32,7 @@ import {
   type RevealRecord,
 } from '@/lib/competition/reveal'
 import { RevealPlayerClient } from './reveal-player-client'
+import { REVEAL_SIGNED_URL_SECONDS } from '@/lib/supabase/signed-urls'
 
 export const maxDuration = 300
 
@@ -207,7 +208,7 @@ async function RevealPageData({
   if (prawnPathsToSign.length > 0) {
     const { data: signedList } = await supabase.storage
       .from('prawn-media')
-      .createSignedUrls(prawnPathsToSign, 14400)
+      .createSignedUrls(prawnPathsToSign, REVEAL_SIGNED_URL_SECONDS)
     for (const item of signedList ?? []) {
       if (item.path && item.signedUrl) {
         signedPrawnMediaUrls.set(item.path, item.signedUrl)
@@ -228,7 +229,7 @@ async function RevealPageData({
   if (revealMediaPaths.length > 0) {
     const { data: signedRevealList } = await supabase.storage
       .from('reveal-media')
-      .createSignedUrls(revealMediaPaths, 14400)
+      .createSignedUrls(revealMediaPaths, REVEAL_SIGNED_URL_SECONDS)
     for (const item of signedRevealList ?? []) {
       if (item.path && item.signedUrl) {
         signedRevealMediaUrls.set(item.path, item.signedUrl)
@@ -245,7 +246,7 @@ async function RevealPageData({
   if (momentPathsToSign.length > 0) {
     const { data: signedMomentList } = await supabase.storage
       .from('competition-moments')
-      .createSignedUrls(momentPathsToSign, 14400)
+      .createSignedUrls(momentPathsToSign, REVEAL_SIGNED_URL_SECONDS)
     for (const item of signedMomentList ?? []) {
       if (item.path && item.signedUrl) {
         signedMomentUrls.set(item.path, item.signedUrl)

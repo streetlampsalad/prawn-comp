@@ -34,6 +34,7 @@ import type {
   RevealLineRecord,
   RevealRecord,
 } from '@/lib/competition/reveal'
+import { HOST_SIGNED_URL_SECONDS } from '@/lib/supabase/signed-urls'
 
 /** Runs `run` only when the tab needs that data; otherwise resolves to `{ data: null }`. */
 function when<T>(
@@ -230,7 +231,7 @@ async function CompetitionDetailData({
   if (pathsToSign.length > 0) {
     const { data: signedList } = await supabase.storage
       .from('prawn-media')
-      .createSignedUrls(pathsToSign, 3600)
+      .createSignedUrls(pathsToSign, HOST_SIGNED_URL_SECONDS)
     for (const item of signedList ?? []) {
       if (item.path && item.signedUrl) {
         signedUrlByPath.set(item.path, item.signedUrl)
@@ -277,7 +278,7 @@ async function CompetitionDetailData({
   if (momentPathsToSign.length > 0) {
     const { data: signedMomentList } = await supabase.storage
       .from('competition-moments')
-      .createSignedUrls(momentPathsToSign, 60 * 60 * 6)
+      .createSignedUrls(momentPathsToSign, HOST_SIGNED_URL_SECONDS)
     for (const item of signedMomentList ?? []) {
       if (item.path && item.signedUrl) {
         momentSignedUrlByPath.set(item.path, item.signedUrl)

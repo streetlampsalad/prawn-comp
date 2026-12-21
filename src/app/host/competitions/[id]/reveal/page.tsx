@@ -1,6 +1,6 @@
 import { CompetitionTabPage } from '../competition-detail-data'
 
-// The Competition page loads Gemini-backed work in the background (Reveal, AI Judge).
+// Reveal generation (script, voices, clips, briefing) runs as long background jobs.
 export const maxDuration = 300
 
 export default function RevealTab({

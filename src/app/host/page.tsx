@@ -9,6 +9,7 @@ import {
   type Peeler,
   type PeelerPastWin,
 } from '@/lib/competition/domain'
+import { HOST_SIGNED_URL_SECONDS } from '@/lib/supabase/signed-urls'
 
 function formatBytes(bytes: number): string {
   if (bytes <= 0) return '0 MB'
@@ -79,7 +80,7 @@ async function DashboardData() {
   if (portraitPathsToSign.length > 0) {
     const { data: signedList } = await supabase.storage
       .from('peeler-portraits')
-      .createSignedUrls(portraitPathsToSign, 3600)
+      .createSignedUrls(portraitPathsToSign, HOST_SIGNED_URL_SECONDS)
     for (const item of signedList ?? []) {
       if (item.path && item.signedUrl) {
         signedPortraitUrls.set(item.path, item.signedUrl)
