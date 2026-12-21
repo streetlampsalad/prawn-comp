@@ -309,9 +309,7 @@ export function AiJudgePanel() {
                         aria-checked={Boolean(
                           competition.ai_judge_count_in_results,
                         )}
-                        pending={isActionPending('toggle-ai-count-in-results')}
                         disabled={!isJudging || isPending}
-                        pendingLabel="Updating…"
                         onClick={() => {
                           const fd = new FormData()
                           fd.set('competition_id', competition.id)
@@ -327,6 +325,11 @@ export function AiJudgePanel() {
                             competition.ai_judge_count_in_results
                               ? '🤖 AI Judge removed from counted results.'
                               : '🤖 AI Judge is now counted in results!',
+                            undefined,
+                            {
+                              type: 'ai-count-in-results',
+                              value: !competition.ai_judge_count_in_results,
+                            },
                           )
                         }}
                         className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${
@@ -505,13 +508,9 @@ export function AiJudgePanel() {
                               {canActivate ? (
                                 <PendingButton
                                   type="button"
-                                  pending={isActionPending(
-                                    `use-ai-verdict:${verdict.id}`,
-                                  )}
                                   disabled={
                                     isPending || Boolean(runningAiVerdict)
                                   }
-                                  pendingLabel="Switching…"
                                   onClick={() => {
                                     const fd = new FormData()
                                     fd.set('competition_id', competition.id)
@@ -520,6 +519,11 @@ export function AiJudgePanel() {
                                       `use-ai-verdict:${verdict.id}`,
                                       () => setActiveAiVerdictAction(fd),
                                       `🤖 Switched Active AI Verdict to ${verdict.model_id}.`,
+                                      undefined,
+                                      {
+                                        type: 'active-ai-verdict',
+                                        verdictId: verdict.id,
+                                      },
                                     )
                                   }}
                                   className="rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50"

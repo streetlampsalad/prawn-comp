@@ -670,11 +670,7 @@ export function SetupTab() {
                       {!isSetup ? (
                         <PendingButton
                           type="button"
-                          pending={isActionPending(`dq-prawn:${prawn.id}`)}
                           disabled={isPending}
-                          pendingLabel={
-                            prawn.disqualified ? 'Undoing…' : 'Disqualifying…'
-                          }
                           onClick={() => {
                             const fd = new FormData()
                             fd.set('competition_id', competition.id)
@@ -686,6 +682,12 @@ export function SetupTab() {
                               prawn.disqualified
                                 ? `Reinstated Prawn ${prawn.label ?? ''}.`
                                 : `Disqualified Prawn ${prawn.label ?? ''}.`,
+                              undefined,
+                              {
+                                type: 'prawn-disqualified',
+                                prawnId: prawn.id,
+                                disqualified: !prawn.disqualified,
+                              },
                             )
                           }}
                           className="rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-60"

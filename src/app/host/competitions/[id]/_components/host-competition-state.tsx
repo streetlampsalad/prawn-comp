@@ -7,6 +7,7 @@ import {
   useLayoutEffect,
   useMemo,
   useEffect,
+  useOptimistic,
 } from 'react'
 import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
@@ -61,6 +62,10 @@ import {
   type RevealRecord,
 } from '@/lib/competition/reveal'
 import { deriveReferencePrawns } from '@/lib/gemini/calibration'
+import {
+  applyHostOptimisticPatch,
+  type HostOptimisticPatch,
+} from '@/lib/competition/host-optimistic'
 import { type HostTab } from '@/lib/competition/host-tabs'
 
 const MAX_VIDEO_BYTES = 50 * 1024 * 1024
@@ -164,13 +169,13 @@ export type HostCompetitionProps = {
  */
 export function useHostCompetitionState({
   tab,
-  competition,
+  competition: serverCompetition,
   peelers,
   criteria,
-  prawns,
-  judges,
+  prawns: serverPrawns,
+  judges: serverJudges,
   scores,
-  comments,
+  comments: serverComments,
   aiVerdicts = [],
   aiVerdictScores = [],
   aiVerdictComments = [],
@@ -182,6 +187,23 @@ export function useHostCompetitionState({
   siteOrigin,
   geminiApiKeyConfigured = false,
 }: HostCompetitionProps) {
+  // Quick toggles show their result at once (useOptimistic) and fall back to the server's
+  // data when the action settles, which also rolls a failed action back.
+  const serverOptimisticBase = useMemo(
+    () => ({
+      competition: serverCompetition,
+      prawns: serverPrawns,
+      judges: serverJudges,
+      comments: serverComments,
+    }),
+    [serverCompetition, serverPrawns, serverJudges, serverComments],
+  )
+  const [optimisticState, addOptimisticPatch] = useOptimistic(
+    serverOptimisticBase,
+    applyHostOptimisticPatch,
+  )
+  const { competition, prawns, judges, comments } = optimisticState
+
   const isSetup = competition.stage === 'setup'
   const isJudging = competition.stage === 'judging'
   const isClosed = competition.stage === 'closed'
@@ -766,12 +788,14 @@ export function useHostCompetitionState({
     fn: () => Promise<{ ok: boolean; error?: string }>,
     successMsg?: string,
     onSuccess?: () => void,
+    optimisticPatch?: HostOptimisticPatch,
   ) {
     if (isPending) return
     setBannerError(null)
     setBannerSuccess(null)
     setPendingKey(key)
     startTransition(async () => {
+      if (optimisticPatch) addOptimisticPatch(optimisticPatch)
       const res = await fn()
       if (!res.ok) {
         setBannerError(res.error ?? 'Operation failed.')

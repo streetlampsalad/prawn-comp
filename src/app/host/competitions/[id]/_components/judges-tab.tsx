@@ -306,11 +306,7 @@ export function JudgesTab() {
                     {judge.submitted_at ? (
                       <PendingButton
                         type="button"
-                        pending={isActionPending(`exclude-judge:${judge.id}`)}
                         disabled={isPending}
-                        pendingLabel={
-                          judge.excluded ? 'Including…' : 'Excluding…'
-                        }
                         onClick={() => {
                           const fd = new FormData()
                           fd.set('competition_id', competition.id)
@@ -322,6 +318,12 @@ export function JudgesTab() {
                             judge.excluded
                               ? `Restored ${judge.name}'s Scorecard.`
                               : `Excluded ${judge.name}'s Scorecard from results.`,
+                            undefined,
+                            {
+                              type: 'judge-excluded',
+                              judgeId: judge.id,
+                              excluded: !judge.excluded,
+                            },
                           )
                         }}
                         className="rounded-lg border border-rose-200 px-2.5 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-60"

@@ -690,6 +690,14 @@ export function ResultsTab() {
                                                         isCommentHiddenInReveal
                                                           ? `Restored ${judge.name}'s comment in the Reveal.`
                                                           : `Hid ${judge.name}'s comment from the Reveal.`,
+                                                        undefined,
+                                                        {
+                                                          type: 'comment-hidden',
+                                                          judgeId: judge.id,
+                                                          prawnId: row.prawnId,
+                                                          hidden:
+                                                            !isCommentHiddenInReveal,
+                                                        },
                                                       )
                                                     }
                                                     className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
