@@ -51,6 +51,7 @@ import {
 import {
   canCreateReveal,
   buildRevealPlan,
+  emptyRevealStalenessReport,
   evaluateRevealStaleness,
   resolveCompetitionLiveSubscriptionPolicy,
   isRevealClipHeartbeatOnlyChange,
@@ -666,84 +667,95 @@ export function useHostCompetitionState({
   })
 
   const peelerNameById = new Map(peelers.map((p) => [p.id, p.name]))
-  const liveRevealPlan = buildRevealPlan({
-    competition: {
-      id: competition.id,
-      name: competition.name,
-      year: competition.year,
-      welcomeBannerUrl: competition.welcome_banner_url ?? null,
-      aiJudgeCountInResults: Boolean(competition.ai_judge_count_in_results),
-    },
-    results,
-    prawns: prawns.map((p) => ({
-      id: p.id,
-      label: p.label,
-      peeler_id: p.peeler_id,
-      peeler_name: p.peeler_name ?? peelerNameById.get(p.peeler_id) ?? 'Peeler',
-      disqualified: Boolean(p.disqualified),
-      media: p.media ?? [],
-    })),
-    judges: judges.map((j) => ({
-      id: j.id,
-      name: j.name,
-      nominator_peeler_id: j.nominator_peeler_id,
-      nominator_name:
-        j.nominator_name ??
-        (j.nominator_peeler_id
-          ? (peelerNameById.get(j.nominator_peeler_id) ?? null)
-          : null),
-      submitted_at: j.submitted_at,
-      excluded: Boolean(j.excluded),
-      entered_by_host: Boolean(j.entered_by_host),
-      top_pick_prawn_id: j.top_pick_prawn_id,
-    })),
-    comments: comments.map((c) => ({
-      judge_id: c.judge_id,
-      prawn_id: c.prawn_id,
-      comment: c.comment,
-      hidden_in_reveal: Boolean(c.hidden_in_reveal),
-    })),
-    activeAiVerdict: activeAiVerdict
-      ? {
-          id: activeAiVerdict.id,
-          model_id: activeAiVerdict.model_id,
-          overall_commentary: activeAiVerdict.overall_commentary,
-          top_pick_prawn_id: activeAiVerdict.top_pick_prawn_id,
-          comments: activeAiComments.map((c) => ({
+  // The Reveal plan is the heaviest derived value, and only the Reveal tab uses it.
+  const liveRevealPlan =
+    tab === 'reveal'
+      ? buildRevealPlan({
+          competition: {
+            id: competition.id,
+            name: competition.name,
+            year: competition.year,
+            welcomeBannerUrl: competition.welcome_banner_url ?? null,
+            aiJudgeCountInResults: Boolean(
+              competition.ai_judge_count_in_results,
+            ),
+          },
+          results,
+          prawns: prawns.map((p) => ({
+            id: p.id,
+            label: p.label,
+            peeler_id: p.peeler_id,
+            peeler_name:
+              p.peeler_name ?? peelerNameById.get(p.peeler_id) ?? 'Peeler',
+            disqualified: Boolean(p.disqualified),
+            media: p.media ?? [],
+          })),
+          judges: judges.map((j) => ({
+            id: j.id,
+            name: j.name,
+            nominator_peeler_id: j.nominator_peeler_id,
+            nominator_name:
+              j.nominator_name ??
+              (j.nominator_peeler_id
+                ? (peelerNameById.get(j.nominator_peeler_id) ?? null)
+                : null),
+            submitted_at: j.submitted_at,
+            excluded: Boolean(j.excluded),
+            entered_by_host: Boolean(j.entered_by_host),
+            top_pick_prawn_id: j.top_pick_prawn_id,
+          })),
+          comments: comments.map((c) => ({
+            judge_id: c.judge_id,
             prawn_id: c.prawn_id,
             comment: c.comment,
+            hidden_in_reveal: Boolean(c.hidden_in_reveal),
           })),
-        }
-      : null,
-    pastWins: pastWins.map((w) => ({
-      id: w.id,
-      peeler_id: w.peeler_id,
-      peeler_name: peelerNameById.get(w.peeler_id) ?? 'Champion',
-      year: w.year,
-    })),
-    referencePrawns: deriveReferencePrawns({ excludeYear: competition.year }),
-    referenceBucketPublicUrlBase: '',
-    moments: moments.map((m) => ({
-      id: m.id,
-      sortOrder: Number(m.sort_order ?? 0),
-      text: m.text ?? null,
-      mediaPath: m.media_path ?? null,
-      mediaKind:
-        m.media_kind === 'photo' || m.media_kind === 'video'
-          ? m.media_kind
-          : null,
-      mimeType: m.mime_type ?? null,
-      signedUrl: m.signed_url ?? null,
-    })),
-  })
+          activeAiVerdict: activeAiVerdict
+            ? {
+                id: activeAiVerdict.id,
+                model_id: activeAiVerdict.model_id,
+                overall_commentary: activeAiVerdict.overall_commentary,
+                top_pick_prawn_id: activeAiVerdict.top_pick_prawn_id,
+                comments: activeAiComments.map((c) => ({
+                  prawn_id: c.prawn_id,
+                  comment: c.comment,
+                })),
+              }
+            : null,
+          pastWins: pastWins.map((w) => ({
+            id: w.id,
+            peeler_id: w.peeler_id,
+            peeler_name: peelerNameById.get(w.peeler_id) ?? 'Champion',
+            year: w.year,
+          })),
+          referencePrawns: deriveReferencePrawns({
+            excludeYear: competition.year,
+          }),
+          referenceBucketPublicUrlBase: '',
+          moments: moments.map((m) => ({
+            id: m.id,
+            sortOrder: Number(m.sort_order ?? 0),
+            text: m.text ?? null,
+            mediaPath: m.media_path ?? null,
+            mediaKind:
+              m.media_kind === 'photo' || m.media_kind === 'video'
+                ? m.media_kind
+                : null,
+            mimeType: m.mime_type ?? null,
+            signedUrl: m.signed_url ?? null,
+          })),
+        })
+      : null
 
-  const revealStaleness = evaluateRevealStaleness({
-    plan: liveRevealPlan,
-    reveal,
-    revealLines,
-    revealClips,
-    hasUnsettledSharedPlace: results.hasUnsettledSharedPlace,
-  })
+  const revealStaleness = liveRevealPlan
+    ? evaluateRevealStaleness({
+        plan: liveRevealPlan,
+        reveal,
+        revealLines,
+        revealClips,
+        hasUnsettledSharedPlace: results.hasUnsettledSharedPlace,
+      })
+    : emptyRevealStalenessReport(results.hasUnsettledSharedPlace)
 
   function isActionPending(key: string): boolean {
     return isPending && pendingKey === key

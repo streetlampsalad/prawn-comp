@@ -1588,6 +1588,25 @@ export interface RevealStalenessReport {
   summaryText: string | null
 }
 
+/** The report for a competition with no Reveal (or when no plan was built for this view). */
+export function emptyRevealStalenessReport(
+  hasUnsettledSharedPlace = false
+): RevealStalenessReport {
+  return {
+    hasReveal: false,
+    isOutOfDate: false,
+    planFingerprintChanged: false,
+    blockedByUnsettledSharedPlace: Boolean(hasUnsettledSharedPlace),
+    staleBeatKeys: [],
+    staleHostEditedBeatKeys: [],
+    staleBeatLabels: [],
+    staleClipPlaces: [],
+    failedVoiceBeatKeys: [],
+    failedClipPlaces: [],
+    summaryText: null,
+  }
+}
+
 export function evaluateRevealStaleness(params: {
   plan: RevealPlan
   reveal: RevealRecord | null
@@ -1604,19 +1623,7 @@ export function evaluateRevealStaleness(params: {
   } = params
 
   if (!reveal) {
-    return {
-      hasReveal: false,
-      isOutOfDate: false,
-      planFingerprintChanged: false,
-      blockedByUnsettledSharedPlace: Boolean(hasUnsettledSharedPlace),
-      staleBeatKeys: [],
-      staleHostEditedBeatKeys: [],
-      staleBeatLabels: [],
-      staleClipPlaces: [],
-      failedVoiceBeatKeys: [],
-      failedClipPlaces: [],
-      summaryText: null,
-    }
+    return emptyRevealStalenessReport(hasUnsettledSharedPlace)
   }
 
   const lineByBeatKey = new Map(revealLines.map((l) => [l.beat_key, l]))
