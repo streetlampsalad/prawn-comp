@@ -1920,60 +1920,38 @@ export function resolveAiVerdictPollIntervalMs(
     : AI_VERDICT_POLL_NO_REALTIME_MS
 }
 
-export type RevealClipStepPlan =
-  | {
-      kind: 'create_turn'
-      turnIndex: number
-      turn: PodiumClipTurn
-      previousInteractionId: string | null
-    }
-  | {
-      kind: 'poll_turn'
-      turnIndex: number
-      turn: PodiumClipTurn
-      interactionId: string
-    }
-  | {
-      kind: 'finalize'
-      finalInteractionId: string
-    }
-
-export function planNextRevealClipStep(params: {
-  promptPlan: PodiumClipPromptPlan
-  completedTurns: number | null | undefined
-  lastCompletedInteractionId: string | null | undefined
-  inFlightInteractionId: string | null | undefined
-}): RevealClipStepPlan {
-  const { promptPlan } = params
-  const completedTurns = Math.max(0, Number(params.completedTurns ?? 0))
-  const lastCompleted = params.lastCompletedInteractionId?.trim() || null
-  const inFlight = params.inFlightInteractionId?.trim() || null
-  const totalTurns = promptPlan.turns.length
-
-  if (completedTurns >= totalTurns) {
-    const finalId = lastCompleted ?? inFlight ?? ''
-    return {
-      kind: 'finalize',
-      finalInteractionId: finalId,
-    }
+/**
+ * Which Gemini interaction a clip job should keep polling instead of starting a new one.
+ * A clip is a single interaction, so this is the stored `gemini_interaction_id`. Rows
+ * written by the old chained multi-turn jobs may only have `last_completed_interaction_id`,
+ * which is itself a finished video and is reused. A changed fingerprint, or a request not
+ * to resume, always starts fresh.
+ */
+export function resolveRevealClipResumeInteractionId(params: {
+  resumeExisting: boolean
+  existingRow:
+    | {
+        source_fingerprint?: string | null
+        gemini_interaction_id?: string | null
+        last_completed_interaction_id?: string | null
+      }
+    | null
+    | undefined
+  sourceFingerprint: string
+}): string | null {
+  const { existingRow } = params
+  if (
+    !params.resumeExisting ||
+    !existingRow ||
+    (existingRow.source_fingerprint ?? '') !== params.sourceFingerprint
+  ) {
+    return null
   }
-
-  const currentTurn = promptPlan.turns[completedTurns]
-  if (inFlight && inFlight !== lastCompleted) {
-    return {
-      kind: 'poll_turn',
-      turnIndex: completedTurns,
-      turn: currentTurn,
-      interactionId: inFlight,
-    }
-  }
-
-  return {
-    kind: 'create_turn',
-    turnIndex: completedTurns,
-    turn: currentTurn,
-    previousInteractionId: completedTurns > 0 ? lastCompleted : null,
-  }
+  return (
+    existingRow.gemini_interaction_id?.trim() ||
+    existingRow.last_completed_interaction_id?.trim() ||
+    null
+  )
 }
 
 /**

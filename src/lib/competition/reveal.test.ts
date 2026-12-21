@@ -34,7 +34,7 @@ import {
   REVEAL_CLIP_STUCK_THRESHOLD_MS,
   maskPrawnLabelsInComment,
   parseRevealScriptResponse,
-  planNextRevealClipStep,
+  resolveRevealClipResumeInteractionId,
   reducePlaybackArrival,
   resolveBeatSoundEffect,
   resolveCompetitionLiveSubscriptionPolicy,
@@ -1231,109 +1231,68 @@ describe('buildRevealPlan (Issue #58)', () => {
     })
   })
 
-  it('plans resumable Podium Clip turn steps and detects stuck generating clips (Issue #66)', () => {
-    const results = calculateCompetitionResults({
-      prawns: fivePrawns,
-      criteria,
-      judges: baseJudges,
-      scores: baseScores,
-      countedAiVerdict: null,
-    })
-    const plan = buildRevealPlan({
-      competition: {
-        id: 'comp-2026',
-        name: '2026 Bares Family Prawn Peeling Competition',
-        year: 2026,
-        welcomeBannerUrl: null,
-        aiJudgeCountInResults: false,
-      },
-      results,
-      prawns: fivePrawns,
-      judges: baseJudges,
-      comments: baseComments,
-      activeAiVerdict: null,
-      pastWins,
-      referencePrawns: [],
-      referenceBucketPublicUrlBase: '',
-    })
-    const podiumSeg = plan.segments.find((s) => s.kind === 'podium')!
-    expect(podiumSeg.kind).toBe('podium')
-    if (podiumSeg.kind !== 'podium') return
-    const place1 = podiumSeg.places.find((p) => p.place === 1)!
-    const promptPlan1 = buildPodiumClipPrompts(place1, 2026)
+  it('resolves which Gemini interaction a single-turn clip should resume, and detects stuck generating clips (Issue #66, SPEC-v9)', () => {
+    const base = {
+      resumeExisting: true,
+      sourceFingerprint: 'fp-1',
+    }
 
-    // 1. Fresh clip (completed_turns=0, no interaction id) -> create turn 0
+    // 1. Fresh clip, or no stored row -> start a new interaction
     expect(
-      planNextRevealClipStep({
-        promptPlan: promptPlan1,
-        completedTurns: 0,
-        lastCompletedInteractionId: null,
-        inFlightInteractionId: null,
-      })
-    ).toEqual({
-      kind: 'create_turn',
-      turnIndex: 0,
-      turn: promptPlan1.turns[0],
-      previousInteractionId: null,
-    })
-
-    // 2. Turn 0 created and in flight -> poll turn 0 instead of starting over
+      resolveRevealClipResumeInteractionId({ ...base, existingRow: null })
+    ).toBeNull()
     expect(
-      planNextRevealClipStep({
-        promptPlan: promptPlan1,
-        completedTurns: 0,
-        lastCompletedInteractionId: null,
-        inFlightInteractionId: 'int-turn-0',
+      resolveRevealClipResumeInteractionId({
+        ...base,
+        existingRow: { source_fingerprint: 'fp-1', gemini_interaction_id: null },
       })
-    ).toEqual({
-      kind: 'poll_turn',
-      turnIndex: 0,
-      turn: promptPlan1.turns[0],
-      interactionId: 'int-turn-0',
-    })
+    ).toBeNull()
 
-    // 3. The only turn completed -> finalize (clips are single-turn now)
+    // 2. Created and in flight -> keep polling it instead of starting over
     expect(
-      planNextRevealClipStep({
-        promptPlan: promptPlan1,
-        completedTurns: 1,
-        lastCompletedInteractionId: 'int-turn-0',
-        inFlightInteractionId: null,
+      resolveRevealClipResumeInteractionId({
+        ...base,
+        existingRow: {
+          source_fingerprint: 'fp-1',
+          gemini_interaction_id: ' int-1 ',
+        },
       })
-    ).toEqual({
-      kind: 'finalize',
-      finalInteractionId: 'int-turn-0',
-    })
+    ).toBe('int-1')
 
-    // 4. Legacy stuck clip from 1 Nov (completed_turns=0, gemini_interaction_id set, last_completed_interaction_id null) -> polls in-flight interaction
+    // 3. Legacy chained row with only last_completed_interaction_id -> reuse that finished video
     expect(
-      planNextRevealClipStep({
-        promptPlan: promptPlan1,
-        completedTurns: 0,
-        lastCompletedInteractionId: null,
-        inFlightInteractionId: 'v1_legacy_1st_place',
+      resolveRevealClipResumeInteractionId({
+        ...base,
+        existingRow: {
+          source_fingerprint: 'fp-1',
+          gemini_interaction_id: null,
+          last_completed_interaction_id: 'int-legacy-turn-0',
+        },
       })
-    ).toEqual({
-      kind: 'poll_turn',
-      turnIndex: 0,
-      turn: promptPlan1.turns[0],
-      interactionId: 'v1_legacy_1st_place',
-    })
+    ).toBe('int-legacy-turn-0')
 
-    // 5. Legacy 3-turn row that already finished -> still finalizes from its last interaction
+    // 4. Changed inputs or an explicit "start over" never resume
     expect(
-      planNextRevealClipStep({
-        promptPlan: promptPlan1,
-        completedTurns: 3,
-        lastCompletedInteractionId: 'int-turn-2',
-        inFlightInteractionId: null,
+      resolveRevealClipResumeInteractionId({
+        ...base,
+        existingRow: {
+          source_fingerprint: 'fp-OLD',
+          gemini_interaction_id: 'int-1',
+        },
       })
-    ).toEqual({
-      kind: 'finalize',
-      finalInteractionId: 'int-turn-2',
-    })
+    ).toBeNull()
+    expect(
+      resolveRevealClipResumeInteractionId({
+        ...base,
+        resumeExisting: false,
+        existingRow: {
+          source_fingerprint: 'fp-1',
+          gemini_interaction_id: 'int-1',
+        },
+      })
+    ).toBeNull()
 
-    // 6. Stuck detection based on staleness threshold (e.g. 20s)
+    // 5. Stuck detection based on staleness threshold (e.g. 20s)
     const nowMs = Date.parse('2026-11-01T08:50:00Z')
     expect(
       isRevealClipStuckGenerating({

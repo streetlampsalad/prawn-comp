@@ -2988,14 +2988,13 @@ export async function regenerateSingleRevealClipAction(params: {
     return {
       ok: false,
       error:
-        'Missing Competition ID or valid clip place (0 for Opening Clip, or 1, 2, 3 for Podium).',
+        'Missing Competition ID or valid clip place (0 for Opening Clip, or 1 for the winner\'s Podium Clip).',
     }
   }
 
   const {
     hasGeminiApiKey,
-    generateOpeningClipJob,
-    generateSinglePodiumClipJob,
+    generateRevealClipJob,
     snapshotPeelerCartoonsForReveal,
   } = await import('@/lib/gemini/adapter')
 
@@ -3062,11 +3061,11 @@ export async function regenerateSingleRevealClipAction(params: {
     const revealId = revealRow.id
     after(async () => {
       const bgSupabase = await createClient()
-      await generateOpeningClipJob({
+      await generateRevealClipJob({
         supabase: bgSupabase,
         revealId,
         competitionId,
-        plan,
+        clip: { kind: 'opening', plan },
         resumeExisting,
       })
     })
@@ -3119,12 +3118,15 @@ export async function regenerateSingleRevealClipAction(params: {
   const revealId = revealRow.id
   after(async () => {
     const bgSupabase = await createClient()
-    await generateSinglePodiumClipJob({
+    await generateRevealClipJob({
       supabase: bgSupabase,
       revealId,
       competitionId,
-      competitionYear: plan.competitionYear,
-      placeEntry,
+      clip: {
+        kind: 'podium',
+        competitionYear: plan.competitionYear,
+        placeEntry,
+      },
       resumeExisting,
     })
   })

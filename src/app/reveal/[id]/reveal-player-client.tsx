@@ -2052,14 +2052,6 @@ export function RevealPlayerClient({
             }
             const openingClip = clipByPlace.get(0)
             const openingStatus = openingClip?.status ?? 'pending'
-            const openingTotalTurns = Math.max(
-              1,
-              Math.round((openingClip?.target_seconds ?? 20) / 10)
-            )
-            const openingCompletedTurns = Math.min(
-              openingTotalTurns,
-              Math.max(0, Number(openingClip?.completed_turns ?? 0))
-            )
             const openingIsStuck = isRevealClipStuckGenerating({
               status: openingClip?.status,
               updatedAt: openingClip?.updated_at,
@@ -2078,7 +2070,7 @@ export function RevealPlayerClient({
                     <div className="flex items-center justify-between gap-2">
                       <div>
                         <span className="font-bold text-amber-200">
-                          Opening Clip ({openingClip?.target_seconds ?? 20}s)
+                          Opening Clip ({openingClip?.target_seconds ?? 10}s)
                         </span>{' '}
                         <span className="text-slate-300">
                           · Intro Broadcast
@@ -2090,11 +2082,11 @@ export function RevealPlayerClient({
                         </span>
                       ) : openingStatus === 'generating' && openingIsStuck ? (
                         <span className="rounded-full bg-amber-500/25 px-2 py-0.5 text-[10px] font-bold text-amber-200">
-                          ⏸️ Paused ({openingCompletedTurns}/{openingTotalTurns} turns)
+                          ⏸️ Paused
                         </span>
                       ) : openingStatus === 'generating' ? (
                         <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-200">
-                          ⏳ Generating ({openingCompletedTurns}/{openingTotalTurns} turns)…
+                          ⏳ Generating…
                         </span>
                       ) : openingStatus === 'failed' ? (
                         <span className="rounded-full bg-rose-500/20 px-2 py-0.5 text-[10px] font-bold text-rose-200">
@@ -2160,14 +2152,6 @@ export function RevealPlayerClient({
                   {selectPodiumClipPlaces(podiumSeg.places).map((p) => {
                     const clip = clipByPlace.get(p.place)
                     const status = clip?.status ?? 'pending'
-                    const totalTurns = Math.max(
-                      1,
-                      Math.round((p.targetClipSeconds ?? 10) / 10)
-                    )
-                    const completedTurns = Math.min(
-                      totalTurns,
-                      Math.max(0, Number(clip?.completed_turns ?? 0))
-                    )
                     const isStuck = isRevealClipStuckGenerating({
                       status: clip?.status,
                       updatedAt: clip?.updated_at,
@@ -2192,11 +2176,11 @@ export function RevealPlayerClient({
                             </span>
                           ) : status === 'generating' && isStuck ? (
                             <span className="rounded-full bg-amber-500/25 px-2 py-0.5 text-[10px] font-bold text-amber-200">
-                              ⏸️ Paused ({completedTurns}/{totalTurns} turns)
+                              ⏸️ Paused
                             </span>
                           ) : status === 'generating' ? (
                             <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-200">
-                              ⏳ Generating ({completedTurns}/{totalTurns} turns)…
+                              ⏳ Generating…
                             </span>
                           ) : status === 'failed' ? (
                             <span className="rounded-full bg-rose-500/20 px-2 py-0.5 text-[10px] font-bold text-rose-200">
