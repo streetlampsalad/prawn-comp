@@ -2246,6 +2246,74 @@ describe('computeLocationBriefingFingerprint (audit: skip unchanged Location Bri
   })
 })
 
+describe('resolveCompetitionLiveSubscriptionPolicy per Host tab (audit #103)', () => {
+  const base = { reveal: null, revealLines: [], revealClips: [] }
+  const judging = (tab: 'setup' | 'judges' | 'results' | 'reveal' | 'settings') =>
+    resolveCompetitionLiveSubscriptionPolicy({ stage: 'judging', ...base, tab })
+
+  it('does not refresh Setup, Reveal or Settings on a Scorecard event', () => {
+    for (const tab of ['setup', 'reveal', 'settings'] as const) {
+      const tables = judging(tab).tables
+      expect(tables).not.toContain('scores')
+      expect(tables).not.toContain('prawn_comments')
+      expect(tables).toContain('competitions')
+    }
+  })
+
+  it('Judges follows Scorecards; Results follows everything that changes the ranking', () => {
+    expect(judging('judges').tables).toEqual(['competitions', 'prawns', 'judges', 'scores'])
+    const results = judging('results').tables
+    for (const t of ['scores', 'prawn_comments', 'ai_verdicts', 'ai_verdict_scores', 'ai_verdict_comments'] as const) {
+      expect(results).toContain(t)
+    }
+  })
+
+  it('only the Judges and Results tabs keep the Judging polling fallback', () => {
+    expect(judging('judges').enablePollingFallback).toBe(true)
+    expect(judging('results').enablePollingFallback).toBe(true)
+    expect(judging('setup').enablePollingFallback).toBe(false)
+    expect(judging('settings').enablePollingFallback).toBe(false)
+  })
+
+  it('Reveal progress tables are only watched on the Reveal tab', () => {
+    const generating = {
+      reveal: {
+        id: 'rev-1',
+        competition_id: 'c',
+        status: 'generating',
+        plan_fingerprint: 'fp',
+        created_at: '',
+        updated_at: '',
+      },
+      revealLines: [],
+      revealClips: [],
+    } as const
+    const onReveal = resolveCompetitionLiveSubscriptionPolicy({
+      stage: 'closed',
+      ...generating,
+      revealLines: [],
+      revealClips: [],
+      tab: 'reveal',
+    })
+    expect(onReveal.subscribeRevealProgress).toBe(true)
+    expect(onReveal.tables).toEqual(['reveals', 'reveal_lines', 'reveal_clips'])
+    const onResults = resolveCompetitionLiveSubscriptionPolicy({
+      stage: 'closed',
+      ...generating,
+      revealLines: [],
+      revealClips: [],
+      tab: 'results',
+    })
+    expect(onResults.tables).toEqual([])
+  })
+
+  it('without a tab it keeps the full per-stage list', () => {
+    expect(
+      resolveCompetitionLiveSubscriptionPolicy({ stage: 'judging', ...base }).tables
+    ).toEqual(judging('results').tables)
+  })
+})
+
 describe('resolveAiVerdictPollIntervalMs (audit: verdict poll duplicates realtime)', () => {
   it('uses the slow fallback when ai_verdicts is covered by realtime', () => {
     const policy = resolveCompetitionLiveSubscriptionPolicy({

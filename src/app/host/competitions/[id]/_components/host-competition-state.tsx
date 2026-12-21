@@ -1063,8 +1063,9 @@ export function useHostCompetitionState({
         reveal,
         revealLines,
         revealClips,
+        tab,
       }),
-    [competition.stage, reveal, revealLines, revealClips],
+    [competition.stage, reveal, revealLines, revealClips, tab],
   )
   const subscriptionTablesKey = subscriptionPolicy.tables.join(',')
 

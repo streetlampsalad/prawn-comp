@@ -1860,33 +1860,58 @@ export type CompetitionLiveSubscriptionPolicy = {
   tables: CompetitionLiveSubscriptionTable[]
 }
 
+/**
+ * Which live tables each Host dashboard tab shows. An event on a table the active tab
+ * does not render must not refresh it (a Judge's Scorecard should not reload Setup).
+ * `competitions` is on every tab so a stage change is always picked up.
+ */
+const HOST_TAB_LIVE_TABLES: Record<
+  'setup' | 'judges' | 'results' | 'reveal' | 'settings',
+  readonly CompetitionLiveSubscriptionTable[]
+> = {
+  setup: ['competitions', 'prawns', 'judges', 'ai_verdicts'],
+  judges: ['competitions', 'prawns', 'judges', 'scores'],
+  results: [
+    'competitions',
+    'prawns',
+    'judges',
+    'scores',
+    'prawn_comments',
+    'ai_verdicts',
+    'ai_verdict_scores',
+    'ai_verdict_comments',
+  ],
+  reveal: ['competitions'],
+  settings: ['competitions'],
+}
+
+/** Tabs that keep the 15 s polling fallback during Judging (the ones showing live results). */
+const HOST_TABS_WITH_POLLING_FALLBACK: readonly string[] = ['judges', 'results']
+
 export function resolveCompetitionLiveSubscriptionPolicy(params: {
   stage: 'setup' | 'judging' | 'closed' | string
   reveal: RevealRecord | null
   revealLines: RevealLineRecord[]
   revealClips: RevealClipRecord[]
+  /** The Host dashboard tab being viewed. Omit to watch every table for the stage. */
+  tab?: keyof typeof HOST_TAB_LIVE_TABLES
 }): CompetitionLiveSubscriptionPolicy {
-  const { stage, reveal, revealLines, revealClips } = params
+  const { stage, reveal, revealLines, revealClips, tab } = params
 
   if (stage === 'judging') {
+    const tables = tab
+      ? [...HOST_TAB_LIVE_TABLES[tab]]
+      : [...HOST_TAB_LIVE_TABLES.results]
     return {
       subscribeLiveResults: true,
-      enablePollingFallback: true,
+      enablePollingFallback:
+        !tab || HOST_TABS_WITH_POLLING_FALLBACK.includes(tab),
       subscribeRevealProgress: false,
-      tables: [
-        'competitions',
-        'prawns',
-        'judges',
-        'scores',
-        'prawn_comments',
-        'ai_verdicts',
-        'ai_verdict_scores',
-        'ai_verdict_comments',
-      ],
+      tables,
     }
   }
 
-  if (stage === 'closed') {
+  if (stage === 'closed' && (!tab || tab === 'reveal')) {
     const genReport = evaluateRevealGenerationInProgress({
       reveal,
       revealLines,
