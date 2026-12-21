@@ -1,6 +1,7 @@
 import 'server-only'
 import { GoogleGenAI } from '@google/genai'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { GEMINI_MODELS, normalizeModelId } from '@/lib/gemini/models'
 import {
   filterAndSortJudgeCapableModels,
   parseAndValidateAiVerdict,
@@ -715,7 +716,7 @@ export async function startVerdict(params: {
   modelId: string
 }): Promise<{ ok: boolean; verdictId?: string; error?: string }> {
   const { supabase, competitionId } = params
-  const modelId = params.modelId.replace(/^models\//i, '').trim()
+  const modelId = normalizeModelId(params.modelId)
 
   if (!hasGeminiApiKey()) {
     return {
@@ -916,9 +917,9 @@ export async function runRevealScriptGenerationJob(params: {
     onlyBeatKeys,
     overwriteHostEdited = false,
   } = params
-  const modelId = (params.modelId || 'gemini-3.8-flash')
-    .replace(/^models\//i, '')
-    .trim()
+  const modelId = normalizeModelId(
+    params.modelId || GEMINI_MODELS.revealScript
+  )
 
   if (!hasGeminiApiKey()) {
     await supabase
@@ -1595,24 +1596,16 @@ export async function generateRevealClipJob(params: {
             })
           : Promise.resolve(null),
       ])
-      if (!cartoonPart) {
-        // Fall back to the non-cartoon prompt if no Cartoon Portrait is available
+      // Describe exactly the reference images that loaded (prawn photo first, then the
+      // cartoon Peeler); the prompt names them by position, not by control tag.
+      if (imgPart) inputParts.push(imgPart)
+      if (cartoonPart) inputParts.push(cartoonPart)
+      if (!imgPart || !cartoonPart) {
         promptText =
           buildPodiumClipPrompts(placeEntry, competitionYear, {
-            hasCartoonPortrait: false,
+            hasCartoonPortrait: Boolean(cartoonPart),
+            hasPrawnPhoto: Boolean(imgPart),
           }).turns[0]?.prompt ?? promptText
-      }
-      if (imgPart) {
-        inputParts.push(imgPart)
-        if (cartoonPart) inputParts.push(cartoonPart)
-      } else {
-        promptText = promptText
-          .replace(/\s*in <IMAGE_REF_0>/g, '')
-          .replace(/\s*from <IMAGE_REF_0>/g, '')
-        if (cartoonPart) {
-          inputParts.push(cartoonPart)
-          promptText = promptText.replace(/<IMAGE_REF_1>/g, '<IMAGE_REF_0>')
-        }
       }
     }
 
@@ -1960,7 +1953,11 @@ export async function generatePeelerCartoonPortraitJob(params: {
           text: promptConfig.prompt,
         },
       ],
-      response_format: [{ type: 'image' }],
+      response_format: {
+        type: 'image',
+        aspect_ratio: promptConfig.aspectRatio,
+        image_size: '1K',
+      },
     })
 
     const extracted = extractImageBufferFromInteraction({ interaction })
@@ -2113,9 +2110,9 @@ export async function generateLocationBriefingJob(params: {
     year,
     force = false,
   } = params
-  const modelId = (params.modelId || 'gemini-3.8-flash')
-    .replace(/^models\//i, '')
-    .trim()
+  const modelId = normalizeModelId(
+    params.modelId || GEMINI_MODELS.locationBriefing
+  )
 
   const { data: compRow } = await supabase
     .from('competitions')

@@ -7,6 +7,7 @@ import {
   type RankedPrawnRow,
 } from './domain'
 import { formatOrdinal, type DerivedReferencePrawn } from '@/lib/gemini/calibration'
+import { GEMINI_MODELS, normalizeModelId } from '@/lib/gemini/models'
 
 export type RevealStatus = 'generating' | 'ready' | 'failed'
 export type RevealAudioStatus = 'pending' | 'ready' | 'failed'
@@ -1421,9 +1422,7 @@ export function buildRevealTtsRequest(params: {
   voiceName?: string
   style?: string
 }) {
-  const model = (params.modelId || 'gemini-3.8-flash-tts')
-    .replace(/^models\//i, '')
-    .trim()
+  const model = normalizeModelId(params.modelId || GEMINI_MODELS.tts)
   const voice = params.voiceName?.trim() || 'Puck'
   const style =
     params.style?.trim() ||
@@ -1504,7 +1503,7 @@ export function resolveBeatSoundEffect(
 // Podium Clips (Gemini Omni 1.1 Flash) Prompt Builder & Storage Path (Issue #61)
 // ============================================================================
 
-export const REVEAL_PODIUM_CLIP_MODEL_ID = 'gemini-omni-1.1-flash'
+export const REVEAL_PODIUM_CLIP_MODEL_ID: string = GEMINI_MODELS.video
 
 export interface PodiumClipTurn {
   turnIndex: number
@@ -1528,7 +1527,7 @@ export interface PodiumClipPromptPlan {
 export function buildPodiumClipPrompts(
   placeEntry: RevealPlaceEntry,
   competitionYear: number,
-  options?: { hasCartoonPortrait?: boolean }
+  options?: { hasCartoonPortrait?: boolean; hasPrawnPhoto?: boolean }
 ): PodiumClipPromptPlan {
   const flairSuffix = placeEntry.pastWinFlair.badgeText
     ? ` Include on-screen subtitle badge text "${placeEntry.pastWinFlair.badgeText}".`
@@ -1537,12 +1536,25 @@ export function buildPodiumClipPrompts(
     options?.hasCartoonPortrait ??
       (placeEntry.peelerCartoonStoragePath || placeEntry.peelerCartoonUrl)
   )
+  const hasPrawnPhoto = options?.hasPrawnPhoto ?? true
   const titleText = `${competitionYear} CHAMPION — ${placeEntry.peelerName} (Prawn ${placeEntry.prawnLabel})`
+
+  // Gemini Omni 1.2 deprecates control tags such as <IMAGE_REF_0>: describe each
+  // attached reference image by its position and role instead. Images are attached in
+  // the order prawn photo, then cartoon Peeler, and a missing one is simply left out.
+  const prawnRef = hasPrawnPhoto
+    ? hasCartoonPortrait
+      ? 'the peeled prawn shown in the first reference image'
+      : 'the peeled prawn shown in the reference image'
+    : 'the peeled prawn'
+  const cartoonRef = hasPrawnPhoto
+    ? 'the stylized cartoon Peeler shown in the second reference image'
+    : 'the stylized cartoon Peeler shown in the reference image'
 
   // One 10 s generation: the champion's entrance and the title card in a single shot.
   const prompt = hasCartoonPortrait
-    ? `Epic grand-final stadium broadcast entrance starring the peeled prawn in <IMAGE_REF_0> as the supreme champion alongside the stylized cartoon Peeler in <IMAGE_REF_1> celebrating together on a glittering golden 1st-place throne under golden laser beams and theatrical smoke. A miniature jeweled golden crown descends onto the champion prawn as gold confetti cannons and pyrotechnics erupt, and bold, readable on-screen championship title text displays "${titleText}".${flairSuffix} Triumphant championship brass and orchestral anthem swells with stadium crowd excitement. No real people; only show the cartoon character from <IMAGE_REF_1> and the prawn from <IMAGE_REF_0>. No spoken dialogue.`
-    : `Epic grand-final stadium broadcast entrance starring the peeled prawn in <IMAGE_REF_0> as the supreme champion rising onto a glittering golden 1st-place throne under golden laser beams and theatrical smoke. A miniature jeweled golden crown descends onto the champion prawn as gold confetti cannons and pyrotechnics erupt, and bold, readable on-screen championship title text displays "${titleText}".${flairSuffix} Triumphant championship brass and orchestral anthem swells with stadium crowd excitement. Do not show any human faces or people; the prawn in <IMAGE_REF_0> is the sole hero character. No spoken dialogue.`
+    ? `Epic grand-final stadium broadcast entrance starring ${prawnRef} as the supreme champion alongside ${cartoonRef} celebrating together on a glittering golden 1st-place throne under golden laser beams and theatrical smoke. A miniature jeweled golden crown descends onto the champion prawn as gold confetti cannons and pyrotechnics erupt, and bold, readable on-screen championship title text displays "${titleText}".${flairSuffix} Triumphant championship brass and orchestral anthem swells with stadium crowd excitement. No real people; only show the cartoon character and the prawn from the reference images. No spoken dialogue.`
+    : `Epic grand-final stadium broadcast entrance starring ${prawnRef} as the supreme champion rising onto a glittering golden 1st-place throne under golden laser beams and theatrical smoke. A miniature jeweled golden crown descends onto the champion prawn as gold confetti cannons and pyrotechnics erupt, and bold, readable on-screen championship title text displays "${titleText}".${flairSuffix} Triumphant championship brass and orchestral anthem swells with stadium crowd excitement. Do not show any human faces or people; the prawn is the sole hero character. No spoken dialogue.`
 
   return {
     place: placeEntry.place,
@@ -2113,7 +2125,7 @@ export function resolvePodiumUnmaskPlaybackMode(params: {
 // Issue #69: Peeler Portraits & Cartoon Portraits (Gemini Nano Banana 2.1)
 // ============================================================================
 
-export const PEELER_CARTOON_PORTRAIT_MODEL_ID = 'gemini-nano-banana-2.1'
+export const PEELER_CARTOON_PORTRAIT_MODEL_ID: string = GEMINI_MODELS.cartoonPortrait
 
 export function generatePeelerPortraitStoragePath(params: {
   peelerId: string
@@ -2336,12 +2348,13 @@ export function buildOpeningClipPrompts(params: {
     ? ` Match the competition-day atmosphere and weather: ${briefing}`
     : ''
 
-  const imageRefTags = includeLineup
-    ? Array.from({ length: params.cartoonCount }, (_, i) => `<IMAGE_REF_${i}>`).join(', ')
-    : ''
-
+  // Omni 1.2 deprecates <IMAGE_REF_n> control tags: describe the attached reference images.
   const lineupClause = includeLineup
-    ? ` Feature a celebratory side-by-side contender line-up of the stylized cartoon Peelers from ${imageRefTags} standing on equal footing with no hint of placings, medals, or trophies.`
+    ? ` Feature a celebratory side-by-side contender line-up of the ${
+        params.cartoonCount === 1
+          ? 'stylized cartoon Peeler shown in the reference image'
+          : `${params.cartoonCount} stylized cartoon Peelers, one for each of the ${params.cartoonCount} reference images`
+      } standing on equal footing with no hint of placings, medals, or trophies.`
     : ` Do not show any human faces or people; focus on the grand championship arena, banners, and golden prawn emblem.`
 
   const turns: PodiumClipTurn[] = [

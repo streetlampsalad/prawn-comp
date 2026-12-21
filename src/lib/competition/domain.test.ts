@@ -25,6 +25,7 @@ import {
   suggestNextFreeLabel,
   validatePrawnLabel,
 } from './domain'
+import { GEMINI_MODELS } from '@/lib/gemini/models'
 
 describe('STARTER_SET (Issue #25)', () => {
   it('provides 4 starter criteria at weight 1 and non-empty fun starter rules', () => {
@@ -712,8 +713,8 @@ describe('AI Judge model filter and default selection (Issue #33)', () => {
       supportedActions: ['generateContent'],
     },
     {
-      name: 'models/gemini-omni-1.1-flash',
-      displayName: 'Gemini Omni 1.1 Flash',
+      name: 'models/gemini-omni-1.2-flash',
+      displayName: 'Gemini Omni 1.2 Flash',
       description: 'Generative video editing and video creation',
       inputTokenLimit: 1_048_576,
       supportedActions: ['generateContent'],
@@ -740,9 +741,31 @@ describe('AI Judge model filter and default selection (Issue #33)', () => {
       supportedActions: ['generateContent'],
     },
     {
-      name: 'models/gemini-4-argon',
-      displayName: 'Gemini 4 Argon',
-      description: 'Most powerful model for complex reasoning',
+      name: 'models/gemini-4-carbon',
+      displayName: 'Gemini 4 Carbon',
+      description: 'Most capable reasoning model',
+      inputTokenLimit: 1_048_576,
+      supportedActions: ['generateContent'],
+    },
+    {
+      name: 'models/gemini-4-neon',
+      displayName: 'Gemini 4 Neon',
+      description: 'Frontier intelligence, fast end-to-end',
+      inputTokenLimit: 1_048_576,
+      supportedActions: ['generateContent'],
+    },
+    {
+      // No "4" in the id: must still sort with the Gemini 4 family
+      name: 'models/gemini-helium',
+      displayName: 'Gemini Helium',
+      description: 'High-volume, general-purpose model',
+      inputTokenLimit: 1_048_576,
+      supportedActions: ['generateContent'],
+    },
+    {
+      name: 'models/gemini-4-hydrogen',
+      displayName: 'Gemini 4 Hydrogen',
+      description: 'Everyday coding and agentic workflows',
       inputTokenLimit: 1_048_576,
       supportedActions: ['generateContent'],
     },
@@ -758,24 +781,41 @@ describe('AI Judge model filter and default selection (Issue #33)', () => {
   it('keeps only judge-capable Gemini models and sorts newest first with formatted context size', () => {
     const models = filterAndSortJudgeCapableModels(sampleModelsList)
     expect(models.map((m) => m.id)).toEqual([
-      'gemini-4-argon',
+      'gemini-4-carbon',
+      'gemini-4-neon',
+      'gemini-4-hydrogen',
+      'gemini-helium',
       'gemini-3.8-flash',
       'gemini-3.5-flash-lite',
       'gemini-3.1-flash-lite',
     ])
     expect(models[0]).toMatchObject({
-      id: 'gemini-4-argon',
-      displayName: 'Gemini 4 Argon',
+      id: 'gemini-4-carbon',
+      displayName: 'Gemini 4 Carbon',
       contextSizeLabel: '1M tokens',
     })
-    expect(models[3].contextSizeLabel).toBe('500k tokens')
+    expect(models[6].contextSizeLabel).toBe('500k tokens')
+  })
+
+  it('treats named Gemini 4 models as one family, including ids without a version number', () => {
+    const models = filterAndSortJudgeCapableModels([
+      { name: 'models/gemini-3.8-flash', displayName: 'F', description: '', inputTokenLimit: 1, supportedActions: ['generateContent'] },
+      { name: 'models/gemini-helium', displayName: 'H', description: '', inputTokenLimit: 1, supportedActions: ['generateContent'] },
+      { name: 'models/gemini-4-argon', displayName: 'A', description: '', inputTokenLimit: 1, supportedActions: ['generateContent'] },
+    ])
+    // Retired argon still ranks first; helium is not buried at the bottom
+    expect(models.map((m) => m.id)).toEqual([
+      'gemini-4-argon',
+      'gemini-helium',
+      'gemini-3.8-flash',
+    ])
   })
 
   it('pre-selects the last-used model when available, or the latest Flash model on first use', () => {
     const models = filterAndSortJudgeCapableModels(sampleModelsList)
-    expect(selectDefaultJudgeModel(models, null)).toBe('gemini-3.8-flash')
-    expect(selectDefaultJudgeModel(models, 'gemini-4-argon')).toBe(
-      'gemini-4-argon'
+    expect(selectDefaultJudgeModel(models, null)).toBe(GEMINI_MODELS.judgeDefault)
+    expect(selectDefaultJudgeModel(models, 'gemini-4-carbon')).toBe(
+      'gemini-4-carbon'
     )
     expect(selectDefaultJudgeModel(models, 'models/gemini-3.5-flash-lite')).toBe(
       'gemini-3.5-flash-lite'

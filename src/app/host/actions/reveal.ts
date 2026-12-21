@@ -14,6 +14,7 @@ import {
   canCreateReveal,
   computeDeterministicHash,
   REVEAL_CLIP_SECONDS,
+  REVEAL_PODIUM_CLIP_MODEL_ID,
   selectPodiumClipPlaces,
   evaluateRevealStaleness,
   selectClipPlacesToRegenerate,
@@ -396,7 +397,7 @@ export async function createOrUpdateRevealAction(formData: FormData) {
               prawn_id: null,
               target_seconds: REVEAL_CLIP_SECONDS,
               status: shouldGenerateAiScript ? 'generating' : 'pending',
-              model_id: 'gemini-omni-1.1-flash',
+              model_id: REVEAL_PODIUM_CLIP_MODEL_ID,
               source_fingerprint: openingSourceFp,
               updated_at: nowIso,
             },
@@ -414,7 +415,7 @@ export async function createOrUpdateRevealAction(formData: FormData) {
             p.targetClipSeconds ??
             REVEAL_CLIP_SECONDS,
           status: shouldGenerateAiScript ? 'generating' : 'pending',
-          model_id: 'gemini-omni-1.1-flash',
+          model_id: REVEAL_PODIUM_CLIP_MODEL_ID,
           source_fingerprint: p.clipSourceFingerprint ?? '',
           updated_at: nowIso,
         })),
@@ -843,7 +844,7 @@ export async function regenerateSingleRevealClipAction(params: {
         prawn_id: null,
         target_seconds: REVEAL_CLIP_SECONDS,
         status: 'generating',
-        model_id: 'gemini-omni-1.1-flash',
+        model_id: REVEAL_PODIUM_CLIP_MODEL_ID,
         ...(resumeExisting
           ? {}
           : {
@@ -900,7 +901,7 @@ export async function regenerateSingleRevealClipAction(params: {
           placeEntry.targetClipSeconds ??
           REVEAL_CLIP_SECONDS,
         status: 'generating',
-        model_id: 'gemini-omni-1.1-flash',
+        model_id: REVEAL_PODIUM_CLIP_MODEL_ID,
         ...(resumeExisting
           ? {}
           : {
@@ -1085,7 +1086,7 @@ export async function regenerateStaleRevealPartsAction(params: {
           p.targetClipSeconds ??
           REVEAL_CLIP_SECONDS,
         status: shouldGenerateAi ? 'generating' : 'pending',
-        model_id: 'gemini-omni-1.1-flash',
+        model_id: REVEAL_PODIUM_CLIP_MODEL_ID,
         completed_turns: 0,
         last_completed_interaction_id: null,
         gemini_interaction_id: null,
@@ -1319,7 +1320,7 @@ export async function regenerateEntireRevealAction(params: {
               prawn_id: null,
               target_seconds: REVEAL_CLIP_SECONDS,
               status: shouldGenerateAi ? 'generating' : 'pending',
-              model_id: 'gemini-omni-1.1-flash',
+              model_id: REVEAL_PODIUM_CLIP_MODEL_ID,
               completed_turns: 0,
               last_completed_interaction_id: null,
               gemini_interaction_id: null,
@@ -1340,7 +1341,7 @@ export async function regenerateEntireRevealAction(params: {
             p.targetClipSeconds ??
             REVEAL_CLIP_SECONDS,
           status: shouldGenerateAi ? 'generating' : 'pending',
-          model_id: 'gemini-omni-1.1-flash',
+          model_id: REVEAL_PODIUM_CLIP_MODEL_ID,
           completed_turns: 0,
           last_completed_interaction_id: null,
           gemini_interaction_id: null,

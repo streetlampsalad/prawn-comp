@@ -723,7 +723,7 @@ describe('buildRevealPlan (Issue #58)', () => {
     expect(resolveBeatSoundEffect(finaleBeat, 4)).toBe('applause')
   })
 
-  it('builds Gemini Omni 1.1 Flash Podium Clip prompt plans and storage paths for 3rd (10s), 2nd (20s), and 1st (30s) places (Issue #61)', () => {
+  it('builds Gemini Omni 1.2 Flash Podium Clip prompt plans and storage paths for 3rd (10s), 2nd (20s), and 1st (30s) places (Issue #61)', () => {
     const results = calculateCompetitionResults({
       prawns: fivePrawns,
       criteria,
@@ -772,13 +772,14 @@ describe('buildRevealPlan (Issue #58)', () => {
 
     // 1st place: one 720p 10s turn (no chained extensions), title text in the same shot
     const plan1 = buildPodiumClipPrompts(place1, 2026)
-    expect(plan1.model).toBe('gemini-omni-1.1-flash')
+    expect(plan1.model).toBe('gemini-omni-1.2-flash')
     expect(plan1.aspectRatio).toBe('16:9')
     expect(plan1.resolution).toBe('720p')
     expect(plan1.targetSeconds).toBe(10)
     expect(plan1.turns).toHaveLength(1)
     expect(plan1.turns[0].durationSeconds).toBe(10)
-    expect(plan1.turns[0].prompt).toContain('<IMAGE_REF_0>')
+    expect(plan1.turns[0].prompt).toContain('the reference image')
+    expect(plan1.turns[0].prompt).not.toMatch(/<IMAGE_REF_\d>/)
     expect(plan1.turns[0].prompt).not.toMatch(/Extend this video/i)
     expect(plan1.turns[0].prompt).toContain(place1.peelerName)
     expect(plan1.turns[0].prompt).toContain('2026 CHAMPION')
@@ -790,7 +791,9 @@ describe('buildRevealPlan (Issue #58)', () => {
       hasCartoonPortrait: true,
     })
     expect(plan1Cartoon.turns).toHaveLength(1)
-    expect(plan1Cartoon.turns[0].prompt).toContain('<IMAGE_REF_1>')
+    expect(plan1Cartoon.turns[0].prompt).toContain('first reference image')
+    expect(plan1Cartoon.turns[0].prompt).toContain('second reference image')
+    expect(plan1Cartoon.turns[0].prompt).not.toMatch(/<IMAGE_REF_\d>/)
     expect(plan1Cartoon.turns[0].prompt).toMatch(/no real people/i)
 
     // Storage path
@@ -861,7 +864,7 @@ describe('buildRevealPlan (Issue #58)', () => {
             prawn_id: p.prawnId,
             target_seconds: p.targetClipSeconds ?? 10,
             status: 'ready' as const,
-            model_id: 'gemini-omni-1.1-flash',
+            model_id: 'gemini-omni-1.2-flash',
             gemini_interaction_id: `v1_${p.place}`,
             storage_path: `clips/place-${p.place}.mp4`,
             error_message: null,
@@ -1053,7 +1056,7 @@ describe('buildRevealPlan (Issue #58)', () => {
             prawn_id: 'p1',
             target_seconds: 30,
             status: 'ready',
-            model_id: 'gemini-omni-1.1-flash',
+            model_id: 'gemini-omni-1.2-flash',
             gemini_interaction_id: 'int-1',
             storage_path: 'place-1.mp4',
             error_message: null,
@@ -1094,7 +1097,7 @@ describe('buildRevealPlan (Issue #58)', () => {
           prawn_id: 'p1',
           target_seconds: 30,
           status: 'generating',
-          model_id: 'gemini-omni-1.1-flash',
+          model_id: 'gemini-omni-1.2-flash',
           gemini_interaction_id: 'int-1',
           storage_path: null,
           error_message: null,
@@ -1215,7 +1218,7 @@ describe('buildRevealPlan (Issue #58)', () => {
             prawn_id: 'p1',
             target_seconds: 30,
             status: 'failed',
-            model_id: 'gemini-omni-1.1-flash',
+            model_id: 'gemini-omni-1.2-flash',
             gemini_interaction_id: 'int-1',
             storage_path: null,
             error_message: 'Err',
@@ -1584,7 +1587,7 @@ describe('buildRevealPlan (Issue #58)', () => {
     expect(req.prompt).toMatch(/family-friendly|stylized/i)
   })
 
-  it('includes Peeler Cartoon Portraits only on unmask/finale, leaves fingerprints unchanged, and adds <IMAGE_REF_1> to Podium Clip prompts when present (Issue #70)', () => {
+  it('includes Peeler Cartoon Portraits only on unmask/finale, leaves fingerprints unchanged, and describes the cartoon as the second reference image in Podium Clip prompts when present (Issue #70)', () => {
     expect(
       generateRevealCartoonSnapshotPath({
         competitionId: 'comp-2026',
@@ -1687,21 +1690,32 @@ describe('buildRevealPlan (Issue #58)', () => {
         }
       }
 
-      // 3. Podium Clip prompts: unchanged when absent, includes <IMAGE_REF_1> cartoon reference when present
+      // 3. Podium Clip prompts: unchanged when absent, names the cartoon as the second reference image when present
       const promptsWithout = buildPodiumClipPrompts(firstPlaceWithout, 2026)
       const promptsWith = buildPodiumClipPrompts(firstPlaceWith, 2026)
 
-      expect(promptsWithout.turns[0].prompt).toContain('<IMAGE_REF_0>')
-      expect(promptsWithout.turns[0].prompt).not.toContain('<IMAGE_REF_1>')
+      expect(promptsWithout.turns[0].prompt).toContain('shown in the reference image')
+      expect(promptsWithout.turns[0].prompt).not.toContain('second reference image')
       expect(promptsWithout.turns[0].prompt).toContain(
-        'Do not show any human faces or people; the prawn in <IMAGE_REF_0> is the sole hero character.'
+        'Do not show any human faces or people; the prawn is the sole hero character.'
       )
 
-      expect(promptsWith.turns[0].prompt).toContain('<IMAGE_REF_0>')
-      expect(promptsWith.turns[0].prompt).toContain('<IMAGE_REF_1>')
+      expect(promptsWith.turns[0].prompt).toContain('first reference image')
+      expect(promptsWith.turns[0].prompt).toContain('second reference image')
       expect(promptsWith.turns[0].prompt).toMatch(
-        /no real people.*only.*cartoon character from <IMAGE_REF_1>/i
+        /no real people.*only show the cartoon character and the prawn/i
       )
+      // Omni 1.2 deprecates control tags: prompts must never carry them
+      expect(promptsWith.turns[0].prompt).not.toMatch(/<IMAGE_REF_\d>/)
+      expect(promptsWithout.turns[0].prompt).not.toMatch(/<IMAGE_REF_\d>/)
+
+      // Missing prawn photo: the cartoon is the only attached image
+      const promptCartoonOnly = buildPodiumClipPrompts(firstPlaceWith, 2026, {
+        hasCartoonPortrait: true,
+        hasPrawnPhoto: false,
+      }).turns[0].prompt
+      expect(promptCartoonOnly).toContain('shown in the reference image')
+      expect(promptCartoonOnly).not.toContain('first reference image')
     }
 
     const finaleWith = planWithCartoons.segments.find(
@@ -1831,7 +1845,7 @@ describe('buildRevealPlan (Issue #58)', () => {
       })
     ).toBe('comp-2026/clips/opening-abc123def456.mp4')
 
-    // 1. Opening Clip prompt with Location nickname + 3 Cartoon Portraits (<= N=4) includes <IMAGE_REF_0>..<IMAGE_REF_2> and never the street address
+    // 1. Opening Clip prompt with Location nickname + 3 Cartoon Portraits (<= N=4) describes the 3 reference images and never the street address
     const withThreeCartoons = buildOpeningClipPrompts({
       competitionDisplayName:
         '2026 Bares Family Prawn Peeling Competition',
@@ -1850,10 +1864,10 @@ describe('buildRevealPlan (Issue #58)', () => {
     )
     expect(withThreeCartoons.turns[0].prompt).toContain("Nan's backyard")
     expect(withThreeCartoons.turns[0].prompt).not.toContain('42 Wallaby Way')
-    expect(withThreeCartoons.turns[0].prompt).toContain('<IMAGE_REF_0>')
-    expect(withThreeCartoons.turns[0].prompt).toContain('<IMAGE_REF_1>')
-    expect(withThreeCartoons.turns[0].prompt).toContain('<IMAGE_REF_2>')
-    expect(withThreeCartoons.turns[0].prompt).not.toContain('<IMAGE_REF_3>')
+    expect(withThreeCartoons.turns[0].prompt).toContain(
+      '3 stylized cartoon Peelers, one for each of the 3 reference images'
+    )
+    expect(withThreeCartoons.turns[0].prompt).not.toMatch(/<IMAGE_REF_\d>/)
     expect(withThreeCartoons.turns[0].prompt).toMatch(/no spoken dialogue/i)
     expect(withThreeCartoons.turns[0].prompt).toMatch(
       /no hint of placings|equal footing/i
@@ -1868,7 +1882,7 @@ describe('buildRevealPlan (Issue #58)', () => {
       cartoonCount: 5,
     })
     expect(withFiveCartoons.turns).toHaveLength(1)
-    expect(withFiveCartoons.turns[0].prompt).not.toContain('<IMAGE_REF_0>')
+    expect(withFiveCartoons.turns[0].prompt).not.toContain('reference image')
     expect(withFiveCartoons.turns[0].prompt).toContain("Nan's backyard")
 
     // 3. Plan builder: intro carries openingClipUrl ONLY when the opening clip is 'ready' with a signed_url, and leaves fingerprints unchanged
@@ -2085,7 +2099,7 @@ describe('buildRevealPlan (Issue #58)', () => {
             prawn_id: p.prawnId,
             target_seconds: p.targetClipSeconds ?? 10,
             status: 'ready',
-            model_id: 'gemini-omni-1.1-flash',
+            model_id: 'gemini-omni-1.2-flash',
             gemini_interaction_id: `int-${p.place}`,
             storage_path: `place-${p.place}.mp4`,
             error_message: null,

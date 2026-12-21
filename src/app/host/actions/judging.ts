@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache'
 import { after } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { evaluateStartJudgingChecklist } from '@/lib/competition/domain'
+import { GEMINI_MODELS } from '@/lib/gemini/models'
 import { generateInviteToken, requireHostClient } from './_shared'
 
 // ============================================================================
@@ -270,7 +271,7 @@ export async function startJudgingAction(formData: FormData) {
     const { hasGeminiApiKey, startVerdict, runVerdictGenerationJob } =
       await import('@/lib/gemini/adapter')
     if (hasGeminiApiKey()) {
-      const modelToRun = chosenModelId || 'gemini-3.8-flash'
+      const modelToRun = chosenModelId || GEMINI_MODELS.judgeDefault
       const verdictStart = await startVerdict({
         supabase,
         competitionId,

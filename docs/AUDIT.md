@@ -81,7 +81,7 @@ The AI features are: Reveal script (text), announcer TTS, Podium and Opening vid
 - **Recommendation:** skip regeneration when the location and year inputs are unchanged (store an input fingerprint on `reveals`), and keep the explicit "Regenerate" button as the override.
 
 **1.6 Model choice for text jobs**
-- The script and briefing default to `gemini-3.8-flash` (`adapter.ts:864`, `:2534`). These are short creative-writing outputs. Test a lighter-tier model against the existing prompts and keep Flash only if quality drops. Treat this as optional and measure before changing.
+- The script and briefing default to `gemini-3.8-flash` (`adapter.ts:864`, `:2534`). These are short creative-writing outputs. Test a lighter-tier model against the existing prompts and keep Flash only if quality drops. Treat this as optional and measure before changing. _Followed up in [SPEC-v10](./SPEC-v10.md) and [ADR 0007](./adr/0007-gemini-model-choices.md), which measure the Lite option and also cover the Omni 1.1 retirement._
 
 **1.7 What is already good**
 - TTS audio is content-hashed, so unchanged lines are never re-synthesized (`adapter.ts:1198-1208`).
