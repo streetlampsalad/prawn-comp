@@ -9,7 +9,7 @@ import {
   toggleExcludeScorecardAction,
   deleteJudgeAction,
   replaceJudgeAction,
-} from '@/app/host/actions'
+} from '@/app/host/actions/judging'
 import {
   computeJudgeProgress,
   buildWhatsAppInviteUrl,

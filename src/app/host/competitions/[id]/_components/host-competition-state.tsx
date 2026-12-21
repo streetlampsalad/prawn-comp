@@ -11,16 +11,10 @@ import {
 } from 'react'
 import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
-import {
-  listAiJudgeModelsAction,
-  searchLocationAutocompleteAction,
-  resolveLocationPlaceDetailsAction,
-  addCompetitionMomentAction,
-  updateCompetitionMomentAction,
-  recordPrawnMediaAction,
-  recordWelcomeBannerAction,
-  refreshAiVerdictAction,
-} from '@/app/host/actions'
+import { listAiJudgeModelsAction, refreshAiVerdictAction } from '@/app/host/actions/ai-judge'
+import { searchLocationAutocompleteAction, resolveLocationPlaceDetailsAction, recordWelcomeBannerAction } from '@/app/host/actions/competition'
+import { addCompetitionMomentAction, updateCompetitionMomentAction } from '@/app/host/actions/moments'
+import { recordPrawnMediaAction } from '@/app/host/actions/setup'
 import {
   type Judge,
   type JudgeCapableModel,

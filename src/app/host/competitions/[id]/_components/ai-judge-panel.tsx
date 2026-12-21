@@ -6,7 +6,7 @@ import {
   startAiVerdictAction,
   toggleAiJudgeCountInResultsAction,
   setActiveAiVerdictAction,
-} from '@/app/host/actions'
+} from '@/app/host/actions/ai-judge'
 import {
   calculateJudgeTotal,
   canActivateAiVerdict,

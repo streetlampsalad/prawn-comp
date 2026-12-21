@@ -5,7 +5,6 @@ import { useRouter } from 'next/navigation'
 import { PendingButton } from '@/components/pending-button'
 import {
   addPeelerPastWinAction,
-  createCompetitionAction,
   createPeelerAction,
   deletePeelerAction,
   regeneratePeelerCartoonPortraitAction,
@@ -13,7 +12,8 @@ import {
   removePeelerPortraitAction,
   renamePeelerAction,
   uploadPeelerPortraitAction,
-} from './actions'
+} from '@/app/host/actions/peelers'
+import { createCompetitionAction } from '@/app/host/actions/competition'
 import {
   formatCompetitionDisplayName,
   sortPastWinsAscending,

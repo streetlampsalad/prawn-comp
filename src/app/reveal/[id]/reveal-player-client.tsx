@@ -13,8 +13,8 @@ import {
 import { flushSync } from 'react-dom'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
+import { addPeelerPastWinAction } from '@/app/host/actions/peelers'
 import {
-  addPeelerPastWinAction,
   regenerateEntireRevealAction,
   regenerateRevealLocationBriefingAction,
   regenerateSingleRevealClipAction,
@@ -24,7 +24,7 @@ import {
   toggleHideCommentInRevealAction,
   updateRevealLineTextAction,
   updateRevealLocationBriefingAction,
-} from '@/app/host/actions'
+} from '@/app/host/actions/reveal'
 import type {
   ChampionPastWinStatus,
   Competition,

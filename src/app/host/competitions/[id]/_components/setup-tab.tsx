@@ -5,18 +5,19 @@ import {
   updateCompetitionDetailsAction,
   updateCompetitionLocationAction,
   removeWelcomeBannerAction,
-  startJudgingAction,
+  updateCompetitionRulesAction,
+} from '@/app/host/actions/competition'
+import { startJudgingAction, toggleDisqualifyPrawnAction } from '@/app/host/actions/judging'
+import {
   addPrawnAction,
   updatePrawnLabelAction,
-  toggleDisqualifyPrawnAction,
   deletePrawnAction,
   deletePrawnMediaAction,
   addCriterionAction,
   updateCriterionAction,
   moveCriterionAction,
   deleteCriterionAction,
-  updateCompetitionRulesAction,
-} from '@/app/host/actions'
+} from '@/app/host/actions/setup'
 import { getAvailablePrawnLabels } from '@/lib/competition/domain'
 import { useHostCompetition } from './host-competition-context'
 import { AiJudgePanel } from './ai-judge-panel'

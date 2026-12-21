@@ -1,11 +1,8 @@
 'use client'
 
 import { PendingButton } from '@/components/pending-button'
-import {
-  startJudgingAction,
-  startAiVerdictAction,
-  saveAiJudgeModelSelectionAction,
-} from '@/app/host/actions'
+import { startJudgingAction } from '@/app/host/actions/judging'
+import { startAiVerdictAction, saveAiJudgeModelSelectionAction } from '@/app/host/actions/ai-judge'
 import { useHostCompetition } from './host-competition-context'
 import { handleBackdropClose } from './host-competition-state'
 

@@ -7,11 +7,11 @@ import {
   revertToSetupAction,
   setHostTiebreakOrderAction,
   clearHostTiebreakOrderAction,
-  toggleHideCommentInRevealAction,
-  addPeelerPastWinAction,
   closeCompetitionAction,
   reopenCompetitionAction,
-} from '@/app/host/actions'
+} from '@/app/host/actions/judging'
+import { toggleHideCommentInRevealAction } from '@/app/host/actions/reveal'
+import { addPeelerPastWinAction } from '@/app/host/actions/peelers'
 import { calculateJudgeTotal } from '@/lib/competition/domain'
 import { useHostCompetition } from './host-competition-context'
 import { handleBackdropClose } from './host-competition-state'

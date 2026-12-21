@@ -4,7 +4,7 @@ import { useState, useTransition } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { PendingButton } from '@/components/pending-button'
-import { submitHostBehalfScorecardAction } from '@/app/host/actions'
+import { submitHostBehalfScorecardAction } from '@/app/host/actions/judging'
 import {
   evaluateJudgeScorecardReview,
   type Criterion,

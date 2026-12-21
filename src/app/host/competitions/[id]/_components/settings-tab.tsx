@@ -1,7 +1,7 @@
 'use client'
 
 import { PendingButton } from '@/components/pending-button'
-import { deleteCompetitionAction } from '@/app/host/actions'
+import { deleteCompetitionAction } from '@/app/host/actions/competition'
 import { useHostCompetition } from './host-competition-context'
 import { handleBackdropClose } from './host-competition-state'
 

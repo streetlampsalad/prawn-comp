@@ -2,13 +2,8 @@
 
 import Link from 'next/link'
 import { PendingButton } from '@/components/pending-button'
-import {
-  moveCompetitionMomentAction,
-  deleteCompetitionMomentAction,
-  createOrUpdateRevealAction,
-  regenerateStaleRevealPartsAction,
-  regenerateEntireRevealAction,
-} from '@/app/host/actions'
+import { moveCompetitionMomentAction, deleteCompetitionMomentAction } from '@/app/host/actions/moments'
+import { createOrUpdateRevealAction, regenerateStaleRevealPartsAction, regenerateEntireRevealAction } from '@/app/host/actions/reveal'
 import { useHostCompetition } from './host-competition-context'
 
 export function RevealTab() {
