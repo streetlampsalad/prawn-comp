@@ -98,6 +98,7 @@ import {
   buildRevealPlan,
   canCreateReveal,
   evaluateRevealStaleness,
+  isRevealClipHeartbeatOnlyChange,
   resolveCompetitionLiveSubscriptionPolicy,
   type RevealClipRecord,
   type RevealLineRecord,
@@ -1089,6 +1090,12 @@ export function CompetitionDetailClient({
   )
   const subscriptionTablesKey = subscriptionPolicy.tables.join(',')
 
+  // Latest clip rows, so realtime handlers can ignore heartbeat-only `updated_at` writes.
+  const revealClipsRef = useRef(revealClips)
+  useEffect(() => {
+    revealClipsRef.current = revealClips
+  }, [revealClips])
+
   useEffect(() => {
     const updateTimestamp = () => {
       setLastUpdatedLabel(
@@ -1134,7 +1141,16 @@ export function CompetitionDetailClient({
               ? `id=eq.${competition.id}`
               : `competition_id=eq.${competition.id}`,
         },
-        triggerRefresh
+        (payload: { new?: Record<string, unknown> }) => {
+          if (table === 'reveal_clips') {
+            const next = payload.new
+            const previous = revealClipsRef.current.find(
+              (c) => c.id === next?.id
+            ) as unknown as Record<string, unknown> | undefined
+            if (isRevealClipHeartbeatOnlyChange(previous, next)) return
+          }
+          triggerRefresh()
+        }
       )
     }
 

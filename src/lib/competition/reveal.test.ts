@@ -21,7 +21,10 @@ import {
   generateRevealClipStoragePath,
   generateRevealOpeningClipStoragePath,
   generateRevealTtsStoragePath,
+  isRevealClipHeartbeatOnlyChange,
   isRevealClipStuckGenerating,
+  REVEAL_CLIP_HEARTBEAT_INTERVAL_MS,
+  REVEAL_CLIP_STUCK_THRESHOLD_MS,
   maskPrawnLabelsInComment,
   parseRevealScriptResponse,
   planNextRevealClipStep,
@@ -2144,5 +2147,62 @@ describe('buildRevealPlan (Issue #58)', () => {
     expect(stalenessAfterAddingMoments.isOutOfDate).toBe(false)
     expect(stalenessAfterAddingMoments.planFingerprintChanged).toBe(false)
     expect(stalenessAfterAddingMoments.staleBeatKeys).toEqual([])
+  })
+})
+
+describe('Reveal clip liveness heartbeat (audit: refresh storm)', () => {
+  it('keeps the stuck threshold well above the heartbeat interval so healthy clips are never resumed', () => {
+    expect(REVEAL_CLIP_STUCK_THRESHOLD_MS).toBeGreaterThanOrEqual(
+      REVEAL_CLIP_HEARTBEAT_INTERVAL_MS * 2
+    )
+    const nowMs = Date.parse('2026-11-01T08:50:00Z')
+    // Last heartbeat 29s ago: healthy.
+    expect(
+      isRevealClipStuckGenerating({
+        status: 'generating',
+        updatedAt: new Date(nowMs - 29_000).toISOString(),
+        nowMs,
+      })
+    ).toBe(false)
+    // No write for longer than the threshold: stuck.
+    expect(
+      isRevealClipStuckGenerating({
+        status: 'generating',
+        updatedAt: new Date(nowMs - REVEAL_CLIP_STUCK_THRESHOLD_MS).toISOString(),
+        nowMs,
+      })
+    ).toBe(true)
+  })
+
+  it('treats an updated_at-only realtime change as a heartbeat but any progress change as real', () => {
+    const base = {
+      id: 'c1',
+      status: 'generating',
+      completed_turns: 0,
+      last_completed_interaction_id: null,
+      gemini_interaction_id: 'int-1',
+      storage_path: null,
+      error_message: null,
+      attempt_count: 1,
+      source_fingerprint: 'fp',
+      target_seconds: 10,
+      updated_at: '2026-11-01T08:50:00Z',
+    }
+    expect(
+      isRevealClipHeartbeatOnlyChange(base, {
+        ...base,
+        updated_at: '2026-11-01T08:50:30Z',
+      })
+    ).toBe(true)
+    expect(
+      isRevealClipHeartbeatOnlyChange(base, { ...base, status: 'ready' })
+    ).toBe(false)
+    expect(
+      isRevealClipHeartbeatOnlyChange(base, { ...base, completed_turns: 1 })
+    ).toBe(false)
+    expect(
+      isRevealClipHeartbeatOnlyChange(base, { ...base, storage_path: 'a/b.mp4' })
+    ).toBe(false)
+    expect(isRevealClipHeartbeatOnlyChange(undefined, base)).toBe(false)
   })
 })

@@ -1975,7 +1975,44 @@ export function planNextRevealClipStep(params: {
   }
 }
 
-export const REVEAL_CLIP_STUCK_THRESHOLD_MS = 20_000
+/**
+ * Clip jobs write a liveness heartbeat (`updated_at`) at most this often while a
+ * Gemini turn is polling. Kept coarse because `reveal_clips` is a realtime table.
+ */
+export const REVEAL_CLIP_HEARTBEAT_INTERVAL_MS = 30_000
+
+/**
+ * A `generating` clip with no state or heartbeat write for this long is treated as
+ * interrupted and is resumed. Must stay comfortably above the heartbeat interval.
+ */
+export const REVEAL_CLIP_STUCK_THRESHOLD_MS = 90_000
+
+const REVEAL_CLIP_PROGRESS_FIELDS = [
+  'status',
+  'completed_turns',
+  'last_completed_interaction_id',
+  'gemini_interaction_id',
+  'storage_path',
+  'error_message',
+  'attempt_count',
+  'source_fingerprint',
+  'target_seconds',
+] as const
+
+/**
+ * True when a realtime `reveal_clips` update only touched the liveness heartbeat
+ * (`updated_at`), so the host UI has nothing new to show and can skip a refresh.
+ * Returns false when the previous row is unknown.
+ */
+export function isRevealClipHeartbeatOnlyChange(
+  previous: Record<string, unknown> | null | undefined,
+  next: Record<string, unknown> | null | undefined
+): boolean {
+  if (!previous || !next) return false
+  return REVEAL_CLIP_PROGRESS_FIELDS.every(
+    (field) => (previous[field] ?? null) === (next[field] ?? null)
+  )
+}
 
 export function isRevealClipStuckGenerating(params: {
   status: RevealClipStatus | string | null | undefined

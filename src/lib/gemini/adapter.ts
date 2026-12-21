@@ -11,6 +11,7 @@ import {
 import {
   OPENING_CLIP_MAX_CARTOON_REFS,
   PEELER_CARTOON_PORTRAIT_MODEL_ID,
+  REVEAL_CLIP_HEARTBEAT_INTERVAL_MS,
   REVEAL_PODIUM_CLIP_MODEL_ID,
   buildGoogleWeatherLookupUrls,
   buildLocationBriefingPrompt,
@@ -1310,6 +1311,30 @@ export async function runRevealTtsBatchJob(params: {
 // Issue #61: Podium Clips (Gemini Omni 1.1 Flash) generation & extension
 // ============================================================================
 
+/**
+ * Returns a function that refreshes a clip row's `updated_at` liveness heartbeat at
+ * most once per REVEAL_CLIP_HEARTBEAT_INTERVAL_MS. `reveal_clips` is a realtime table,
+ * so writing on every poll tick would make the host page refresh constantly; the
+ * heartbeat only has to outpace REVEAL_CLIP_STUCK_THRESHOLD_MS.
+ */
+function createClipHeartbeat(params: {
+  supabase: SupabaseClient
+  revealId: string
+  place: number
+}): () => Promise<void> {
+  const { supabase, revealId, place } = params
+  let lastBeatAt = Date.now()
+  return async () => {
+    if (Date.now() - lastBeatAt < REVEAL_CLIP_HEARTBEAT_INTERVAL_MS) return
+    lastBeatAt = Date.now()
+    await supabase
+      .from('reveal_clips')
+      .update({ updated_at: new Date().toISOString() })
+      .eq('reveal_id', revealId)
+      .eq('place', place)
+  }
+}
+
 async function fetchVideoUriBytes(uri: string): Promise<Buffer | null> {
   const apiKey = (process.env.GEMINI_API_KEY ?? '').trim()
   const headers: Record<string, string> = {}
@@ -1450,6 +1475,11 @@ export async function generateSinglePodiumClipJob(params: {
 
   const ai = getGeminiClient()
   const runStartedAt = Date.now()
+  const clipHeartbeat = createClipHeartbeat({
+    supabase,
+    revealId,
+    place: placeEntry.place,
+  })
 
   try {
     let refImagePart:
@@ -1632,11 +1662,9 @@ export async function generateSinglePodiumClipJob(params: {
               interaction.status === 'queued') &&
             Date.now() - runStartedAt < timeBudgetMs
           ) {
-            // No per-poll heartbeat write: `reveal_clips` is a realtime table, so each
-            // write would trigger a full host-page refresh. Only real state changes
-            // (turn started, turn completed, status change) are persisted.
             await new Promise((r) => setTimeout(r, 2500))
             interaction = await ai.interactions.get(interaction.id)
+            await clipHeartbeat()
           }
 
           if (
@@ -1982,6 +2010,7 @@ export async function generateOpeningClipJob(params: {
   try {
     const ai = getGeminiClient()
     const runStartedAt = Date.now()
+    const clipHeartbeat = createClipHeartbeat({ supabase, revealId, place: 0 })
 
     const loadCartoonLineupPartsIfNeeded = async () => {
       if (!includeLineup) return []
@@ -2122,9 +2151,9 @@ export async function generateOpeningClipJob(params: {
               interaction.status === 'queued') &&
             Date.now() - runStartedAt < timeBudgetMs
           ) {
-            // No per-poll heartbeat write (see generateSinglePodiumClipJob).
             await new Promise((r) => setTimeout(r, 2500))
             interaction = await ai.interactions.get(interaction.id)
+            await clipHeartbeat()
           }
 
           if (
