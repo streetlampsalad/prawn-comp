@@ -329,7 +329,7 @@ describe('Calibrated AI Verdict prompt builder with Judging Guide and Reference 
       .map((p) => p.text)
     const fullText = textParts.join('\n')
 
-    // 2. Order: Rules/Criteria -> Judging Guide -> Reference 2020-C -> Reference 2024-D -> Divider -> Current Prawn A -> Current Prawn B -> Closing instruction
+    // 2. Order (static prefix first for prompt caching): Judging Guide -> Reference 2020-C -> Reference 2024-D -> Divider -> Rules/Criteria -> Current Prawn A -> Current Prawn B -> Closing instruction
     const rulesIdx = fullText.indexOf('COMPETITION RULES:')
     const guideIdx = fullText.indexOf('JUDGING GUIDE')
     const ref2020Idx = fullText.indexOf(
@@ -338,21 +338,19 @@ describe('Calibrated AI Verdict prompt builder with Judging Guide and Reference 
     const ref2024Idx = fullText.indexOf(
       'Reference 2024-D — placed 1st of 5, 100% judge consensus'
     )
-    const dividerIdx = fullText.indexOf(
-      'END OF REFERENCE PRAWNS — now judge THIS competition'
-    )
+    const dividerIdx = fullText.indexOf('END OF REFERENCE PRAWNS')
     const prawnAIdx = fullText.indexOf('--- PRAWN A ---')
     const prawnBIdx = fullText.indexOf('--- PRAWN B ---')
     const closingIdx = fullText.indexOf(
       'Now produce your complete blind AI Verdict JSON for Prawns A, B'
     )
 
-    expect(rulesIdx).toBeGreaterThanOrEqual(0)
-    expect(guideIdx).toBeGreaterThan(rulesIdx)
+    expect(guideIdx).toBeGreaterThanOrEqual(0)
     expect(ref2020Idx).toBeGreaterThan(guideIdx)
     expect(ref2024Idx).toBeGreaterThan(ref2020Idx)
     expect(dividerIdx).toBeGreaterThan(ref2024Idx)
-    expect(prawnAIdx).toBeGreaterThan(dividerIdx)
+    expect(rulesIdx).toBeGreaterThan(dividerIdx)
+    expect(prawnAIdx).toBeGreaterThan(rulesIdx)
     expect(prawnBIdx).toBeGreaterThan(prawnAIdx)
     expect(closingIdx).toBeGreaterThan(prawnBIdx)
 
@@ -368,6 +366,50 @@ describe('Calibrated AI Verdict prompt builder with Judging Guide and Reference 
       data: 'base64-2020-c',
       mime_type: 'image/jpeg',
     })
+  })
+
+  it('keeps a byte-identical static prefix (guide + Reference Prawns) across different competitions so Gemini can cache it', () => {
+    const derived = deriveReferencePrawns().filter((p) => p.year === 2022)
+    const references = derived.slice(0, 3).map((r, i) => ({
+      ...r,
+      imagePart: {
+        type: 'image' as const,
+        data: `base64-ref-${i}`,
+        mime_type: 'image/jpeg',
+      },
+    }))
+
+    const promptA = buildVerdictPrompt({
+      rules: 'Rules for 2026',
+      criteria: baseCriteria,
+      prawns: basePrawns,
+      judgingGuide: JUDGING_GUIDE,
+      referencePrawns: references,
+    })
+    const promptB = buildVerdictPrompt({
+      rules: 'Completely different rules',
+      criteria: [{ id: 'x9', name: 'Speed', description: 'Fast', weight: 3 }],
+      prawns: [basePrawns[1], { ...basePrawns[0], label: 'C' }],
+      judgingGuide: JUDGING_GUIDE,
+      referencePrawns: references,
+    })
+
+    const dividerIndex = (parts: typeof promptA.inputParts) =>
+      parts.findIndex(
+        (p) => p.type === 'text' && p.text.includes('END OF REFERENCE PRAWNS')
+      )
+    const idxA = dividerIndex(promptA.inputParts)
+    const idxB = dividerIndex(promptB.inputParts)
+    expect(idxA).toBeGreaterThan(0)
+    expect(idxA).toBe(idxB)
+    expect(promptA.inputParts.slice(0, idxA + 1)).toEqual(
+      promptB.inputParts.slice(0, idxB + 1)
+    )
+    expect(promptA.systemInstruction).toBe(promptB.systemInstruction)
+    // Competition-specific content only appears after the shared prefix.
+    expect(
+      JSON.stringify(promptA.inputParts.slice(0, idxA + 1))
+    ).not.toContain('Rules for 2026')
   })
 
   it('builds cleanly with just the Judging Guide when no Reference Prawn images are available', () => {
