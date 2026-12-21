@@ -5,7 +5,12 @@ import { notFound } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { resolveSiteOrigin } from '@/lib/site-url'
 import { hasGeminiApiKey } from '@/lib/gemini/adapter'
-import { CompetitionDetailClient } from './competition-detail-client'
+import { HostCompetitionProvider } from './_components/host-competition-context'
+import { SetupTab } from './_components/setup-tab'
+import { JudgesTab } from './_components/judges-tab'
+import { ResultsTab } from './_components/results-tab'
+import { RevealTab } from './_components/reveal-tab'
+import { SettingsTab } from './_components/settings-tab'
 import {
   sortPastWinsAscending,
   type AiVerdict,
@@ -239,7 +244,7 @@ async function CompetitionDetailData({
   }))
 
   return (
-    <CompetitionDetailClient
+    <HostCompetitionProvider
       tab={tab}
       competition={competitionWithBanner}
       peelers={peelers}
@@ -258,8 +263,25 @@ async function CompetitionDetailData({
       moments={moments}
       siteOrigin={siteOrigin}
       geminiApiKeyConfigured={hasGeminiApiKey()}
-    />
+    >
+      <TabContent tab={tab} />
+    </HostCompetitionProvider>
   )
+}
+
+function TabContent({ tab }: { tab: HostTab }) {
+  switch (tab) {
+    case 'setup':
+      return <SetupTab />
+    case 'judges':
+      return <JudgesTab />
+    case 'results':
+      return <ResultsTab />
+    case 'reveal':
+      return <RevealTab />
+    case 'settings':
+      return <SettingsTab />
+  }
 }
 
 /** The page body of one Host dashboard tab: loads the competition and renders the tab. */
