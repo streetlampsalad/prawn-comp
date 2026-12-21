@@ -22,6 +22,7 @@ import {
   generateRevealOpeningClipStoragePath,
   generateRevealTtsStoragePath,
   isRevealClipHeartbeatOnlyChange,
+  selectClipPlacesToRegenerate,
   isRevealClipStuckGenerating,
   REVEAL_CLIP_HEARTBEAT_INTERVAL_MS,
   REVEAL_CLIP_STUCK_THRESHOLD_MS,
@@ -2204,5 +2205,46 @@ describe('Reveal clip liveness heartbeat (audit: refresh storm)', () => {
       isRevealClipHeartbeatOnlyChange(base, { ...base, storage_path: 'a/b.mp4' })
     ).toBe(false)
     expect(isRevealClipHeartbeatOnlyChange(undefined, base)).toBe(false)
+  })
+})
+
+describe('selectClipPlacesToRegenerate (audit: full regenerate re-bills unchanged video)', () => {
+  const existing = [
+    { place: 0, status: 'ready', storage_path: 'c/open.mp4', source_fingerprint: 'fp-open' },
+    { place: 1, status: 'ready', storage_path: 'c/p1.mp4', source_fingerprint: 'fp-1' },
+    { place: 2, status: 'ready', storage_path: 'c/p2.mp4', source_fingerprint: 'old-fp-2' },
+    { place: 3, status: 'failed', storage_path: null, source_fingerprint: 'fp-3' },
+    { place: 4, status: 'ready', storage_path: 'c/p4.mp4', source_fingerprint: 'fp-4' },
+  ]
+  const desired = [
+    { place: 0, sourceFingerprint: 'fp-open' },
+    { place: 1, sourceFingerprint: 'fp-1' },
+    { place: 2, sourceFingerprint: 'fp-2' },
+    { place: 3, sourceFingerprint: 'fp-3' },
+  ]
+
+  it('keeps only ready clips whose fingerprint still matches; redoes changed, failed and missing ones', () => {
+    const res = selectClipPlacesToRegenerate({ existingClips: existing, desiredClips: desired })
+    expect(res.keepPlaces).toEqual([0, 1])
+    expect(res.regeneratePlaces).toEqual([2, 3])
+    expect(res.dropPlaces).toEqual([4])
+  })
+
+  it('regenerates a clip that has no stored video even if status says ready', () => {
+    const res = selectClipPlacesToRegenerate({
+      existingClips: [{ place: 1, status: 'ready', storage_path: null, source_fingerprint: 'fp-1' }],
+      desiredClips: [{ place: 1, sourceFingerprint: 'fp-1' }],
+    })
+    expect(res.regeneratePlaces).toEqual([1])
+  })
+
+  it('regenerates everything when forced and when there are no existing clips', () => {
+    expect(
+      selectClipPlacesToRegenerate({ existingClips: existing, desiredClips: desired, force: true })
+        .regeneratePlaces
+    ).toEqual([0, 1, 2, 3])
+    expect(
+      selectClipPlacesToRegenerate({ existingClips: [], desiredClips: desired }).regeneratePlaces
+    ).toEqual([0, 1, 2, 3])
   })
 })

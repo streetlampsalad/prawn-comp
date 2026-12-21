@@ -3496,18 +3496,24 @@ export function CompetitionDetailClient({
                                   if (
                                     typeof window !== 'undefined' &&
                                     !window.confirm(
-                                      'Regenerate the entire Reveal from scratch? This will overwrite any host-edited script lines and regenerate all Podium Clips.'
+                                      'Regenerate the entire Reveal? This rewrites the script and voices and overwrites any host-edited script lines. Video clips that have not changed are kept.'
                                     )
                                   ) {
                                     return
                                   }
+                                  const forceClips =
+                                    typeof window !== 'undefined' &&
+                                    window.confirm(
+                                      'Also redo video clips that have not changed? This costs extra. OK = redo all videos, Cancel = keep the existing videos.'
+                                    )
                                   runAction(
                                     'regen-entire-reveal',
                                     () =>
                                       regenerateEntireRevealAction({
                                         competitionId: competition.id,
+                                        forceClips,
                                       }),
-                                    '🎬 Regenerating entire Reveal from scratch!'
+                                    '🎬 Regenerating entire Reveal!'
                                   )
                                 }}
                                 className="rounded-xl border border-white/20 bg-white/10 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-white/15 disabled:opacity-50"

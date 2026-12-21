@@ -1718,16 +1718,22 @@ export function RevealPlayerClient({
                     if (
                       typeof window !== 'undefined' &&
                       !window.confirm(
-                        'Regenerate the entire Reveal from scratch? This will overwrite any host-edited script lines and regenerate all Podium Clips.'
+                        'Regenerate the entire Reveal? This rewrites the script and voices and overwrites any host-edited script lines. Video clips that have not changed are kept.'
                       )
                     ) {
                       return
                     }
+                    const forceClips =
+                      typeof window !== 'undefined' &&
+                      window.confirm(
+                        'Also redo video clips that have not changed? This costs extra. OK = redo all videos, Cancel = keep the existing videos.'
+                      )
                     setActionError(null)
                     setActionMessage(null)
                     startTransition(async () => {
                       const res = await regenerateEntireRevealAction({
                         competitionId: competition.id,
+                        forceClips,
                       })
                       if (!res.ok) {
                         setActionError(

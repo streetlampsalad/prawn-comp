@@ -37,6 +37,7 @@ import {
   canCreateReveal,
   computeDeterministicHash,
   evaluateRevealStaleness,
+  selectClipPlacesToRegenerate,
   generatePeelerPortraitStoragePath,
   generateRevealCartoonSnapshotPath,
   type RevealClipRecord,
@@ -3362,11 +3363,18 @@ export async function regenerateStaleRevealPartsAction(params: {
   return { ok: true }
 }
 
+/**
+ * Rewrites the whole Reveal Script and voices (host edits are overwritten).
+ * Video clips are expensive, so ready clips whose source fingerprint still matches
+ * the current plan are kept unless `forceClips` is set.
+ */
 export async function regenerateEntireRevealAction(params: {
   competitionId: string
+  forceClips?: boolean
 }) {
   const supabase = await requireHostClient()
   const competitionId = params.competitionId.trim()
+  const forceClips = Boolean(params.forceClips)
 
   if (!competitionId) {
     return { ok: false, error: 'Missing Competition ID.' }
@@ -3430,7 +3438,53 @@ export async function regenerateEntireRevealAction(params: {
   }
 
   await supabase.from('reveal_lines').delete().eq('reveal_id', revealRow.id)
-  await supabase.from('reveal_clips').delete().eq('reveal_id', revealRow.id)
+
+  const podiumSeg = plan.segments.find((s) => s.kind === 'podium')
+  const openingSourceFp = computeDeterministicHash({
+    kind: 'opening',
+    competitionId,
+    year: plan.competitionYear,
+    displayName: plan.competitionDisplayName,
+  })
+  const desiredClips =
+    podiumSeg && podiumSeg.kind === 'podium' && podiumSeg.places.length > 0
+      ? [
+          { place: 0, sourceFingerprint: openingSourceFp },
+          ...podiumSeg.places.map((p) => ({
+            place: p.place,
+            sourceFingerprint: p.clipSourceFingerprint ?? '',
+          })),
+        ]
+      : []
+
+  const { data: existingClipRows } = await supabase
+    .from('reveal_clips')
+    .select('place, status, storage_path, source_fingerprint')
+    .eq('reveal_id', revealRow.id)
+
+  const clipSelection = selectClipPlacesToRegenerate({
+    existingClips: (existingClipRows ?? []).map((c) => ({
+      place: Number(c.place),
+      status: c.status as string | null,
+      storage_path: c.storage_path as string | null,
+      source_fingerprint: c.source_fingerprint as string | null,
+    })),
+    desiredClips,
+    force: forceClips,
+  })
+
+  // Only delete clips that will be redone (or no longer belong to the plan).
+  const clipPlacesToDelete = [
+    ...clipSelection.regeneratePlaces,
+    ...clipSelection.dropPlaces,
+  ]
+  if (clipPlacesToDelete.length > 0) {
+    await supabase
+      .from('reveal_clips')
+      .delete()
+      .eq('reveal_id', revealRow.id)
+      .in('place', clipPlacesToDelete)
+  }
 
   const linesToSeed = plan.flatBeats.map((beat) => ({
     reveal_id: revealRow.id,
@@ -3448,47 +3502,47 @@ export async function regenerateEntireRevealAction(params: {
       .upsert(linesToSeed, { onConflict: 'reveal_id,beat_key' })
   }
 
-  const podiumSeg = plan.segments.find((s) => s.kind === 'podium')
-  if (podiumSeg && podiumSeg.kind === 'podium' && podiumSeg.places.length > 0) {
-    const openingSourceFp = computeDeterministicHash({
-      kind: 'opening',
-      competitionId,
-      year: plan.competitionYear,
-      displayName: plan.competitionDisplayName,
-    })
+  const regeneratePlaceSet = new Set(clipSelection.regeneratePlaces)
+  if (podiumSeg && podiumSeg.kind === 'podium' && regeneratePlaceSet.size > 0) {
     const clipsToSeed = [
-      {
-        reveal_id: revealRow.id,
-        competition_id: competitionId,
-        kind: 'opening' as const,
-        place: 0,
-        prawn_id: null,
-        target_seconds: 20,
-        status: shouldGenerateAi ? 'generating' : 'pending',
-        model_id: 'gemini-omni-1.1-flash',
-        completed_turns: 0,
-        last_completed_interaction_id: null,
-        gemini_interaction_id: null,
-        source_fingerprint: openingSourceFp,
-        updated_at: nowIso,
-      },
-      ...podiumSeg.places.map((p) => ({
-        reveal_id: revealRow.id,
-        competition_id: competitionId,
-        kind: 'podium' as const,
-        place: p.place,
-        prawn_id: p.prawnId,
-        target_seconds:
-          p.targetClipSeconds ??
-          (p.place === 1 ? 30 : p.place === 2 ? 20 : 10),
-        status: shouldGenerateAi ? 'generating' : 'pending',
-        model_id: 'gemini-omni-1.1-flash',
-        completed_turns: 0,
-        last_completed_interaction_id: null,
-        gemini_interaction_id: null,
-        source_fingerprint: p.clipSourceFingerprint ?? '',
-        updated_at: nowIso,
-      })),
+      ...(regeneratePlaceSet.has(0)
+        ? [
+            {
+              reveal_id: revealRow.id,
+              competition_id: competitionId,
+              kind: 'opening' as const,
+              place: 0,
+              prawn_id: null,
+              target_seconds: 20,
+              status: shouldGenerateAi ? 'generating' : 'pending',
+              model_id: 'gemini-omni-1.1-flash',
+              completed_turns: 0,
+              last_completed_interaction_id: null,
+              gemini_interaction_id: null,
+              source_fingerprint: openingSourceFp,
+              updated_at: nowIso,
+            },
+          ]
+        : []),
+      ...podiumSeg.places
+        .filter((p) => regeneratePlaceSet.has(p.place))
+        .map((p) => ({
+          reveal_id: revealRow.id,
+          competition_id: competitionId,
+          kind: 'podium' as const,
+          place: p.place,
+          prawn_id: p.prawnId,
+          target_seconds:
+            p.targetClipSeconds ??
+            (p.place === 1 ? 30 : p.place === 2 ? 20 : 10),
+          status: shouldGenerateAi ? 'generating' : 'pending',
+          model_id: 'gemini-omni-1.1-flash',
+          completed_turns: 0,
+          last_completed_interaction_id: null,
+          gemini_interaction_id: null,
+          source_fingerprint: p.clipSourceFingerprint ?? '',
+          updated_at: nowIso,
+        })),
     ]
     await supabase
       .from('reveal_clips')
@@ -3497,6 +3551,7 @@ export async function regenerateEntireRevealAction(params: {
 
   if (shouldGenerateAi) {
     const revealId = revealRow.id
+    const clipPlacesToGenerate = clipSelection.regeneratePlaces
     after(async () => {
       const bgSupabase = await createClient()
       await Promise.all([
@@ -3526,13 +3581,15 @@ export async function regenerateEntireRevealAction(params: {
             competitionId,
           })
         })(),
-        runRevealClipsBatchJob({
-          supabase: bgSupabase,
-          revealId,
-          competitionId,
-          plan,
-          onlyPlaces: [0, 1, 2, 3],
-        }),
+        clipPlacesToGenerate.length > 0
+          ? runRevealClipsBatchJob({
+              supabase: bgSupabase,
+              revealId,
+              competitionId,
+              plan,
+              onlyPlaces: clipPlacesToGenerate,
+            })
+          : Promise.resolve({ ok: true }),
       ])
     })
   }

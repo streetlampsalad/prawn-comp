@@ -1987,6 +1987,46 @@ export const REVEAL_CLIP_HEARTBEAT_INTERVAL_MS = 30_000
  */
 export const REVEAL_CLIP_STUCK_THRESHOLD_MS = 90_000
 
+/**
+ * Decides which clips a "regenerate entire Reveal" must redo. A clip is kept (not
+ * deleted, not regenerated, not re-billed) only when it is `ready`, has a stored
+ * video, and its source fingerprint still matches the current plan. `force` redoes
+ * everything. Existing rows for places no longer in the plan are always dropped.
+ */
+export function selectClipPlacesToRegenerate(params: {
+  existingClips: ReadonlyArray<{
+    place: number
+    status: string | null
+    storage_path: string | null
+    source_fingerprint: string | null
+  }>
+  desiredClips: ReadonlyArray<{ place: number; sourceFingerprint: string }>
+  force?: boolean
+}): { keepPlaces: number[]; regeneratePlaces: number[]; dropPlaces: number[] } {
+  const existingByPlace = new Map(
+    params.existingClips.map((c) => [Number(c.place), c])
+  )
+  const desiredPlaces = new Set(params.desiredClips.map((c) => c.place))
+  const keepPlaces: number[] = []
+  const regeneratePlaces: number[] = []
+
+  for (const desired of params.desiredClips) {
+    const existing = existingByPlace.get(desired.place)
+    const reusable =
+      !params.force &&
+      existing?.status === 'ready' &&
+      Boolean(existing.storage_path) &&
+      (existing.source_fingerprint ?? '') === desired.sourceFingerprint
+    if (reusable) keepPlaces.push(desired.place)
+    else regeneratePlaces.push(desired.place)
+  }
+
+  const dropPlaces = Array.from(existingByPlace.keys()).filter(
+    (place) => !desiredPlaces.has(place)
+  )
+  return { keepPlaces, regeneratePlaces, dropPlaces }
+}
+
 const REVEAL_CLIP_PROGRESS_FIELDS = [
   'status',
   'completed_turns',
