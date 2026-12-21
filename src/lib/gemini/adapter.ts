@@ -40,6 +40,7 @@ import {
   type ClassifiedGeminiError,
   type GeminiErrorCategory,
 } from './errors'
+import { createKeyedAsyncCache, pickReusableGeminiFileHandle } from './file-cache'
 import {
   HISTORICAL_YEAR_SCHEMES,
   JUDGING_GUIDE,
@@ -183,7 +184,25 @@ export const REFERENCE_PRAWNS_BUCKET = 'reference-prawns'
  * as inline base64 image parts (Issue #53). Any missing or failed image fetch is skipped
  * so storage blips never fail an AI Verdict run.
  */
-export async function fetchReferencePrawnsWithInlineImages(params: {
+// Reference Prawn stills never change between verdict runs, so the encoded set is kept
+// per server instance. Incomplete sets (a failed fetch) are never cached.
+const referencePrawnCache = createKeyedAsyncCache<
+  string,
+  ReferencePrawnWithImage[]
+>()
+
+export function fetchReferencePrawnsWithInlineImages(params: {
+  supabase: SupabaseClient
+  excludeYear?: number
+}): Promise<ReferencePrawnWithImage[]> {
+  return referencePrawnCache.getOrLoad(
+    String(params.excludeYear ?? 'all'),
+    () => loadReferencePrawnsWithInlineImages(params),
+    { shouldCache: (set) => set.every((r) => r.imagePart !== null) }
+  )
+}
+
+async function loadReferencePrawnsWithInlineImages(params: {
   supabase: SupabaseClient
   excludeYear?: number
 }): Promise<ReferencePrawnWithImage[]> {
@@ -352,8 +371,27 @@ async function finalizeVerdictFromOutput(params: {
   return { ok: true as const, status: 'succeeded' as const }
 }
 
+const VERDICT_MEDIA_COLUMNS =
+  'id, prawn_id, storage_path, kind, mime_type, caption, sort_order'
+const VERDICT_MEDIA_CACHE_COLUMNS =
+  'gemini_file_name, gemini_file_uri, gemini_file_uploaded_at'
+
+interface VerdictMediaRow {
+  id: string
+  prawn_id: string
+  storage_path: string
+  kind: string
+  mime_type: string
+  caption: string | null
+  sort_order: number
+  gemini_file_name?: string | null
+  gemini_file_uri?: string | null
+  gemini_file_uploaded_at?: string | null
+}
+
 /**
  * Executes the blind media upload and Gemini interaction for an already-created `running` verdict row.
+ * Uploads are reused across runs for up to 46h when the cache columns exist (see file-cache.ts).
  */
 export async function runVerdictGenerationJob(params: {
   supabase: SupabaseClient
@@ -372,7 +410,7 @@ export async function runVerdictGenerationJob(params: {
       { data: compData },
       { data: criteriaData },
       { data: prawnsData },
-      { data: mediaData },
+      { data: mediaData, error: mediaErr },
     ] = await Promise.all([
       supabase
         .from('competitions')
@@ -390,7 +428,7 @@ export async function runVerdictGenerationJob(params: {
         .eq('competition_id', competitionId),
       supabase
         .from('prawn_media')
-        .select('id, prawn_id, storage_path, kind, mime_type, caption, sort_order')
+        .select(`${VERDICT_MEDIA_COLUMNS}, ${VERDICT_MEDIA_CACHE_COLUMNS}`)
         .eq('competition_id', competitionId)
         .order('sort_order', { ascending: true })
         .order('created_at', { ascending: true }),
@@ -400,9 +438,26 @@ export async function runVerdictGenerationJob(params: {
       throw new Error('Competition not found.')
     }
 
+    // Upload reuse needs the gemini_file_* columns (migration 202612210021). If they are
+    // not there yet, fall back to the original upload-then-delete behaviour.
+    let fileCacheEnabled = !mediaErr
+    let allMedia: VerdictMediaRow[] = (mediaData ?? []) as unknown as VerdictMediaRow[]
+    if (mediaErr) {
+      const { data: plainMedia, error: plainMediaErr } = await supabase
+        .from('prawn_media')
+        .select(VERDICT_MEDIA_COLUMNS)
+        .eq('competition_id', competitionId)
+        .order('sort_order', { ascending: true })
+        .order('created_at', { ascending: true })
+      if (plainMediaErr) {
+        throw new Error(`Could not load Prawn media: ${plainMediaErr.message}`)
+      }
+      allMedia = (plainMedia ?? []) as unknown as VerdictMediaRow[]
+      fileCacheEnabled = false
+    }
+
     const sortedPrawns = sortPrawnsByLabel(prawnsData ?? [])
     const criteria = criteriaData ?? []
-    const allMedia = mediaData ?? []
 
     if (sortedPrawns.length === 0 || criteria.length === 0) {
       throw new Error(
@@ -424,48 +479,84 @@ export async function runVerdictGenerationJob(params: {
       const preparedMedia: VerdictPromptPrawn['media'][number][] = []
 
       for (const [mIdx, media] of prawnMediaItems.entries()) {
-        const { data: blobData, error: dlErr } = await supabase.storage
-          .from('prawn-media')
-          .download(media.storage_path)
-
-        if (dlErr || !blobData) {
-          throw new Error(
-            `Could not read media for Prawn ${label}: ${dlErr?.message ?? 'missing file'}`
-          )
-        }
-
-        const uploaded = await ai.files.upload({
-          file: blobData,
-          config: {
-            mimeType: media.mime_type,
-            displayName: `prawn-${label}-item-${mIdx + 1}`,
-          },
-        })
-
-        if (uploaded.name) {
-          uploadedFileNames.push(uploaded.name)
-        }
-
-        // If video, wait until Gemini Files API marks it ACTIVE
-        let fileUri = uploaded.uri ?? ''
-        let fileState = String(uploaded.state ?? 'ACTIVE')
-        if (uploaded.name && fileState === 'PROCESSING') {
-          for (let attempt = 0; attempt < 25; attempt++) {
-            await new Promise((r) => setTimeout(r, 2000))
-            const info = await ai.files.get({ name: uploaded.name })
-            fileState = String(info.state ?? 'ACTIVE')
-            if (info.uri) fileUri = info.uri
-            if (fileState === 'ACTIVE') break
-            if (fileState === 'FAILED') {
-              throw new Error(
-                `Gemini could not process the video for Prawn ${label}.`
-              )
+        // Reuse a recent upload of this exact media row when Gemini still has it.
+        let fileUri = ''
+        const reusable = fileCacheEnabled
+          ? pickReusableGeminiFileHandle({
+              name: media.gemini_file_name,
+              uri: media.gemini_file_uri,
+              uploadedAt: media.gemini_file_uploaded_at,
+            })
+          : null
+        if (reusable) {
+          try {
+            const info = await ai.files.get({ name: reusable.name })
+            if (String(info.state ?? 'ACTIVE') === 'ACTIVE') {
+              fileUri = info.uri || reusable.uri
             }
+          } catch {
+            // Expired or deleted on Gemini's side: upload again below.
           }
         }
 
         if (!fileUri) {
-          throw new Error(`Gemini file upload for Prawn ${label} did not return a URI.`)
+          const { data: blobData, error: dlErr } = await supabase.storage
+            .from('prawn-media')
+            .download(media.storage_path)
+
+          if (dlErr || !blobData) {
+            throw new Error(
+              `Could not read media for Prawn ${label}: ${dlErr?.message ?? 'missing file'}`
+            )
+          }
+
+          const uploaded = await ai.files.upload({
+            file: blobData,
+            config: {
+              mimeType: media.mime_type,
+              displayName: `prawn-${label}-item-${mIdx + 1}`,
+            },
+          })
+
+          // Without the cache columns uploads are single-use, so clean them up afterwards.
+          if (uploaded.name && !fileCacheEnabled) {
+            uploadedFileNames.push(uploaded.name)
+          }
+
+          // If video, wait until Gemini Files API marks it ACTIVE
+          fileUri = uploaded.uri ?? ''
+          let fileState = String(uploaded.state ?? 'ACTIVE')
+          if (uploaded.name && fileState === 'PROCESSING') {
+            for (let attempt = 0; attempt < 25; attempt++) {
+              await new Promise((r) => setTimeout(r, 2000))
+              const info = await ai.files.get({ name: uploaded.name })
+              fileState = String(info.state ?? 'ACTIVE')
+              if (info.uri) fileUri = info.uri
+              if (fileState === 'ACTIVE') break
+              if (fileState === 'FAILED') {
+                throw new Error(
+                  `Gemini could not process the video for Prawn ${label}.`
+                )
+              }
+            }
+          }
+
+          if (!fileUri) {
+            throw new Error(`Gemini file upload for Prawn ${label} did not return a URI.`)
+          }
+
+          // Remember the handle so the next run (for example with another model) skips
+          // the upload. Best effort: a failed write only costs a re-upload next time.
+          if (fileCacheEnabled && uploaded.name) {
+            await supabase
+              .from('prawn_media')
+              .update({
+                gemini_file_name: uploaded.name,
+                gemini_file_uri: fileUri,
+                gemini_file_uploaded_at: new Date().toISOString(),
+              })
+              .eq('id', media.id)
+          }
         }
 
         const part =
