@@ -1,6 +1,7 @@
 'use client'
 
 import {
+  type CSSProperties,
   useCallback,
   useEffect,
   useMemo,
@@ -238,6 +239,25 @@ function ConfettiShower() {
       ))}
     </div>
   )
+}
+
+/**
+ * Lay the Hall of Fame out so every champion fits on one screen: pick a column
+ * count from the number of champions, then size the photos from the viewport
+ * height left over for the resulting rows.
+ */
+function hallOfFameGridStyle(count: number): CSSProperties {
+  const cols =
+    count <= 3 ? Math.max(count, 1) : count <= 8 ? 4 : count <= 15 ? 5 : 6
+  const rows = Math.ceil(count / cols)
+  // 17rem: header, controls, stage padding and slide title.
+  // 4.5rem: caption plus row gap.
+  const imgH = `max(4rem, calc((100dvh - 17rem) / ${rows} - 4.5rem))`
+  return {
+    gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
+    maxWidth: `${cols * 18}rem`,
+    '--hof-img-h': imgH,
+  } as CSSProperties
 }
 
 export function RevealPlayerClient({
@@ -1207,19 +1227,27 @@ export function RevealPlayerClient({
                     Tonight crowns our very first recorded champion!
                   </div>
                 ) : (
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3">
+                  <div
+                    className="mx-auto grid max-h-[calc(100dvh-17rem)] gap-3 overflow-y-auto"
+                    style={hallOfFameGridStyle(
+                      currentBeat.segment.champions.length
+                    )}
+                  >
                     {currentBeat.segment.champions.map((champ) => (
                       <div
                         key={`${champ.year}-${champ.peelerId}`}
                         className="flex flex-col justify-between overflow-hidden rounded-2xl border border-amber-400/30 bg-white/5 shadow-md"
                       >
                         {champ.referenceImageUrl ? (
-                          <div className="relative h-44 w-full bg-slate-950">
+                          <div
+                            className="relative w-full bg-slate-950"
+                            style={{ height: 'var(--hof-img-h)' }}
+                          >
                             {/* eslint-disable-next-line @next/next/no-img-element */}
                             <img
                               src={champ.referenceImageUrl}
                               alt={`${champ.year} winning prawn`}
-                              className="h-44 w-full object-cover"
+                              className="h-full w-full object-cover"
                             />
                             <span className="absolute top-2 left-2 rounded-full bg-slate-950/85 px-3 py-1 text-xs font-bold text-amber-300">
                               🏆 {champ.year}
@@ -1231,15 +1259,18 @@ export function RevealPlayerClient({
                             ) : null}
                           </div>
                         ) : (
-                          <div className="flex h-28 items-center justify-center bg-gradient-to-br from-amber-500/20 to-slate-900 text-3xl font-bold text-amber-300">
+                          <div
+                            className="flex items-center justify-center bg-gradient-to-br from-amber-500/20 to-slate-900 text-3xl font-bold text-amber-300"
+                            style={{ height: 'var(--hof-img-h)' }}
+                          >
                             🏆 {champ.year}
                           </div>
                         )}
-                        <div className="p-4 text-center">
+                        <div className="p-2 text-center">
                           <p className="text-xs font-semibold text-amber-300 uppercase">
                             {champ.year} Champion
                           </p>
-                          <p className="mt-1 text-xl font-bold text-white">
+                          <p className="truncate text-lg font-bold text-white">
                             {champ.peelerName}
                           </p>
                         </div>
