@@ -1943,6 +1943,23 @@ export function resolveCompetitionLiveSubscriptionPolicy(params: {
   }
 }
 
+/**
+ * How often the host page asks the server to advance a running AI Verdict. The poll is
+ * what finalizes a verdict that Gemini completed in the background, so it is never
+ * removed; but when `ai_verdicts` is covered by realtime the UI already hears about the
+ * result, and the poll only needs to be a slow fallback.
+ */
+export const AI_VERDICT_POLL_FALLBACK_MS = 15_000
+export const AI_VERDICT_POLL_NO_REALTIME_MS = 5_000
+
+export function resolveAiVerdictPollIntervalMs(
+  subscribedTables: readonly string[]
+): number {
+  return subscribedTables.includes('ai_verdicts')
+    ? AI_VERDICT_POLL_FALLBACK_MS
+    : AI_VERDICT_POLL_NO_REALTIME_MS
+}
+
 export type RevealClipStepPlan =
   | {
       kind: 'create_turn'

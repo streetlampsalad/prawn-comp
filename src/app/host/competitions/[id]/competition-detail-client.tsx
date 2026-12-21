@@ -99,6 +99,7 @@ import {
   canCreateReveal,
   evaluateRevealStaleness,
   isRevealClipHeartbeatOnlyChange,
+  resolveAiVerdictPollIntervalMs,
   resolveCompetitionLiveSubscriptionPolicy,
   type RevealClipRecord,
   type RevealLineRecord,
@@ -1209,15 +1210,20 @@ export function CompetitionDetailClient({
     null
   )
 
+  const runningAiVerdictId = runningAiVerdict?.id ?? null
+  const aiVerdictPollIntervalMs = resolveAiVerdictPollIntervalMs(
+    subscriptionPolicy.tables
+  )
+
   useEffect(() => {
-    if (!runningAiVerdict) return
+    if (!runningAiVerdictId) return
     let cancelled = false
 
     const checkVerdict = async () => {
       if (cancelled) return
       const fd = new FormData()
       fd.set('competition_id', competition.id)
-      fd.set('verdict_id', runningAiVerdict.id)
+      fd.set('verdict_id', runningAiVerdictId)
       try {
         const res = await refreshAiVerdictAction(fd)
         if (!cancelled && 'status' in res && res.status !== 'running') {
@@ -1230,14 +1236,16 @@ export function CompetitionDetailClient({
 
     const timer = setInterval(() => {
       void checkVerdict()
-    }, 4000)
+    }, aiVerdictPollIntervalMs)
     void checkVerdict()
 
     return () => {
       cancelled = true
       clearInterval(timer)
     }
-  }, [competition.id, router, runningAiVerdict])
+    // Keyed on the verdict id, not the object: every refresh produces a new object and
+    // would otherwise restart the interval and fire an extra immediate poll.
+  }, [competition.id, router, runningAiVerdictId, aiVerdictPollIntervalMs])
 
   return (
     <div className="space-y-6">

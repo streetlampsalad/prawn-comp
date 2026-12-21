@@ -21,7 +21,10 @@ import {
   generateRevealClipStoragePath,
   generateRevealOpeningClipStoragePath,
   generateRevealTtsStoragePath,
+  AI_VERDICT_POLL_FALLBACK_MS,
+  AI_VERDICT_POLL_NO_REALTIME_MS,
   computeLocationBriefingFingerprint,
+  resolveAiVerdictPollIntervalMs,
   isRevealClipHeartbeatOnlyChange,
   selectClipPlacesToRegenerate,
   isRevealClipStuckGenerating,
@@ -2281,5 +2284,30 @@ describe('computeLocationBriefingFingerprint (audit: skip unchanged Location Bri
     const a = computeLocationBriefingFingerprint({ ...base, nickname: null, lat: null, lng: null })
     const b = computeLocationBriefingFingerprint({ ...base, nickname: '', lat: undefined, lng: undefined })
     expect(a).toBe(b)
+  })
+})
+
+describe('resolveAiVerdictPollIntervalMs (audit: verdict poll duplicates realtime)', () => {
+  it('uses the slow fallback when ai_verdicts is covered by realtime', () => {
+    const policy = resolveCompetitionLiveSubscriptionPolicy({
+      stage: 'judging',
+      reveal: null,
+      revealLines: [],
+      revealClips: [],
+    })
+    expect(policy.tables).toContain('ai_verdicts')
+    expect(resolveAiVerdictPollIntervalMs(policy.tables)).toBe(AI_VERDICT_POLL_FALLBACK_MS)
+    expect(AI_VERDICT_POLL_FALLBACK_MS).toBeGreaterThanOrEqual(15_000)
+  })
+
+  it('polls faster only when no realtime channel would report the result', () => {
+    const policy = resolveCompetitionLiveSubscriptionPolicy({
+      stage: 'setup',
+      reveal: null,
+      revealLines: [],
+      revealClips: [],
+    })
+    expect(policy.tables).not.toContain('ai_verdicts')
+    expect(resolveAiVerdictPollIntervalMs(policy.tables)).toBe(AI_VERDICT_POLL_NO_REALTIME_MS)
   })
 })
