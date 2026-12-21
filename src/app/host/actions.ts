@@ -37,7 +37,9 @@ import {
   canCreateReveal,
   computeDeterministicHash,
   evaluateRevealStaleness,
+  REVEAL_CLIP_SECONDS,
   selectClipPlacesToRegenerate,
+  selectPodiumClipPlaces,
   generatePeelerPortraitStoragePath,
   generateRevealCartoonSnapshotPath,
   type RevealClipRecord,
@@ -2592,7 +2594,7 @@ export async function createOrUpdateRevealAction(formData: FormData) {
               kind: 'opening' as const,
               place: 0,
               prawn_id: null,
-              target_seconds: 20,
+              target_seconds: REVEAL_CLIP_SECONDS,
               status: shouldGenerateAiScript ? 'generating' : 'pending',
               model_id: 'gemini-omni-1.1-flash',
               source_fingerprint: openingSourceFp,
@@ -2600,7 +2602,7 @@ export async function createOrUpdateRevealAction(formData: FormData) {
             },
           ]
         : []),
-      ...podiumSeg.places
+      ...selectPodiumClipPlaces(podiumSeg.places)
         .filter((p) => !existingPlaces.has(p.place))
         .map((p) => ({
           reveal_id: revealRow.id,
@@ -2610,7 +2612,7 @@ export async function createOrUpdateRevealAction(formData: FormData) {
           prawn_id: p.prawnId,
           target_seconds:
             p.targetClipSeconds ??
-            (p.place === 1 ? 30 : p.place === 2 ? 20 : 10),
+            REVEAL_CLIP_SECONDS,
           status: shouldGenerateAiScript ? 'generating' : 'pending',
           model_id: 'gemini-omni-1.1-flash',
           source_fingerprint: p.clipSourceFingerprint ?? '',
@@ -3040,7 +3042,7 @@ export async function regenerateSingleRevealClipAction(params: {
         kind: 'opening',
         place: 0,
         prawn_id: null,
-        target_seconds: 20,
+        target_seconds: REVEAL_CLIP_SECONDS,
         status: 'generating',
         model_id: 'gemini-omni-1.1-flash',
         ...(resumeExisting
@@ -3077,13 +3079,13 @@ export async function regenerateSingleRevealClipAction(params: {
   const podiumSeg = plan.segments.find((s) => s.kind === 'podium')
   const placeEntry =
     podiumSeg && podiumSeg.kind === 'podium'
-      ? podiumSeg.places.find((p) => p.place === place)
+      ? selectPodiumClipPlaces(podiumSeg.places).find((p) => p.place === place)
       : null
 
   if (!placeEntry) {
     return {
       ok: false,
-      error: `Place #${place} is not on the Podium for this Competition.`,
+      error: `Place #${place} has no Podium Clip. Only 1st place gets one.`,
     }
   }
 
@@ -3097,7 +3099,7 @@ export async function regenerateSingleRevealClipAction(params: {
         prawn_id: placeEntry.prawnId,
         target_seconds:
           placeEntry.targetClipSeconds ??
-          (place === 1 ? 30 : place === 2 ? 20 : 10),
+          REVEAL_CLIP_SECONDS,
         status: 'generating',
         model_id: 'gemini-omni-1.1-flash',
         ...(resumeExisting
@@ -3279,7 +3281,7 @@ export async function regenerateStaleRevealPartsAction(params: {
         prawn_id: p.prawnId,
         target_seconds:
           p.targetClipSeconds ??
-          (p.place === 1 ? 30 : p.place === 2 ? 20 : 10),
+          REVEAL_CLIP_SECONDS,
         status: shouldGenerateAi ? 'generating' : 'pending',
         model_id: 'gemini-omni-1.1-flash',
         completed_turns: 0,
@@ -3450,7 +3452,7 @@ export async function regenerateEntireRevealAction(params: {
     podiumSeg && podiumSeg.kind === 'podium' && podiumSeg.places.length > 0
       ? [
           { place: 0, sourceFingerprint: openingSourceFp },
-          ...podiumSeg.places.map((p) => ({
+          ...selectPodiumClipPlaces(podiumSeg.places).map((p) => ({
             place: p.place,
             sourceFingerprint: p.clipSourceFingerprint ?? '',
           })),
@@ -3513,7 +3515,7 @@ export async function regenerateEntireRevealAction(params: {
               kind: 'opening' as const,
               place: 0,
               prawn_id: null,
-              target_seconds: 20,
+              target_seconds: REVEAL_CLIP_SECONDS,
               status: shouldGenerateAi ? 'generating' : 'pending',
               model_id: 'gemini-omni-1.1-flash',
               completed_turns: 0,
@@ -3524,7 +3526,7 @@ export async function regenerateEntireRevealAction(params: {
             },
           ]
         : []),
-      ...podiumSeg.places
+      ...selectPodiumClipPlaces(podiumSeg.places)
         .filter((p) => regeneratePlaceSet.has(p.place))
         .map((p) => ({
           reveal_id: revealRow.id,
@@ -3534,7 +3536,7 @@ export async function regenerateEntireRevealAction(params: {
           prawn_id: p.prawnId,
           target_seconds:
             p.targetClipSeconds ??
-            (p.place === 1 ? 30 : p.place === 2 ? 20 : 10),
+            REVEAL_CLIP_SECONDS,
           status: shouldGenerateAi ? 'generating' : 'pending',
           model_id: 'gemini-omni-1.1-flash',
           completed_turns: 0,

@@ -7,6 +7,8 @@ import {
   buildOpeningClipPrompts,
   buildPeelerCartoonPortraitPrompt,
   buildPodiumClipPrompts,
+  computeTargetClipSeconds,
+  selectPodiumClipPlaces,
   buildRevealPlan,
   buildRevealScriptPrompt,
   buildRevealTtsRequest,
@@ -403,19 +405,19 @@ describe('buildRevealPlan (Issue #58)', () => {
         place: 3,
         prawnId: 'p3',
         settledByTiebreak: true,
-        targetClipSeconds: 10,
+        targetClipSeconds: null,
       },
       {
         place: 2,
         prawnId: 'p2',
         settledByTiebreak: true,
-        targetClipSeconds: 20,
+        targetClipSeconds: null,
       },
       {
         place: 1,
         prawnId: 'p1',
         settledByTiebreak: false,
-        targetClipSeconds: 30,
+        targetClipSeconds: 10,
       },
     ])
 
@@ -756,38 +758,40 @@ describe('buildRevealPlan (Issue #58)', () => {
     const place2 = podiumSeg.places.find((p) => p.place === 2)!
     const place1 = podiumSeg.places.find((p) => p.place === 1)!
 
-    // 3rd place: 10s, 1 turn
-    const plan3 = buildPodiumClipPrompts(place3, 2026)
-    expect(plan3.model).toBe('gemini-omni-1.1-flash')
-    expect(plan3.aspectRatio).toBe('16:9')
-    expect(plan3.resolution).toBe('1080p')
-    expect(plan3.targetSeconds).toBe(10)
-    expect(plan3.turns).toHaveLength(1)
-    expect(plan3.turns[0].durationSeconds).toBe(10)
-    expect(plan3.turns[0].prompt).toContain('<IMAGE_REF_0>')
-    expect(plan3.turns[0].prompt).toContain(place3.peelerName)
-    expect(plan3.turns[0].prompt).toMatch(/3rd|bronze/i)
-    expect(plan3.turns[0].prompt).toMatch(/no human faces|do not show any human/i)
+    // SPEC-v9: only 1st place has a Podium Clip; 2nd and 3rd use the no-clip unmask
+    expect(place3.targetClipSeconds).toBeNull()
+    expect(place3.clipSourceFingerprint).toBeNull()
+    expect(place2.targetClipSeconds).toBeNull()
+    expect(place2.clipSourceFingerprint).toBeNull()
+    expect(place1.targetClipSeconds).toBe(10)
+    expect(place1.clipSourceFingerprint).toBeTruthy()
+    expect(selectPodiumClipPlaces(podiumSeg.places).map((p) => p.place)).toEqual([1])
+    expect(computeTargetClipSeconds(1)).toBe(10)
+    expect(computeTargetClipSeconds(2)).toBeNull()
+    expect(computeTargetClipSeconds(3)).toBeNull()
 
-    // 2nd place: 20s, 2 turns (initial 10s + 1 extension of 10s)
-    const plan2 = buildPodiumClipPrompts(place2, 2026)
-    expect(plan2.targetSeconds).toBe(20)
-    expect(plan2.turns).toHaveLength(2)
-    expect(plan2.turns[0].prompt).toContain('<IMAGE_REF_0>')
-    expect(plan2.turns[1].prompt).toMatch(/Extend this video/i)
-    expect(plan2.turns[1].prompt).toContain(place2.peelerName)
-    expect(plan2.turns[1].prompt).toMatch(/2nd|silver/i)
-
-    // 1st place: 30s, 3 turns (initial 10s + 2 extensions of 10s)
+    // 1st place: one 720p 10s turn (no chained extensions), title text in the same shot
     const plan1 = buildPodiumClipPrompts(place1, 2026)
-    expect(plan1.targetSeconds).toBe(30)
-    expect(plan1.turns).toHaveLength(3)
+    expect(plan1.model).toBe('gemini-omni-1.1-flash')
+    expect(plan1.aspectRatio).toBe('16:9')
+    expect(plan1.resolution).toBe('720p')
+    expect(plan1.targetSeconds).toBe(10)
+    expect(plan1.turns).toHaveLength(1)
+    expect(plan1.turns[0].durationSeconds).toBe(10)
     expect(plan1.turns[0].prompt).toContain('<IMAGE_REF_0>')
-    expect(plan1.turns[1].prompt).toMatch(/Extend this video/i)
-    expect(plan1.turns[2].prompt).toMatch(/Extend this video/i)
-    expect(plan1.turns[2].prompt).toContain(place1.peelerName)
-    expect(plan1.turns[2].prompt).toMatch(/CHAMPION|1st|golden/i)
-    expect(plan1.turns[2].prompt).toContain('Defending Champion')
+    expect(plan1.turns[0].prompt).not.toMatch(/Extend this video/i)
+    expect(plan1.turns[0].prompt).toContain(place1.peelerName)
+    expect(plan1.turns[0].prompt).toContain('2026 CHAMPION')
+    expect(plan1.turns[0].prompt).toContain('Defending Champion')
+    expect(plan1.turns[0].prompt).toMatch(/no human faces|do not show any human/i)
+
+    // With a Cartoon Portrait the second reference is the cartoon Peeler
+    const plan1Cartoon = buildPodiumClipPrompts(place1, 2026, {
+      hasCartoonPortrait: true,
+    })
+    expect(plan1Cartoon.turns).toHaveLength(1)
+    expect(plan1Cartoon.turns[0].prompt).toContain('<IMAGE_REF_1>')
+    expect(plan1Cartoon.turns[0].prompt).toMatch(/no real people/i)
 
     // Storage path
     const clipPath = generateRevealClipStoragePath({
@@ -926,8 +930,8 @@ describe('buildRevealPlan (Issue #58)', () => {
     expect(swappedReport.staleBeatKeys).toContain('place-3/unmask')
     expect(swappedReport.staleBeatKeys).toContain('place-2/unmask')
     expect(swappedReport.staleBeatKeys).toContain('finale')
-    // Podium clips for 2nd and 3rd are stale, while 1st place clip is NOT stale
-    expect(swappedReport.staleClipPlaces).toEqual([3, 2])
+    // 2nd and 3rd place have no clip (SPEC-v9), and the 1st place clip is NOT stale
+    expect(swappedReport.staleClipPlaces).toEqual([])
     expect(swappedReport.summaryText).toMatch(/out of date/i)
   })
 
@@ -1288,7 +1292,7 @@ describe('buildRevealPlan (Issue #58)', () => {
       interactionId: 'int-turn-0',
     })
 
-    // 3. Turn 0 completed -> create turn 1 chained to int-turn-0
+    // 3. The only turn completed -> finalize (clips are single-turn now)
     expect(
       planNextRevealClipStep({
         promptPlan: promptPlan1,
@@ -1297,10 +1301,8 @@ describe('buildRevealPlan (Issue #58)', () => {
         inFlightInteractionId: null,
       })
     ).toEqual({
-      kind: 'create_turn',
-      turnIndex: 1,
-      turn: promptPlan1.turns[1],
-      previousInteractionId: 'int-turn-0',
+      kind: 'finalize',
+      finalInteractionId: 'int-turn-0',
     })
 
     // 4. Legacy stuck clip from 1 Nov (completed_turns=0, gemini_interaction_id set, last_completed_interaction_id null) -> polls in-flight interaction
@@ -1318,7 +1320,7 @@ describe('buildRevealPlan (Issue #58)', () => {
       interactionId: 'v1_legacy_1st_place',
     })
 
-    // 5. All 3 turns completed -> finalize download & upload
+    // 5. Legacy 3-turn row that already finished -> still finalizes from its last interaction
     expect(
       planNextRevealClipStep({
         promptPlan: promptPlan1,
@@ -1878,13 +1880,12 @@ describe('buildRevealPlan (Issue #58)', () => {
       locationNickname: "Nan's backyard",
       locationBriefing: "Sunny 28°C afternoon at Nan's backyard.",
       cartoonCount: 3,
-      targetSeconds: 20,
     })
     expect(withThreeCartoons.place).toBe(0)
-    expect(withThreeCartoons.targetSeconds).toBe(20)
+    expect(withThreeCartoons.targetSeconds).toBe(10)
     expect(withThreeCartoons.aspectRatio).toBe('16:9')
-    expect(withThreeCartoons.resolution).toBe('1080p')
-    expect(withThreeCartoons.turns).toHaveLength(2)
+    expect(withThreeCartoons.resolution).toBe('720p')
+    expect(withThreeCartoons.turns).toHaveLength(1)
     expect(withThreeCartoons.turns[0].prompt).toContain(
       '2026 Bares Family Prawn Peeling Competition'
     )
@@ -1906,7 +1907,6 @@ describe('buildRevealPlan (Issue #58)', () => {
       year: 2026,
       locationNickname: "Nan's backyard",
       cartoonCount: 5,
-      targetSeconds: 10,
     })
     expect(withFiveCartoons.turns).toHaveLength(1)
     expect(withFiveCartoons.turns[0].prompt).not.toContain('<IMAGE_REF_0>')
@@ -2309,5 +2309,22 @@ describe('resolveAiVerdictPollIntervalMs (audit: verdict poll duplicates realtim
     })
     expect(policy.tables).not.toContain('ai_verdicts')
     expect(resolveAiVerdictPollIntervalMs(policy.tables)).toBe(AI_VERDICT_POLL_NO_REALTIME_MS)
+  })
+})
+
+describe('Staleness with legacy 2nd/3rd place clips (SPEC-v9)', () => {
+  it('ignores stored clip rows for places that are no longer in the plan', async () => {
+    const { REVEAL_CLIP_RESOLUTION, REVEAL_CLIP_SECONDS } = await import('./reveal')
+    expect(REVEAL_CLIP_SECONDS).toBe(10)
+    expect(REVEAL_CLIP_RESOLUTION).toBe('720p')
+    // Plan places without a clip are dropped from clip selection, so an old Reveal's
+    // extra rows can never be reported as stale or force regeneration.
+    expect(
+      selectPodiumClipPlaces([
+        { place: 3, targetClipSeconds: null },
+        { place: 2, targetClipSeconds: null },
+        { place: 1, targetClipSeconds: 10 },
+      ])
+    ).toEqual([{ place: 1, targetClipSeconds: 10 }])
   })
 })

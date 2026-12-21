@@ -18,6 +18,7 @@ import {
   buildOpeningClipPrompts,
   buildPeelerCartoonPortraitPrompt,
   buildPodiumClipPrompts,
+  selectPodiumClipPlaces,
   buildRevealScriptPrompt,
   buildRevealTtsRequest,
   computeDeterministicHash,
@@ -1917,7 +1918,7 @@ export async function runRevealClipsBatchJob(params: {
   )
   const requestedSet = onlyPlaces ? new Set(onlyPlaces) : null
 
-  const placesToGenerate = podiumSeg.places.filter((p) => {
+  const placesToGenerate = selectPodiumClipPlaces(podiumSeg.places).filter((p) => {
     if (requestedSet && !requestedSet.has(p.place)) return false
     if (requestedSet) return true
     const existing = clipMap.get(p.place)
@@ -2050,7 +2051,6 @@ export async function generateOpeningClipJob(params: {
     locationNickname: compRow?.location_nickname ?? null,
     locationBriefing: revealRow?.location_briefing ?? null,
     cartoonCount: includeLineup ? cartoonSnapshotPaths.length : 0,
-    targetSeconds: 20,
   })
 
   const sourceFp = computeDeterministicHash({
@@ -2186,7 +2186,6 @@ export async function generateOpeningClipJob(params: {
                       locationNickname: compRow?.location_nickname ?? null,
                       locationBriefing: revealRow?.location_briefing ?? null,
                       cartoonCount: lineupParts.length,
-                      targetSeconds: 20,
                     }).turns[0]?.prompt ?? turnPromptText
                 }
               } else {
@@ -2197,7 +2196,6 @@ export async function generateOpeningClipJob(params: {
                     locationNickname: compRow?.location_nickname ?? null,
                     locationBriefing: revealRow?.location_briefing ?? null,
                     cartoonCount: 0,
-                    targetSeconds: 20,
                   }).turns[0]?.prompt ?? turnPromptText
               }
             }

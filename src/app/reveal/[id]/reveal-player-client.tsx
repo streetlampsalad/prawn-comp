@@ -36,6 +36,7 @@ import {
   evaluateRevealGenerationInProgress,
   evaluateRevealStaleness,
   isRevealClipStuckGenerating,
+  selectPodiumClipPlaces,
   reducePlaybackArrival,
   resolveBeatSoundEffect,
   resolvePodiumUnmaskPlaybackMode,
@@ -2069,7 +2070,7 @@ export function RevealPlayerClient({
                   🎬 Opening &amp; Podium Clips (Gemini Omni Flash)
                 </h3>
                 <p className="text-[11px] text-slate-400">
-                  1080p AI broadcast intro and Podium unmask videos. Falls back automatically to the web view if a clip is still generating or fails.
+                  720p, 10 s AI broadcast intro and a 1st-place Podium unmask video. 2nd and 3rd place unmask with the fanfare and name card. Falls back automatically to the web view if a clip is still generating or fails.
                 </p>
                 <div className="space-y-2">
                   {/* Opening Clip (place = 0, kind = 'opening') */}
@@ -2156,7 +2157,7 @@ export function RevealPlayerClient({
                     </div>
                   </div>
 
-                  {podiumSeg.places.map((p) => {
+                  {selectPodiumClipPlaces(podiumSeg.places).map((p) => {
                     const clip = clipByPlace.get(p.place)
                     const status = clip?.status ?? 'pending'
                     const totalTurns = Math.max(

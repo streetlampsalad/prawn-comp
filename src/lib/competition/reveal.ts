@@ -375,10 +375,24 @@ export function computePodiumSize(rankedPrawnCount: number): number {
   return 0
 }
 
-export function computeTargetClipSeconds(place: number): number {
-  if (place === 1) return 30
-  if (place === 2) return 20
-  return 10
+/** Every Reveal clip (Opening and 1st-place Podium Clip) is one 10 s generation (SPEC-v9). */
+export const REVEAL_CLIP_SECONDS = 10
+/** Clips are generated at 720p; the Reveal page itself is still designed for a 1080p TV. */
+export const REVEAL_CLIP_RESOLUTION = '720p'
+
+/**
+ * Only 1st place gets a Podium Clip (SPEC-v9, ADR 0006). 2nd and 3rd place unmask with
+ * the fanfare and a name card, so they have no target length.
+ */
+export function computeTargetClipSeconds(place: number): number | null {
+  return place === 1 ? REVEAL_CLIP_SECONDS : null
+}
+
+/** The podium places of a plan that actually have a clip to generate. */
+export function selectPodiumClipPlaces<
+  T extends { targetClipSeconds: number | null },
+>(places: readonly T[]): T[] {
+  return places.filter((p) => p.targetClipSeconds !== null)
 }
 
 function escapeRegExp(str: string): string {
@@ -822,7 +836,8 @@ export function buildRevealPlan(params: {
       targetClipSeconds,
     })
 
-    const clipSourceFingerprint = isPodium
+    const clipSourceFingerprint =
+      isPodium && targetClipSeconds !== null
       ? computeDeterministicHash({
           place: row.place,
           prawnId: row.prawnId,
@@ -1115,7 +1130,7 @@ export function buildRevealPlan(params: {
         k: b.beatKey,
         fp: b.sourceFingerprint,
       })),
-    clips: podiumPlaces.map((p) => ({
+    clips: selectPodiumClipPlaces(podiumPlaces).map((p) => ({
       place: p.place,
       fp: p.clipSourceFingerprint,
     })),
@@ -1506,7 +1521,7 @@ export interface PodiumClipPromptPlan {
   targetSeconds: number
   model: string
   aspectRatio: '16:9'
-  resolution: '1080p'
+  resolution: typeof REVEAL_CLIP_RESOLUTION
   turns: PodiumClipTurn[]
 }
 
@@ -1515,11 +1530,6 @@ export function buildPodiumClipPrompts(
   competitionYear: number,
   options?: { hasCartoonPortrait?: boolean }
 ): PodiumClipPromptPlan {
-  const targetSeconds = Math.min(
-    40,
-    Math.max(10, placeEntry.targetClipSeconds ?? (placeEntry.place === 1 ? 30 : placeEntry.place === 2 ? 20 : 10))
-  )
-  const turnCount = Math.max(1, Math.min(4, Math.round(targetSeconds / 10)))
   const flairSuffix = placeEntry.pastWinFlair.badgeText
     ? ` Include on-screen subtitle badge text "${placeEntry.pastWinFlair.badgeText}".`
     : ''
@@ -1527,62 +1537,12 @@ export function buildPodiumClipPrompts(
     options?.hasCartoonPortrait ??
       (placeEntry.peelerCartoonStoragePath || placeEntry.peelerCartoonUrl)
   )
+  const titleText = `${competitionYear} CHAMPION — ${placeEntry.peelerName} (Prawn ${placeEntry.prawnLabel})`
 
-  const turns: PodiumClipTurn[] = []
-
-  if (placeEntry.place === 3) {
-    turns.push({
-      turnIndex: 0,
-      durationSeconds: 10,
-      prompt: hasCartoonPortrait
-        ? `Broadcast television sports-arena celebration starring the peeled prawn in <IMAGE_REF_0> as the hero character alongside the stylized cartoon Peeler in <IMAGE_REF_1> celebrating together on a gleaming bronze 3rd-place podium. Plucky, lighthearted confetti bursts around the bronze pedestal while bold, readable on-screen text displays "3rd Place — ${placeEntry.peelerName} (Prawn ${placeEntry.prawnLabel})".${flairSuffix} Upbeat celebratory brass fanfare music and cheerful crowd applause. No real people; only show the cartoon character from <IMAGE_REF_1> and the prawn from <IMAGE_REF_0>. No spoken dialogue.`
-        : `Broadcast television sports-arena celebration starring the peeled prawn in <IMAGE_REF_0> as the hero character on a gleaming bronze 3rd-place podium. Plucky, lighthearted confetti bursts around the bronze pedestal while bold, readable on-screen text displays "3rd Place — ${placeEntry.peelerName} (Prawn ${placeEntry.prawnLabel})".${flairSuffix} Upbeat celebratory brass fanfare music and cheerful crowd applause. Do not show any human faces or people; the prawn in <IMAGE_REF_0> is the sole hero character. No spoken dialogue.`,
-    })
-  } else if (placeEntry.place === 2) {
-    turns.push({
-      turnIndex: 0,
-      durationSeconds: 10,
-      prompt: hasCartoonPortrait
-        ? `Dramatic championship broadcast showcase starring the peeled prawn in <IMAGE_REF_0> and the stylized cartoon Peeler in <IMAGE_REF_1> celebrating together on a polished silver 2nd-place podium under sweeping stadium spotlights. Dynamic slow-motion camera orbit with silver sparks and building orchestral drumroll and brass music. No real people; only show the cartoon character from <IMAGE_REF_1> and the prawn from <IMAGE_REF_0>. No spoken dialogue.`
-        : `Dramatic championship broadcast showcase starring the peeled prawn in <IMAGE_REF_0> rising onto a polished silver 2nd-place podium under sweeping stadium spotlights. Dynamic slow-motion camera orbit with silver sparks and building orchestral drumroll and brass music. Do not show any human faces or people; the prawn in <IMAGE_REF_0> is the sole hero character. No spoken dialogue.`,
-    })
-    for (let t = 1; t < turnCount; t += 1) {
-      turns.push({
-        turnIndex: t,
-        durationSeconds: 10,
-        prompt: hasCartoonPortrait
-          ? `Extend this video. The silver-medal celebration reaches a dramatic crescendo as bold, readable on-screen text displays "2nd Place — ${placeEntry.peelerName} (Prawn ${placeEntry.prawnLabel})"${flairSuffix} with shimmering silver fireworks and roaring stadium applause. Keep both the prawn hero and the cartoon Peeler character consistent, with no real people, and include no spoken dialogue.`
-          : `Extend this video. The silver-medal celebration reaches a dramatic crescendo as bold, readable on-screen text displays "2nd Place — ${placeEntry.peelerName} (Prawn ${placeEntry.prawnLabel})"${flairSuffix} with shimmering silver fireworks and roaring stadium applause. Keep the prawn hero consistent, do not show any human faces, and include no spoken dialogue.`,
-      })
-    }
-  } else {
-    // 1st place (default 30s = 3 turns of 10s, up to 40s)
-    turns.push({
-      turnIndex: 0,
-      durationSeconds: 10,
-      prompt: hasCartoonPortrait
-        ? `Epic grand-final stadium broadcast entrance starring the peeled prawn in <IMAGE_REF_0> as the supreme champion alongside the stylized cartoon Peeler in <IMAGE_REF_1> celebrating together on a glittering golden 1st-place throne under golden laser beams and theatrical smoke. Triumphant championship brass and orchestral anthem builds with stadium crowd excitement. No real people; only show the cartoon character from <IMAGE_REF_1> and the prawn from <IMAGE_REF_0>. No spoken dialogue.`
-        : `Epic grand-final stadium broadcast entrance starring the peeled prawn in <IMAGE_REF_0> as the supreme champion rising onto a glittering golden 1st-place throne under golden laser beams and theatrical smoke. Triumphant championship brass and orchestral anthem builds with stadium crowd excitement. Do not show any human faces or people; the prawn in <IMAGE_REF_0> is the sole hero character. No spoken dialogue.`,
-    })
-    if (turnCount >= 2) {
-      turns.push({
-        turnIndex: 1,
-        durationSeconds: 10,
-        prompt: hasCartoonPortrait
-          ? `Extend this video. A miniature jeweled golden crown descends onto the champion prawn on the golden throne as the cartoon Peeler cheers beside it and massive gold confetti cannons and pyrotechnics erupt across the arena. The triumphant championship anthem swells into its main chorus. No real people and include no spoken dialogue.`
-          : `Extend this video. A miniature jeweled golden crown descends onto the champion prawn on the golden throne as massive gold confetti cannons and pyrotechnics erupt across the arena. The triumphant championship anthem swells into its main chorus. Do not show any human faces and include no spoken dialogue.`,
-      })
-    }
-    for (let t = 2; t < turnCount; t += 1) {
-      turns.push({
-        turnIndex: t,
-        durationSeconds: 10,
-        prompt: hasCartoonPortrait
-          ? `Extend this video. Grand finale coronation shot with bold, readable on-screen championship title text: "${competitionYear} CHAMPION — ${placeEntry.peelerName} (Prawn ${placeEntry.prawnLabel})"${flairSuffix}, surrounded by golden fireworks, falling confetti, and roaring crowd cheers. Keep the crowned prawn hero and cartoon Peeler front and center, with no real people, and include no spoken dialogue.`
-          : `Extend this video. Grand finale coronation shot with bold, readable on-screen championship title text: "${competitionYear} CHAMPION — ${placeEntry.peelerName} (Prawn ${placeEntry.prawnLabel})"${flairSuffix}, surrounded by golden fireworks, falling confetti, and roaring crowd cheers. Keep the crowned prawn hero front and center, do not show any human faces, and include no spoken dialogue.`,
-      })
-    }
-  }
+  // One 10 s generation: the champion's entrance and the title card in a single shot.
+  const prompt = hasCartoonPortrait
+    ? `Epic grand-final stadium broadcast entrance starring the peeled prawn in <IMAGE_REF_0> as the supreme champion alongside the stylized cartoon Peeler in <IMAGE_REF_1> celebrating together on a glittering golden 1st-place throne under golden laser beams and theatrical smoke. A miniature jeweled golden crown descends onto the champion prawn as gold confetti cannons and pyrotechnics erupt, and bold, readable on-screen championship title text displays "${titleText}".${flairSuffix} Triumphant championship brass and orchestral anthem swells with stadium crowd excitement. No real people; only show the cartoon character from <IMAGE_REF_1> and the prawn from <IMAGE_REF_0>. No spoken dialogue.`
+    : `Epic grand-final stadium broadcast entrance starring the peeled prawn in <IMAGE_REF_0> as the supreme champion rising onto a glittering golden 1st-place throne under golden laser beams and theatrical smoke. A miniature jeweled golden crown descends onto the champion prawn as gold confetti cannons and pyrotechnics erupt, and bold, readable on-screen championship title text displays "${titleText}".${flairSuffix} Triumphant championship brass and orchestral anthem swells with stadium crowd excitement. Do not show any human faces or people; the prawn in <IMAGE_REF_0> is the sole hero character. No spoken dialogue.`
 
   return {
     place: placeEntry.place,
@@ -1590,11 +1550,11 @@ export function buildPodiumClipPrompts(
     prawnId: placeEntry.prawnId,
     prawnLabel: placeEntry.prawnLabel,
     peelerName: placeEntry.peelerName,
-    targetSeconds: turns.length * 10,
+    targetSeconds: REVEAL_CLIP_SECONDS,
     model: REVEAL_PODIUM_CLIP_MODEL_ID,
     aspectRatio: '16:9',
-    resolution: '1080p',
-    turns,
+    resolution: REVEAL_CLIP_RESOLUTION,
+    turns: [{ turnIndex: 0, durationSeconds: REVEAL_CLIP_SECONDS, prompt }],
   }
 }
 
@@ -1689,7 +1649,7 @@ export function evaluateRevealStaleness(params: {
   const failedClipPlaces: number[] = []
   const podiumSeg = plan.segments.find((s) => s.kind === 'podium')
   if (podiumSeg && podiumSeg.kind === 'podium') {
-    for (const p of podiumSeg.places) {
+    for (const p of selectPodiumClipPlaces(podiumSeg.places)) {
       const storedClip = clipByPlace.get(p.place)
       if (
         !storedClip ||
@@ -2329,7 +2289,7 @@ export function buildLocationBriefingPrompt(params: {
 }
 
 // ============================================================================
-// Issue #73: Opening Clip (Omni Flash 10-20s sports-broadcast intro)
+// Issue #73: Opening Clip (Omni Flash 10s sports-broadcast intro)
 // ============================================================================
 
 export const OPENING_CLIP_MAX_CARTOON_REFS = 4
@@ -2351,10 +2311,7 @@ export function buildOpeningClipPrompts(params: {
   locationNickname?: string | null
   locationBriefing?: string | null
   cartoonCount: number
-  targetSeconds?: 10 | 20
 }): PodiumClipPromptPlan {
-  const targetSeconds = params.targetSeconds === 10 ? 10 : 20
-  const turnCount = targetSeconds === 10 ? 1 : 2
   const nickname = params.locationNickname?.trim() || null
   const briefing = params.locationBriefing?.trim() || null
   const includeLineup =
@@ -2385,32 +2342,16 @@ export function buildOpeningClipPrompts(params: {
     },
   ]
 
-  if (turnCount >= 2) {
-    turns.push({
-      turnIndex: 1,
-      durationSeconds: 10,
-      prompt: includeLineup
-        ? `Extend this video. The camera sweeps across the illuminated arena banners reading ${bannerText} as confetti and stadium spotlights frame the contender line-up of cartoon Peelers on equal footing with no hint of placings. Triumphant broadcast fanfare swells with crowd cheers. No real people and no spoken dialogue.`
-        : `Extend this video. The camera sweeps toward the center-stage championship prawn crest under the illuminated arena banners reading ${bannerText} with golden pyrotechnics, confetti, and triumphant broadcast fanfare. Do not show any human faces and include no spoken dialogue.`,
-    })
-  }
-
   return {
     place: 0,
     ordinalPlace: 'Opening',
     prawnId: '',
     prawnLabel: '',
     peelerName: params.competitionDisplayName,
-    targetSeconds: turns.length * 10,
+    targetSeconds: REVEAL_CLIP_SECONDS,
     model: REVEAL_PODIUM_CLIP_MODEL_ID,
     aspectRatio: '16:9',
-    resolution: '1080p',
+    resolution: REVEAL_CLIP_RESOLUTION,
     turns,
   }
 }
-
-
-
-
-
-
