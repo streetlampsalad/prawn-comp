@@ -2,7 +2,7 @@ import { Suspense } from 'react'
 import { notFound } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { HostJudgeScorecardClient } from './host-scorecard-client'
-import type { Criterion, ScoreRecord } from '@/lib/competition/domain'
+import type { } from '@/lib/competition/domain'
 
 async function HostScorecardData({
   paramsPromise,
@@ -61,8 +61,8 @@ async function HostScorecardData({
         id: p.id,
         label: p.label ?? '?',
       }))}
-      criteria={(criteriaData ?? []) as Criterion[]}
-      initialScores={(scoresData ?? []) as ScoreRecord[]}
+      criteria={(criteriaData ?? [])}
+      initialScores={(scoresData ?? [])}
       initialComments={
         (commentsData ?? []) as { prawn_id: string; comment: string }[]
       }

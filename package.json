@@ -7,6 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
+    "db:types": "supabase gen types typescript --schema public > src/lib/supabase/database.types.ts",
     "type-check": "next typegen && tsc --noEmit",
     "test": "vitest run"
   },

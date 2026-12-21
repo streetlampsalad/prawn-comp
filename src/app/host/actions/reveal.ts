@@ -4,7 +4,6 @@ import { revalidatePath } from 'next/cache'
 import { after } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import {
-  type PrawnMedia,
   calculateCompetitionResults,
   type CompetitionStage,
   formatCompetitionDisplayName,
@@ -17,9 +16,6 @@ import {
   REVEAL_CLIP_SECONDS,
   selectPodiumClipPlaces,
   evaluateRevealStaleness,
-  type RevealRecord,
-  type RevealLineRecord,
-  type RevealClipRecord,
   selectClipPlacesToRegenerate,
 } from '@/lib/competition/reveal'
 import { deriveReferencePrawns } from '@/lib/gemini/calibration'
@@ -155,7 +151,7 @@ async function loadCompetitionRevealPlanForHost(
       )
     : []
 
-  const allMediaRows = (mediaData ?? []) as PrawnMedia[]
+  const allMediaRows = (mediaData ?? [])
   const prawns = (prawnsData ?? []).map((p) => ({
     id: p.id,
     label: p.label,
@@ -1017,9 +1013,9 @@ export async function regenerateStaleRevealPartsAction(params: {
 
   const staleness = evaluateRevealStaleness({
     plan,
-    reveal: revealRow as RevealRecord,
-    revealLines: (linesData ?? []) as RevealLineRecord[],
-    revealClips: (clipsData ?? []) as RevealClipRecord[],
+    reveal: revealRow,
+    revealLines: (linesData ?? []),
+    revealClips: (clipsData ?? []),
     hasUnsettledSharedPlace: results.hasUnsettledSharedPlace,
   })
 

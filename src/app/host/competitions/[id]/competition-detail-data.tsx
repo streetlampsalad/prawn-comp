@@ -13,27 +13,14 @@ import { RevealTab } from './_components/reveal-tab'
 import { SettingsTab } from './_components/settings-tab'
 import {
   sortPastWinsAscending,
-  type AiVerdict,
-  type AiVerdictComment,
-  type AiVerdictScore,
   type Competition,
   type CompetitionMoment,
-  type Criterion,
   type Judge,
   type Peeler,
-  type PeelerPastWin,
   type Prawn,
-  type PrawnCommentRecord,
-  type PrawnMedia,
-  type ScoreRecord,
 } from '@/lib/competition/domain'
 import { HOST_TAB_LABELS, type HostTab } from '@/lib/competition/host-tabs'
 import { resolveHostTabDataNeeds } from '@/lib/competition/host-tab-data'
-import type {
-  RevealClipRecord,
-  RevealLineRecord,
-  RevealRecord,
-} from '@/lib/competition/reveal'
 import { HOST_SIGNED_URL_SECONDS } from '@/lib/supabase/signed-urls'
 
 /** Runs `run` only when the tab needs that data; otherwise resolves to `{ data: null }`. */
@@ -212,16 +199,16 @@ async function CompetitionDetailData({
   }
 
   const allPastWins = sortPastWinsAscending(
-    (pastWinsData ?? []) as PeelerPastWin[],
+    (pastWinsData ?? []),
   )
-  const peelers: Peeler[] = ((peelersData ?? []) as Peeler[]).map((peeler) => ({
+  const peelers: Peeler[] = ((peelersData ?? [])).map((peeler) => ({
     ...peeler,
     past_wins: allPastWins.filter((w) => w.peeler_id === peeler.id),
   }))
   const peelerNameById = new Map(peelers.map((p) => [p.id, p.name]))
 
   // Generate expiring signed URLs (1 hour) for the media + welcome banner, only on tabs that show them
-  const allMediaRows = (mediaData ?? []) as PrawnMedia[]
+  const allMediaRows = (mediaData ?? [])
   const signedUrlByPath = new Map<string, string>()
   const pathsToSign = [
     ...allMediaRows.map((m) => m.storage_path),
@@ -240,7 +227,7 @@ async function CompetitionDetailData({
   }
 
   const competitionWithBanner: Competition = {
-    ...(compData as Competition),
+    ...compData,
     welcome_banner_url:
       needs.has('welcomeBanner') && compData.welcome_banner_path
         ? (signedUrlByPath.get(compData.welcome_banner_path) ?? null)
@@ -270,7 +257,7 @@ async function CompetitionDetailData({
       : null,
   }))
 
-  const rawMoments = (momentsData ?? []) as CompetitionMoment[]
+  const rawMoments = (momentsData ?? [])
   const momentPathsToSign = rawMoments
     .map((m) => m.media_path)
     .filter((p): p is string => Boolean(p))
@@ -297,18 +284,18 @@ async function CompetitionDetailData({
       tab={tab}
       competition={competitionWithBanner}
       peelers={peelers}
-      criteria={(criteriaData ?? []) as Criterion[]}
+      criteria={(criteriaData ?? [])}
       prawns={prawns}
       judges={judges}
-      scores={(scoresData ?? []) as ScoreRecord[]}
-      comments={(commentsData ?? []) as PrawnCommentRecord[]}
-      aiVerdicts={(aiVerdictsData ?? []) as AiVerdict[]}
-      aiVerdictScores={(aiVerdictScoresData ?? []) as AiVerdictScore[]}
-      aiVerdictComments={(aiVerdictCommentsData ?? []) as AiVerdictComment[]}
+      scores={(scoresData ?? [])}
+      comments={(commentsData ?? [])}
+      aiVerdicts={(aiVerdictsData ?? [])}
+      aiVerdictScores={(aiVerdictScoresData ?? [])}
+      aiVerdictComments={(aiVerdictCommentsData ?? [])}
       pastWins={allPastWins}
-      reveal={(revealData ?? null) as RevealRecord | null}
-      revealLines={(revealLinesData ?? []) as RevealLineRecord[]}
-      revealClips={(revealClipsData ?? []) as RevealClipRecord[]}
+      reveal={revealData ?? null}
+      revealLines={(revealLinesData ?? [])}
+      revealClips={(revealClipsData ?? [])}
       moments={moments}
       siteOrigin={siteOrigin}
       geminiApiKeyConfigured={hasGeminiApiKey()}

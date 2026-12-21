@@ -445,7 +445,7 @@ export async function runVerdictGenerationJob(params: {
     // Upload reuse needs the gemini_file_* columns (migration 202612210021). If they are
     // not there yet, fall back to the original upload-then-delete behaviour.
     let fileCacheEnabled = !mediaErr
-    let allMedia: VerdictMediaRow[] = (mediaData ?? []) as unknown as VerdictMediaRow[]
+    let allMedia: VerdictMediaRow[] = mediaData ?? []
     if (mediaErr) {
       const { data: plainMedia, error: plainMediaErr } = await supabase
         .from('prawn_media')
@@ -456,7 +456,7 @@ export async function runVerdictGenerationJob(params: {
       if (plainMediaErr) {
         throw new Error(`Could not load Prawn media: ${plainMediaErr.message}`)
       }
-      allMedia = (plainMedia ?? []) as unknown as VerdictMediaRow[]
+      allMedia = plainMedia ?? []
       fileCacheEnabled = false
     }
 

@@ -1,5 +1,6 @@
 'use server'
 
+import type { TablesInsert } from '@/lib/supabase/database.helpers'
 import { revalidatePath } from 'next/cache'
 import { type CompetitionMomentMediaKind, validateCompetitionMomentInput, reorderCompetitionMoments } from '@/lib/competition/domain'
 import { requireHostClient } from './_shared'
@@ -45,7 +46,7 @@ export async function addCompetitionMomentAction(params: {
       : 0
 
   const nowIso = new Date().toISOString()
-  const insertRow: Record<string, unknown> = {
+  const insertRow: TablesInsert<'competition_moments'> = {
     competition_id: competitionId,
     sort_order: nextSortOrder,
     text: validation.normalizedText,

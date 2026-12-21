@@ -519,7 +519,7 @@ export async function submitHostBehalfScorecardAction(params: {
   // Validate and submit via the same RPC used by judges
   const { error: rpcErr } = await supabase.rpc('judge_submit_scorecard', {
     p_token: judge.invite_token,
-    p_chosen_top_pick_prawn_id: params.chosenTopPickPrawnId,
+    p_chosen_top_pick_prawn_id: params.chosenTopPickPrawnId ?? undefined,
   })
 
   if (rpcErr) {

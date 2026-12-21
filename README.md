@@ -43,6 +43,17 @@ On Vercel, set the same variables under Project Settings, Environment Variables.
 
 Schema changes live in `supabase/migrations/`, named `YYYYMMDDNNNN_description.sql`, and are applied in filename order. Apply them to your Supabase project with the Supabase CLI (`supabase link` then `supabase db push`) or by running each file in the SQL editor. The migrations also create the Storage buckets and enable Realtime on the tables the Host dashboard watches.
 
+#### Database types
+
+`src/lib/supabase/database.types.ts` is generated from the schema and must not be edited by hand. After adding or changing a migration, regenerate it from a local database that has every migration applied (Docker must be running):
+
+```
+supabase start
+npm run db:types
+```
+
+`src/lib/supabase/database.ts` narrows the check-constrained `text` columns (such as `competitions.stage`) to the domain unions, and both Supabase clients are typed with it, so renaming or dropping a column fails `npm run type-check` wherever it is used. `supabase/config.toml` uses ports 553xx so it can run beside another local Supabase project.
+
 ## Scripts
 
 | Command | What it does |
@@ -50,6 +61,7 @@ Schema changes live in `supabase/migrations/`, named `YYYYMMDDNNNN_description.s
 | `npm run dev` | Start the dev server |
 | `npm run build` / `npm start` | Production build / serve it |
 | `npm run lint` | ESLint |
+| `npm run db:types` | Regenerate the Supabase types from the local database |
 | `npm run type-check` | Generate Next route types, then `tsc --noEmit` |
 | `npm test` | Unit tests (Vitest) |
 
