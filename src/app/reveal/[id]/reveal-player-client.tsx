@@ -727,7 +727,7 @@ export function RevealPlayerClient({
           <p className="text-sm text-slate-300">{eligibility.reason}</p>
           <div className="pt-2">
             <Link
-              href={`/host/competitions/${competition.id}`}
+              href={`/host/competitions/${competition.id}/reveal`}
               className="inline-flex items-center gap-2 rounded-xl bg-amber-500 px-5 py-2.5 text-sm font-bold text-slate-950 hover:bg-amber-400"
             >
               ← Return to Competition Dashboard
@@ -751,7 +751,7 @@ export function RevealPlayerClient({
       <header className="relative z-30 flex items-center justify-between gap-4 border-b border-white/10 bg-slate-950/70 px-6 py-3 backdrop-blur-md">
         <div className="flex items-center gap-3">
           <Link
-            href={`/host/competitions/${competition.id}`}
+            href={`/host/competitions/${competition.id}/reveal`}
             className="rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:bg-white/10 hover:text-white"
           >
             ← Host Dashboard

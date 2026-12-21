@@ -395,7 +395,7 @@ export async function addPeelerPastWinAction(formData: FormData) {
 
   revalidatePath('/host')
   if (competitionId) {
-    revalidatePath(`/host/competitions/${competitionId}`)
+    revalidatePath(`/host/competitions/${competitionId}`, 'layout')
   }
   return { ok: true }
 }
@@ -565,7 +565,7 @@ export async function updateCompetitionDetailsAction(formData: FormData) {
     return { ok: false, error: error.message }
   }
 
-  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/host/competitions/${competitionId}`, 'layout')
   revalidatePath('/host')
   return { ok: true }
 }
@@ -742,7 +742,7 @@ export async function updateCompetitionLocationAction(params: {
     return { ok: false, error: error.message }
   }
 
-  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/host/competitions/${competitionId}`, 'layout')
   revalidatePath('/host')
   return { ok: true, location: normalized }
 }
@@ -777,7 +777,7 @@ export async function updateCompetitionRulesAction(formData: FormData) {
     return { ok: false, error: error.message }
   }
 
-  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/host/competitions/${competitionId}`, 'layout')
   return { ok: true }
 }
 
@@ -872,7 +872,7 @@ export async function recordWelcomeBannerAction(params: {
     await supabase.storage.from('prawn-media').remove([previousBannerPath])
   }
 
-  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/host/competitions/${competitionId}`, 'layout')
   return { ok: true }
 }
 
@@ -908,7 +908,7 @@ export async function removeWelcomeBannerAction(formData: FormData) {
     await supabase.storage.from('prawn-media').remove([previousBannerPath])
   }
 
-  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/host/competitions/${competitionId}`, 'layout')
   return { ok: true }
 }
 
@@ -972,7 +972,7 @@ export async function addCriterionAction(formData: FormData) {
     return { ok: false, error: error.message }
   }
 
-  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/host/competitions/${competitionId}`, 'layout')
   return { ok: true }
 }
 
@@ -1011,7 +1011,7 @@ export async function updateCriterionAction(formData: FormData) {
     return { ok: false, error: error.message }
   }
 
-  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/host/competitions/${competitionId}`, 'layout')
   return { ok: true }
 }
 
@@ -1056,7 +1056,7 @@ export async function moveCriterionAction(formData: FormData) {
       .eq('id', reordered[i].id)
   }
 
-  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/host/competitions/${competitionId}`, 'layout')
   return { ok: true }
 }
 
@@ -1081,7 +1081,7 @@ export async function deleteCriterionAction(formData: FormData) {
     return { ok: false, error: error.message }
   }
 
-  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/host/competitions/${competitionId}`, 'layout')
   return { ok: true }
 }
 
@@ -1142,7 +1142,7 @@ export async function addPrawnAction(formData: FormData) {
     return { ok: false, error: error.message }
   }
 
-  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/host/competitions/${competitionId}`, 'layout')
   return { ok: true }
 }
 
@@ -1193,7 +1193,7 @@ export async function updatePrawnLabelAction(formData: FormData) {
     return { ok: false, error: error.message }
   }
 
-  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/host/competitions/${competitionId}`, 'layout')
   return { ok: true }
 }
 
@@ -1230,7 +1230,7 @@ export async function deletePrawnAction(formData: FormData) {
     return { ok: false, error: error.message }
   }
 
-  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/host/competitions/${competitionId}`, 'layout')
   revalidatePath('/host')
   return { ok: true }
 }
@@ -1272,7 +1272,7 @@ export async function recordPrawnMediaAction(params: {
     return { ok: false, error: error.message }
   }
 
-  revalidatePath(`/host/competitions/${params.competitionId}`)
+  revalidatePath(`/host/competitions/${params.competitionId}`, 'layout')
   revalidatePath('/host')
   return { ok: true }
 }
@@ -1309,7 +1309,7 @@ export async function deletePrawnMediaAction(formData: FormData) {
     return { ok: false, error: error.message }
   }
 
-  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/host/competitions/${competitionId}`, 'layout')
   revalidatePath('/host')
   return { ok: true }
 }
@@ -1365,7 +1365,7 @@ export async function addJudgeAction(formData: FormData) {
     return { ok: false, error: error.message }
   }
 
-  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/host/competitions/${competitionId}`, 'layout')
   return { ok: true }
 }
 
@@ -1384,7 +1384,7 @@ export async function regenerateJudgeLinkAction(formData: FormData) {
     return { ok: false, error: error.message }
   }
 
-  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/host/competitions/${competitionId}`, 'layout')
   return { ok: true }
 }
 
@@ -1452,7 +1452,7 @@ export async function replaceJudgeAction(formData: FormData) {
     return { ok: false, error: error.message }
   }
 
-  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/host/competitions/${competitionId}`, 'layout')
   return { ok: true }
 }
 
@@ -1486,7 +1486,7 @@ export async function deleteJudgeAction(formData: FormData) {
     return { ok: false, error: error.message }
   }
 
-  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/host/competitions/${competitionId}`, 'layout')
   return { ok: true }
 }
 
@@ -1599,7 +1599,7 @@ export async function startJudgingAction(formData: FormData) {
     }
   }
 
-  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/host/competitions/${competitionId}`, 'layout')
   revalidatePath('/host')
   return { ok: true }
 }
@@ -1640,7 +1640,7 @@ export async function revertToSetupAction(formData: FormData) {
     return { ok: false, error: error.message }
   }
 
-  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/host/competitions/${competitionId}`, 'layout')
   revalidatePath('/host')
   return { ok: true }
 }
@@ -1658,7 +1658,7 @@ export async function closeCompetitionAction(formData: FormData) {
     return { ok: false, error: error.message }
   }
 
-  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/host/competitions/${competitionId}`, 'layout')
   revalidatePath('/host')
   return { ok: true }
 }
@@ -1676,7 +1676,7 @@ export async function reopenCompetitionAction(formData: FormData) {
     return { ok: false, error: error.message }
   }
 
-  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/host/competitions/${competitionId}`, 'layout')
   revalidatePath('/host')
   return { ok: true }
 }
@@ -1701,7 +1701,7 @@ export async function toggleDisqualifyPrawnAction(formData: FormData) {
     return { ok: false, error: error.message }
   }
 
-  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/host/competitions/${competitionId}`, 'layout')
   return { ok: true }
 }
 
@@ -1721,7 +1721,7 @@ export async function toggleExcludeScorecardAction(formData: FormData) {
     return { ok: false, error: error.message }
   }
 
-  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/host/competitions/${competitionId}`, 'layout')
   return { ok: true }
 }
 
@@ -1753,7 +1753,7 @@ export async function reopenJudgeScorecardAction(formData: FormData) {
     return { ok: false, error: error.message }
   }
 
-  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/host/competitions/${competitionId}`, 'layout')
   return { ok: true }
 }
 
@@ -1840,7 +1840,7 @@ export async function submitHostBehalfScorecardAction(params: {
     .update({ entered_by_host: true })
     .eq('id', judge.id)
 
-  revalidatePath(`/host/competitions/${params.competitionId}`)
+  revalidatePath(`/host/competitions/${params.competitionId}`, 'layout')
   revalidatePath(`/host/competitions/${params.competitionId}/judges/${judge.id}/scorecard`)
   return { ok: true }
 }
@@ -1888,7 +1888,7 @@ export async function toggleAiJudgeEnabledAction(formData: FormData) {
     return { ok: false, error: error.message }
   }
 
-  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/host/competitions/${competitionId}`, 'layout')
   return { ok: true }
 }
 
@@ -1938,7 +1938,7 @@ export async function saveAiJudgeModelSelectionAction(formData: FormData) {
     return { ok: false, error: error.message }
   }
 
-  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/host/competitions/${competitionId}`, 'layout')
   return { ok: true }
 }
 
@@ -1997,7 +1997,7 @@ export async function startAiVerdictAction(formData: FormData) {
     })
   })
 
-  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/host/competitions/${competitionId}`, 'layout')
   return { ok: true, verdictId }
 }
 
@@ -2014,7 +2014,7 @@ export async function refreshAiVerdictAction(formData: FormData) {
   const res = await refreshVerdict({ supabase, verdictId })
 
   if (res.status !== 'running' && competitionId) {
-    revalidatePath(`/host/competitions/${competitionId}`)
+    revalidatePath(`/host/competitions/${competitionId}`, 'layout')
   }
 
   return res
@@ -2075,7 +2075,7 @@ export async function setActiveAiVerdictAction(formData: FormData) {
     return { ok: false, error: error.message }
   }
 
-  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/host/competitions/${competitionId}`, 'layout')
   return { ok: true }
 }
 
@@ -2118,7 +2118,7 @@ export async function toggleAiJudgeCountInResultsAction(formData: FormData) {
     return { ok: false, error: error.message }
   }
 
-  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/host/competitions/${competitionId}`, 'layout')
   return { ok: true }
 }
 
@@ -2175,7 +2175,7 @@ export async function setHostTiebreakOrderAction(params: {
     }
   }
 
-  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/host/competitions/${competitionId}`, 'layout')
   return { ok: true }
 }
 
@@ -2217,7 +2217,7 @@ export async function clearHostTiebreakOrderAction(params: {
     return { ok: false, error: error.message }
   }
 
-  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/host/competitions/${competitionId}`, 'layout')
   return { ok: true }
 }
 
@@ -2675,7 +2675,7 @@ export async function createOrUpdateRevealAction(formData: FormData) {
     })
   }
 
-  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/host/competitions/${competitionId}`, 'layout')
   revalidatePath(`/reveal/${competitionId}`)
   return { ok: true, revealId: revealRow.id }
 }
@@ -2716,7 +2716,7 @@ export async function toggleHideCommentInRevealAction(params: {
     return { ok: false, error: error.message }
   }
 
-  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/host/competitions/${competitionId}`, 'layout')
   revalidatePath(`/reveal/${competitionId}`)
   return { ok: true }
 }
@@ -2814,7 +2814,7 @@ export async function updateRevealLineTextAction(params: {
     })
   }
 
-  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/host/competitions/${competitionId}`, 'layout')
   revalidatePath(`/reveal/${competitionId}`)
   return { ok: true }
 }
@@ -2903,7 +2903,7 @@ export async function regenerateSingleRevealLineAction(params: {
     })
   }
 
-  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/host/competitions/${competitionId}`, 'layout')
   revalidatePath(`/reveal/${competitionId}`)
   return res
 }
@@ -2965,7 +2965,7 @@ export async function retrySingleRevealLineTtsAction(params: {
     sourceFingerprint: lineRow.source_fingerprint,
   })
 
-  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/host/competitions/${competitionId}`, 'layout')
   revalidatePath(`/reveal/${competitionId}`)
   return res
 }
@@ -3070,7 +3070,7 @@ export async function regenerateSingleRevealClipAction(params: {
       })
     })
 
-    revalidatePath(`/host/competitions/${competitionId}`)
+    revalidatePath(`/host/competitions/${competitionId}`, 'layout')
     revalidatePath(`/reveal/${competitionId}`)
     return { ok: true }
   }
@@ -3131,7 +3131,7 @@ export async function regenerateSingleRevealClipAction(params: {
     })
   })
 
-  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/host/competitions/${competitionId}`, 'layout')
   revalidatePath(`/reveal/${competitionId}`)
   return { ok: true }
 }
@@ -3362,7 +3362,7 @@ export async function regenerateStaleRevealPartsAction(params: {
     })
   }
 
-  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/host/competitions/${competitionId}`, 'layout')
   revalidatePath(`/reveal/${competitionId}`)
   return { ok: true }
 }
@@ -3598,7 +3598,7 @@ export async function regenerateEntireRevealAction(params: {
     })
   }
 
-  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/host/competitions/${competitionId}`, 'layout')
   revalidatePath(`/reveal/${competitionId}`)
   return { ok: true }
 }
@@ -3632,7 +3632,7 @@ export async function updateRevealLocationBriefingAction(params: {
     return { ok: false, error: error.message }
   }
 
-  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/host/competitions/${competitionId}`, 'layout')
   revalidatePath(`/reveal/${competitionId}`)
   return { ok: true, locationBriefing: trimmed }
 }
@@ -3689,7 +3689,7 @@ export async function regenerateRevealLocationBriefingAction(params: {
     force: true,
   })
 
-  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/host/competitions/${competitionId}`, 'layout')
   revalidatePath(`/reveal/${competitionId}`)
   return res
 }
@@ -3762,7 +3762,7 @@ export async function addCompetitionMomentAction(params: {
     }
   }
 
-  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/host/competitions/${competitionId}`, 'layout')
   revalidatePath(`/reveal/${competitionId}`)
   return { ok: true, id: created.id }
 }
@@ -3824,7 +3824,7 @@ export async function updateCompetitionMomentAction(params: {
     await supabase.storage.from('competition-moments').remove([oldPath])
   }
 
-  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/host/competitions/${competitionId}`, 'layout')
   revalidatePath(`/reveal/${competitionId}`)
   return { ok: true }
 }
@@ -3863,7 +3863,7 @@ export async function deleteCompetitionMomentAction(params: {
     return { ok: false, error: error.message }
   }
 
-  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/host/competitions/${competitionId}`, 'layout')
   revalidatePath(`/reveal/${competitionId}`)
   return { ok: true }
 }
@@ -3910,7 +3910,7 @@ export async function moveCompetitionMomentAction(params: {
       .eq('competition_id', competitionId)
   }
 
-  revalidatePath(`/host/competitions/${competitionId}`)
+  revalidatePath(`/host/competitions/${competitionId}`, 'layout')
   revalidatePath(`/reveal/${competitionId}`)
   return { ok: true }
 }
