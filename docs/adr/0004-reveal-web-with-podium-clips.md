@@ -1,6 +1,6 @@
 # The Reveal is a web presentation with a separate AI clip for each podium place
 
-The family watches the **Reveal** together on the lounge-room TV. It has to be suspenseful and funny, and it has to show the real Ranking, judge comments, scores and Past Wins accurately. We chose a full-screen web presentation inside the app, which the host steps through by keyboard or clicker. Gemini writes and voices a host-editable **Reveal Script**. Each of the top three places is unmasked by its own short **Podium Clip** made with Gemini Omni Flash. This gives exact data, suspense the host controls, and video flair where it counts.
+The family watches the **Reveal** together on the lounge-room TV. It has to be suspenseful and funny, and it has to show the real Ranking, judge comments, scores and Past Wins accurately. We chose a full-screen web presentation inside the app, which the host steps through by keyboard or clicker. Gemini writes and voices a host-editable **Reveal Script**. Each of the top three places is unmasked by its own short **Podium Clip** made with Gemini Omni Flash. _(The clip-per-place, clip length and 1080p resolution parts are superseded by [ADR 0006](./0006-leaner-reveal-video.md): only 1st place gets a 10 s clip, at 720p.)_ This gives exact data, suspense the host controls, and video flair where it counts.
 
 ## Considered Options
 

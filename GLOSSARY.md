@@ -187,7 +187,7 @@ The moment in the reveal when a place's prawn label, peeler, prawn photos and ca
 _Avoid_: Reveal (for a single place), name drop
 
 **Podium Clip**:
-A short AI-generated video that unmasks one of the top three prawns in the reveal, starring the prawn itself and its peeler's cartoon portrait, with the peeler's name on screen.
+A short (10 s) AI-generated video that unmasks the winning prawn in the reveal, starring the prawn itself and its peeler's cartoon portrait, with the peeler's name on screen. Only 1st place gets one; 2nd and 3rd place unmask with a fanfare and a name card.
 _Avoid_: Winner video, finale video, AI video
 
 **Opening Clip**:
