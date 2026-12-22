@@ -14,6 +14,7 @@ import {
   parseGooglePlaceDetailsResponse,
   normalizeCompetitionLocationInput,
 } from '@/lib/competition/domain'
+import { bannerDraftsFolder, bannerReferencesFolder } from '@/lib/competition/banner'
 import { requireHostClient } from './_shared'
 
 // ============================================================================
@@ -384,7 +385,8 @@ export async function deleteCompetitionAction(formData: FormData) {
     return { ok: false, error: 'Competition ID is required.' }
   }
 
-  // Delete all storage files (Prawn Media + Welcome Banner + Moments) for this Competition first
+  // Delete all storage files (Prawn Media + Welcome Banner and its temporary files + Moments)
+  // for this Competition first
   const [{ data: mediaRows }, { data: compRow }, { data: momentRows }] =
     await Promise.all([
       supabase
@@ -402,9 +404,22 @@ export async function deleteCompetitionAction(formData: FormData) {
         .eq('competition_id', competitionId),
     ])
 
+  // Banner Drafts and References have no rows, so list their folders.
+  const temporaryBannerPaths = (
+    await Promise.all(
+      [bannerDraftsFolder(competitionId), bannerReferencesFolder(competitionId)].map(
+        async (folder) => {
+          const { data } = await supabase.storage.from('prawn-media').list(folder)
+          return (data ?? []).map((file) => `${folder}/${file.name}`)
+        }
+      )
+    )
+  ).flat()
+
   const paths = [
     ...(mediaRows ?? []).map((m) => m.storage_path),
     compRow?.welcome_banner_path ?? '',
+    ...temporaryBannerPaths,
   ].filter(Boolean)
 
   if (paths.length > 0) {

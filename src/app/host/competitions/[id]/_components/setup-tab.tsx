@@ -4,7 +4,6 @@ import { PendingButton } from '@/components/pending-button'
 import {
   updateCompetitionDetailsAction,
   updateCompetitionLocationAction,
-  removeWelcomeBannerAction,
   updateCompetitionRulesAction,
 } from '@/app/host/actions/competition'
 import { startJudgingAction, toggleDisqualifyPrawnAction } from '@/app/host/actions/judging'
@@ -22,6 +21,7 @@ import { getAvailablePrawnLabels } from '@/lib/competition/domain'
 import { useHostCompetition } from './host-competition-context'
 import { AiJudgePanel } from './ai-judge-panel'
 import { AiModelPickerDialog } from './ai-model-picker-dialog'
+import { WelcomeBannerPanel } from './welcome-banner-panel'
 
 export function SetupTab() {
   const {
@@ -42,7 +42,6 @@ export function SetupTab() {
     editCritWeight,
     setEditCritWeight,
     uploadingPrawnId,
-    uploadingBanner,
     locationNickname,
     setLocationNickname,
     locationAddress,
@@ -60,7 +59,6 @@ export function SetupTab() {
     isActionPending,
     runAction,
     handleMediaUpload,
-    handleWelcomeBannerUpload,
     availablePeelersForPrawns,
     usedPrawnLabels,
     nextFreePrawnLabel,
@@ -338,77 +336,7 @@ export function SetupTab() {
           </form>
         </div>
 
-        {/* Optional Welcome Banner (Issue #27 — editable in every stage) */}
-        <div className="mt-5 border-t border-slate-100 pt-4">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h2 className="text-sm font-bold text-slate-900">
-                Welcome Banner (optional)
-              </h2>
-              <p className="text-xs text-slate-600">
-                Shown at the top of the Judge welcome screen. Automatically
-                shrunk, stripped of metadata, and served via a private expiring
-                link. Editable in any stage.
-              </p>
-            </div>
-            {competition.welcome_banner_path ? (
-              <PendingButton
-                type="button"
-                pending={isActionPending('remove-banner')}
-                disabled={isPending || uploadingBanner}
-                pendingLabel="Removing…"
-                onClick={() => {
-                  const fd = new FormData()
-                  fd.set('competition_id', competition.id)
-                  runAction(
-                    'remove-banner',
-                    () => removeWelcomeBannerAction(fd),
-                    'Welcome Banner removed.',
-                  )
-                }}
-                className="rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-60"
-              >
-                Remove Banner
-              </PendingButton>
-            ) : null}
-          </div>
-
-          {competition.welcome_banner_url ? (
-            <div className="mt-3 overflow-hidden rounded-xl border border-amber-200/80 bg-slate-950">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={competition.welcome_banner_url}
-                alt={`${competition.name} Welcome Banner`}
-                className="mx-auto block h-auto max-h-96 w-full object-contain"
-              />
-            </div>
-          ) : null}
-
-          <form
-            onSubmit={handleWelcomeBannerUpload}
-            className="mt-3 flex flex-col gap-2 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-3 sm:flex-row sm:items-center"
-          >
-            <input
-              type="file"
-              name="banner_file"
-              accept="image/*"
-              required
-              aria-label="Upload Welcome Banner image"
-              className="min-w-0 flex-1 text-xs text-slate-700 file:mr-2 file:rounded-lg file:border-0 file:bg-amber-100 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-amber-900"
-            />
-            <PendingButton
-              type="submit"
-              pending={uploadingBanner}
-              disabled={uploadingBanner || isPending}
-              pendingLabel="Uploading…"
-              className="shrink-0 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
-            >
-              {competition.welcome_banner_path
-                ? 'Replace Banner'
-                : 'Upload Banner'}
-            </PendingButton>
-          </form>
-        </div>
+        <WelcomeBannerPanel />
       </section>
 
       {isSetup ? (

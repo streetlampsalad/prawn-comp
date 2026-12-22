@@ -1828,7 +1828,7 @@ export async function runRevealClipsBatchJob(params: {
 // Issue #69: Peeler Cartoon Portrait Generation (Gemini Nano Banana)
 // ============================================================================
 
-function extractImageBufferFromInteraction(params: {
+export function extractImageBufferFromInteraction(params: {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   interaction: any
 }): { buffer: Buffer; mimeType: string } | null {
