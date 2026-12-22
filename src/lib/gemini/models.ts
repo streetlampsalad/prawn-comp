@@ -21,6 +21,8 @@ export const GEMINI_MODELS = {
   video: 'gemini-omni-1.2-flash',
   /** Peeler Cartoon Portraits. */
   cartoonPortrait: 'gemini-nano-banana-3',
+  /** AI-generated Welcome Banners (ADR 0008). */
+  welcomeBanner: 'gemini-nano-banana-3',
 } as const
 
 /** Strips the `models/` prefix the Gemini API adds and surrounding whitespace. */
