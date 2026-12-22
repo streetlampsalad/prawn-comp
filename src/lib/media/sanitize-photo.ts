@@ -31,6 +31,9 @@ export async function sanitizeAndShrinkPhoto(file: File): Promise<{
         reject(new Error('Could not initialize image canvas.'))
         return
       }
+      // JPEG has no transparency, which would otherwise turn black.
+      ctx.fillStyle = '#fff'
+      ctx.fillRect(0, 0, width, height)
       ctx.drawImage(img, 0, 0, width, height)
       canvas.toBlob(
         (blob) => {
