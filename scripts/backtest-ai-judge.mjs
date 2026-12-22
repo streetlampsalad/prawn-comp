@@ -59,6 +59,18 @@ function costUsd(modelId, tokens) {
   )
 }
 
+/**
+ * The Judging Guide names good and bad Prawns from every year ("2022-B won"). A model that notices
+ * which year has no Reference Prawns could read the answers there, so the tested year goes too.
+ */
+function hideYearInGuide(guide, year) {
+  const hidden = guide.replace(new RegExp(`\\b${year}-[A-Z]\\b`, 'g'), 'another past prawn')
+  if (new RegExp(`${year}-[A-Z]`).test(hidden)) {
+    throw new Error(`The Judging Guide still names Prawns from ${year}.`)
+  }
+  return hidden
+}
+
 const mean = (values) => values.reduce((acc, v) => acc + v, 0) / values.length
 
 function loadEnvFileIfPresent(envPath) {
@@ -457,7 +469,7 @@ async function main() {
           prawns: isClaude(modelId)
             ? yearData.claudePrawns
             : yearData.geminiPrawns,
-          judgingGuide: runMode === 'new' ? JUDGING_GUIDE : undefined,
+          judgingGuide: runMode === 'new' ? hideYearInGuide(JUDGING_GUIDE, year) : undefined,
           referencePrawns: leaveOneOutRefs,
         })
 
@@ -612,7 +624,7 @@ async function main() {
       `- **Thinking:** \`${thinking}\` | **Gemini video resolution:** \`${videoResolution}\``,
       `- **Claude media:** ${FRAMES_PER_VIDEO} frames per video, photos resized`,
       `- **Criteria:** Starter Set (4 Criteria × 1–10 = max 40 Judge Total per Prawn)`,
-      `- **Leave-One-Year-Out:** In \`new\` mode, the tested year's own Reference Prawns were excluded from the prompt.`,
+      `- **Leave-One-Year-Out:** In \`new\` mode, the tested year's own Reference Prawns were excluded from the prompt, and its Prawns were taken out of the Judging Guide.`,
       `- **Cost:** $${spent.toFixed(2)}`,
       ``,
       `## Summary`,
