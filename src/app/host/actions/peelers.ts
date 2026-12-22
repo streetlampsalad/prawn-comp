@@ -102,35 +102,20 @@ export async function deletePeelerAction(formData: FormData) {
 // Issue #69: Peeler Portrait upload/replace/remove & Cartoon Portrait generation
 // ============================================================================
 
-export async function uploadPeelerPortraitAction(formData: FormData) {
+/**
+ * Records a Portrait the browser has already shrunk and uploaded straight to Storage.
+ * The photo never passes through a Server Action, whose request body is capped at 1 MB.
+ */
+export async function recordPeelerPortraitAction(params: { peelerId: string }) {
   const supabase = await requireHostClient()
-  const peelerId = String(formData.get('peeler_id') ?? '').trim()
-  const file = formData.get('file')
-
+  const peelerId = params.peelerId.trim()
   if (!peelerId) {
     return { ok: false, error: 'Peeler ID is required.' }
-  }
-  if (!(file instanceof File) || file.size === 0) {
-    return { ok: false, error: 'Please select a photo to upload.' }
-  }
-
-  const allowedMimeTypes = new Set(['image/jpeg', 'image/png', 'image/webp'])
-  if (!allowedMimeTypes.has(file.type)) {
-    return {
-      ok: false,
-      error: 'Portrait must be a JPG, PNG, or WebP photo.',
-    }
-  }
-  if (file.size > 25 * 1024 * 1024) {
-    return {
-      ok: false,
-      error: 'Portrait photo must be 25 MB or smaller.',
-    }
   }
 
   const { data: existingPeeler } = await supabase
     .from('peelers')
-    .select('id, portrait_path, cartoon_portrait_path')
+    .select('id, portrait_path')
     .eq('id', peelerId)
     .maybeSingle()
 
@@ -138,30 +123,11 @@ export async function uploadPeelerPortraitAction(formData: FormData) {
     return { ok: false, error: 'Peeler not found.' }
   }
 
+  // Derived here, not taken from the browser. Shrunk photos are always JPEG.
   const storagePath = generatePeelerPortraitStoragePath({
     peelerId,
-    mimeType: file.type,
+    mimeType: 'image/jpeg',
   })
-  const arrBuf = await file.arrayBuffer()
-  const { error: uploadErr } = await supabase.storage
-    .from('peeler-portraits')
-    .upload(storagePath, Buffer.from(arrBuf), {
-      contentType: file.type,
-      upsert: true,
-    })
-
-  if (uploadErr) {
-    return { ok: false, error: uploadErr.message }
-  }
-
-  if (
-    existingPeeler.portrait_path &&
-    existingPeeler.portrait_path !== storagePath
-  ) {
-    await supabase.storage
-      .from('peeler-portraits')
-      .remove([existingPeeler.portrait_path])
-  }
 
   const { hasGeminiApiKey, generatePeelerCartoonPortraitJob } = await import(
     '@/lib/gemini/adapter'
@@ -179,6 +145,15 @@ export async function uploadPeelerPortraitAction(formData: FormData) {
 
   if (updateErr) {
     return { ok: false, error: updateErr.message }
+  }
+
+  if (
+    existingPeeler.portrait_path &&
+    existingPeeler.portrait_path !== storagePath
+  ) {
+    await supabase.storage
+      .from('peeler-portraits')
+      .remove([existingPeeler.portrait_path])
   }
 
   if (canGenerateCartoon) {
