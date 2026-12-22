@@ -1825,7 +1825,7 @@ export async function runRevealClipsBatchJob(params: {
 }
 
 // ============================================================================
-// Issue #69: Peeler Cartoon Portrait Generation (Gemini Nano Banana 2.1)
+// Issue #69: Peeler Cartoon Portrait Generation (Gemini Nano Banana)
 // ============================================================================
 
 function extractImageBufferFromInteraction(params: {
@@ -1955,6 +1955,8 @@ export async function generatePeelerCartoonPortraitJob(params: {
       ],
       response_format: {
         type: 'image',
+        // Stored as cartoon.png, so ask for PNG: the model may otherwise answer with JPEG.
+        mime_type: 'image/png',
         aspect_ratio: promptConfig.aspectRatio,
         image_size: '1K',
       },
@@ -1963,7 +1965,7 @@ export async function generatePeelerCartoonPortraitJob(params: {
     const extracted = extractImageBufferFromInteraction({ interaction })
     if (!extracted || extracted.buffer.byteLength === 0) {
       throw new Error(
-        'Gemini Nano Banana 2.1 completed without returning a Cartoon Portrait image.'
+        'Gemini completed without returning a Cartoon Portrait image.'
       )
     }
 

@@ -2122,7 +2122,7 @@ export function resolvePodiumUnmaskPlaybackMode(params: {
 }
 
 // ============================================================================
-// Issue #69: Peeler Portraits & Cartoon Portraits (Gemini Nano Banana 2.1)
+// Issue #69: Peeler Portraits & Cartoon Portraits (Gemini Nano Banana)
 // ============================================================================
 
 export const PEELER_CARTOON_PORTRAIT_MODEL_ID: string = GEMINI_MODELS.cartoonPortrait

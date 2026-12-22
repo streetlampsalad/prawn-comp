@@ -20,7 +20,7 @@ export const GEMINI_MODELS = {
   /** Opening Clip and Podium Clip video. 1.1 shut down on 2026-12-10 and now routes here. */
   video: 'gemini-omni-1.2-flash',
   /** Peeler Cartoon Portraits. */
-  cartoonPortrait: 'gemini-nano-banana-2.1',
+  cartoonPortrait: 'gemini-nano-banana-3',
 } as const
 
 /** Strips the `models/` prefix the Gemini API adds and surrounding whitespace. */

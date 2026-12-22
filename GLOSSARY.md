@@ -73,8 +73,16 @@ The anonymous letter a prawn is shown under (e.g. "Prawn C"), chosen by the host
 _Avoid_: Prawn number, code, alias
 
 **Welcome Banner**:
-An optional image for a competition that greets judges when they open their invite link.
+An optional image for a competition that greets judges when they open their invite link, uploaded by the host or drawn by AI.
 _Avoid_: Cover, hero, header image
+
+**Banner Draft**:
+An AI-drawn picture waiting for the host to use or discard it; judges never see it.
+_Avoid_: Preview banner, candidate, version
+
+**Banner Reference**:
+An image the host attaches to guide one banner generation, such as a logo or a photo of the venue; not kept afterwards. Unrelated to a reference prawn.
+_Avoid_: Reference photo, inspiration, attachment
 
 **Location**:
 Where a competition is held: a nickname used throughout the reveal, plus an address used only to look up facts about it.
