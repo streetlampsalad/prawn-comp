@@ -206,7 +206,7 @@ Do NOT bunch every Prawn into 7–9. Anchor your 1–10 scores on each relevant 
 export type VerdictMediaInputPart =
   | { type: 'image'; uri: string; mime_type: string }
   | { type: 'image'; data: string; mime_type: string }
-  | { type: 'video'; uri: string; mime_type: string }
+  | { type: 'video'; uri: string; mime_type: string; resolution?: 'low' | 'medium' | 'high' }
 
 export type VerdictPromptInputPart =
   | { type: 'text'; text: string }

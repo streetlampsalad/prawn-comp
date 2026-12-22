@@ -1,7 +1,12 @@
 import 'server-only'
 import { GoogleGenAI } from '@google/genai'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { GEMINI_MODELS, normalizeModelId } from '@/lib/gemini/models'
+import {
+  GEMINI_MODELS,
+  JUDGE_REQUEST_SETTINGS,
+  buildJudgeGenerationConfig,
+  normalizeModelId,
+} from '@/lib/gemini/models'
 import {
   filterAndSortJudgeCapableModels,
   parseAndValidateAiVerdict,
@@ -570,6 +575,7 @@ export async function runVerdictGenerationJob(params: {
                 type: 'video' as const,
                 uri: fileUri,
                 mime_type: media.mime_type,
+                resolution: JUDGE_REQUEST_SETTINGS.videoResolution,
               })
             : ({
                 type: 'image' as const,
@@ -618,6 +624,10 @@ export async function runVerdictGenerationJob(params: {
         mime_type: 'application/json',
         schema,
       },
+      generation_config: buildJudgeGenerationConfig(modelId),
+      // Returns an id straight away, so refreshVerdict() can pick the run up again if a
+      // slow model outlasts this function (ADR 0011).
+      background: true,
     }
 
     // Retry loop (Issues #45, #47): reuses uploaded inputParts without re-uploading media
@@ -865,6 +875,22 @@ export async function refreshVerdict(params: {
         })
         .eq('id', verdict.id)
       return { ok: false, status: 'failed', error: plainErr }
+    }
+
+    // A background interaction has no deadline of its own. Without one here, a stuck run
+    // would block every later verdict for this Competition.
+    if (Date.now() - new Date(verdict.started_at).getTime() > 20 * 60 * 1000) {
+      const timeoutMsg =
+        'Gemini did not finish this AI Verdict within 20 minutes. Please click Retry or pick another model.'
+      await supabase
+        .from('ai_verdicts')
+        .update({
+          status: 'failed',
+          finished_at: new Date().toISOString(),
+          error_message: timeoutMsg,
+        })
+        .eq('id', verdict.id)
+      return { ok: false, status: 'failed', error: timeoutMsg }
     }
 
     return { ok: true, status: 'running' }

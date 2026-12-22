@@ -25,6 +25,27 @@ export const GEMINI_MODELS = {
   welcomeBanner: 'gemini-nano-banana-3',
 } as const
 
+/**
+ * How the AI Judge asks its model to look and think (ADR 0011). Photos already default to
+ * high detail; videos default to 70 tokens a frame, and `high` raises that to 280.
+ * `scripts/backtest-ai-judge.mjs` uses the same values as its defaults.
+ */
+export const JUDGE_REQUEST_SETTINGS = {
+  thinkingLevel: 'high',
+  videoResolution: 'high',
+} as const
+
+/**
+ * The `generation_config` for an AI Verdict. Gemini 2.x models reject `thinking_level`,
+ * and the picker can still list them, so they keep their own defaults.
+ */
+export function buildJudgeGenerationConfig(
+  modelId: string
+): { thinking_level: typeof JUDGE_REQUEST_SETTINGS.thinkingLevel } | undefined {
+  if (/^gemini-2(?:\.|-|$)/i.test(normalizeModelId(modelId))) return undefined
+  return { thinking_level: JUDGE_REQUEST_SETTINGS.thinkingLevel }
+}
+
 /** Strips the `models/` prefix the Gemini API adds and surrounding whitespace. */
 export function normalizeModelId(modelId: string | null | undefined): string {
   return (modelId ?? '').trim().replace(/^models\//i, '').trim()

@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { GEMINI_MODELS, normalizeModelId } from './models'
+import {
+  GEMINI_MODELS,
+  buildJudgeGenerationConfig,
+  normalizeModelId,
+} from './models'
 
 describe('normalizeModelId', () => {
   it('strips the models/ prefix and whitespace, case-insensitively', () => {
@@ -28,5 +32,20 @@ describe('GEMINI_MODELS', () => {
 
   it('uses Omni 1.2 for video', () => {
     expect(GEMINI_MODELS.video).toBe('gemini-omni-1.2-flash')
+  })
+})
+
+describe('buildJudgeGenerationConfig', () => {
+  it('asks for deep thinking', () => {
+    expect(buildJudgeGenerationConfig(GEMINI_MODELS.judgeDefault)).toEqual({
+      thinking_level: 'high',
+    })
+    expect(buildJudgeGenerationConfig('models/gemini-3.8-flash')).toEqual({
+      thinking_level: 'high',
+    })
+  })
+
+  it('leaves it out for Gemini 2.x, which rejects thinking_level', () => {
+    expect(buildJudgeGenerationConfig('gemini-2.5-pro')).toBeUndefined()
   })
 })
