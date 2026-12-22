@@ -22,6 +22,10 @@ describe('GEMINI_MODELS', () => {
     }
   })
 
+  it('keeps the grounded Location Briefing off Lite models, which reject Search plus Maps', () => {
+    expect(GEMINI_MODELS.locationBriefing).not.toMatch(/lite/i)
+  })
+
   it('uses Omni 1.2 for video', () => {
     expect(GEMINI_MODELS.video).toBe('gemini-omni-1.2-flash')
   })

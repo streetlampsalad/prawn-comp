@@ -820,8 +820,22 @@ describe('AI Judge model filter and default selection (Issue #33)', () => {
     expect(selectDefaultJudgeModel(models, 'models/gemini-3.5-flash-lite')).toBe(
       'gemini-3.5-flash-lite'
     )
-    // Unknown last-used model falls back to latest Flash
+    // Unknown last-used model falls back to the configured default
     expect(selectDefaultJudgeModel(models, 'gemini-99-nonexistent')).toBe(
+      GEMINI_MODELS.judgeDefault
+    )
+  })
+
+  it('falls back to the latest standard Flash model when the configured default is not on the key', () => {
+    const withoutDefault = filterAndSortJudgeCapableModels(
+      sampleModelsList.filter(
+        (m) => m.name !== `models/${GEMINI_MODELS.judgeDefault}`
+      )
+    )
+    expect(withoutDefault.map((m) => m.id)).not.toContain(
+      GEMINI_MODELS.judgeDefault
+    )
+    expect(selectDefaultJudgeModel(withoutDefault, null)).toBe(
       'gemini-3.8-flash'
     )
   })
