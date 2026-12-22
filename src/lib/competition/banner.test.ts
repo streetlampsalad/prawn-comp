@@ -39,7 +39,7 @@ describe('buildWelcomeBannerPrompt', () => {
     expect(prompt).not.toMatch(/Host's description/i)
   })
 
-  it('has competitors peel with a knife and fork, never their hands', () => {
+  it('has Peelers peel with a knife and fork, never their hands', () => {
     const prompt = buildWelcomeBannerPrompt(base)
 
     expect(prompt).toMatch(/may not use their hands/i)
@@ -98,14 +98,31 @@ describe('buildWelcomeBannerPrompt with competition details', () => {
     expect(prompt).toContain('Attached images 1 to 3 are cartoon portraits of 3 different family members')
     expect(prompt).toContain('each of these 3 people exactly once')
     expect(prompt).toContain('Attached images 4 to 5 are reference images')
-    expect(prompt).toMatch(/never link a person to a particular prawn or plate/i)
+    expect(prompt).toMatch(/every drawn prawn and plate looks alike and unmarked/i)
   })
 
   it('tells the cartoons to drop their friendly smiles', () => {
     const prompt = buildWelcomeBannerPrompt({ ...base, cartoonCount: 4 })
 
-    expect(prompt).toContain('rivals facing off')
-    expect(prompt).toMatch(/change the expressions and poses/i)
+    expect(prompt).toContain('facing off as rivals')
+    expect(prompt).toMatch(/in the default style, change the expressions and poses/i)
+  })
+
+  it('invents no rivals for a lone crowned cartoon', () => {
+    const prompt = buildWelcomeBannerPrompt({ ...base, cartoonCount: 1, championIndex: 1 })
+
+    expect(prompt).toContain('person in attached image 1 wears a golden crown')
+    expect(prompt).not.toMatch(/rivals|every other competitor|nobody else/i)
+  })
+
+  it("keeps the whole look in the default style, which the Host's description replaces", () => {
+    const lines = buildWelcomeBannerPrompt({ ...base, hostPrompt: 'a cosy lunch' }).split('\n')
+    const look = /battle|fierce|friendly smiles|movie poster/i
+
+    expect(lines.filter((line) => look.test(line))).toEqual([
+      expect.stringMatching(/^Default style:/),
+    ])
+    expect(lines.join('\n')).toMatch(/follow it, even where it differs from the default style/)
   })
 
   it('words a single cartoon and a single reference correctly', () => {
@@ -120,7 +137,7 @@ describe('buildWelcomeBannerPrompt with competition details', () => {
 
     expect(prompt).toContain('person in attached image 2 wears a golden crown')
     expect(prompt).toMatch(/do not write a name or any title/i)
-    expect(prompt).toMatch(/nobody else wears a crown/i)
+    expect(prompt).toMatch(/nobody else wears one/i)
   })
 
   it('uses the Rules for flavour only, and trims a long set', () => {

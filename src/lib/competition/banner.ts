@@ -157,21 +157,26 @@ export function buildWelcomeBannerEditPrompt(params: { change: string }): string
 /** Says what the cartoons are, how to draw them, and who wears the crown. */
 function cartoonLines(cartoonCount: number, championIndex: number | null): string[] {
   if (cartoonCount === 0) return []
-  const lines =
-    cartoonCount === 1
-      ? [
-          'Attached image 1 is a cartoon portrait of a family member who peels prawns. Show that person once, keeping their likeness (face, hair, glasses and facial hair), and add no other competitors.',
-        ]
-      : [
-          `Attached images 1 to ${cartoonCount} are cartoon portraits of ${cartoonCount} different family members who peel prawns. Show each of these ${cartoonCount} people exactly once, as rivals facing off against each other, keeping each likeness (face, hair, glasses and facial hair). Add no other competitors.`,
-        ]
-  lines.push(
-    'The portraits show friendly smiles: change the expressions and poses to suit the battle. Use the portraits for the people only, not their backdrop. Never link a person to a particular prawn or plate.'
-  )
+  // Rivalry only makes sense, and only avoids inventing people, with two or more.
+  const several = cartoonCount > 1
+  const lines = [
+    several
+      ? `Attached images 1 to ${cartoonCount} are cartoon portraits of ${cartoonCount} different family members who peel prawns. Show each of these ${cartoonCount} people exactly once, keeping each likeness (face, hair, glasses and facial hair). Add no other competitors.`
+      : 'Attached image 1 is a cartoon portrait of a family member who peels prawns. Show that person once, keeping their likeness (face, hair, glasses and facial hair), and add no other competitors.',
+    'Use the portraits for the people only, not their backdrop.',
+    `The portraits show friendly smiles: in the default style, change the expressions and poses to suit the battle${several ? ', with these people facing off as rivals' : ''}.`,
+    // Judges score blind.
+    'Every drawn prawn and plate looks alike and unmarked, so nothing shows whose is whose.',
+  ]
   if (championIndex !== null) {
     lines.push(
-      `The person in attached image ${championIndex} wears a golden crown as the reigning champion, front and centre, with the rivals out to take it. Nobody else wears a crown: draw every other competitor with no crown or tiara, even if their portrait shows one. Do not write a name or any title for them.`
+      `The person in attached image ${championIndex} wears a golden crown as the reigning champion, front and centre. Do not write a name or any title for them.`
     )
+    if (several) {
+      lines.push(
+        'The rivals are out to take that crown. Nobody else wears one: draw every other competitor with no crown or tiara, even if their portrait shows one.'
+      )
+    }
   }
   return lines
 }
@@ -210,9 +215,10 @@ export function buildWelcomeBannerPrompt(params: {
   const rules = params.rules?.trim().slice(0, MAX_BANNER_RULES_CHARS)
   const { cartoonCount, referenceCount } = params
   const lines = [
-    'Create a wide 16:9 welcome banner image for a family prawn peeling competition that everyone takes extremely seriously. This is a battle for glory, and the banner greets the judges who will decide it.',
-    'Default style: an epic painted movie poster for a championship showdown, not a cosy family photo. Dramatic low angle, blazing gold and deep blue light beams, high contrast, prawns and shells flying, crashing water, a towering golden prawn trophy to fight over, a roaring but indistinct crowd in the background and a few Christmas touches. Keep the important content away from the edges.',
-    'Competitors mean business: fierce game faces, narrowed eyes, gritted teeth, battle cries and tense action poses. No posed group shot, friendly smiles, waving or thumbs up. It stays family friendly: over-the-top and funny, with nobody hurt and no gore.',
+    'Create a wide 16:9 welcome banner image for a family prawn peeling competition. It greets the judges who will decide it.',
+    // Everything about the look sits in this one line, so the Host's description can replace it.
+    'Default style: an epic painted movie poster of a battle for glory that everyone takes extremely seriously, not a cosy family photo. Dramatic low angle, blazing gold and deep blue light beams, high contrast, prawns and shells flying, crashing water, a towering golden prawn trophy to fight over, a roaring but indistinct crowd in the background and a few Christmas touches. Anyone competing means business: fierce game faces, narrowed eyes, gritted teeth, battle cries and tense action poses, with no posed group shot, friendly smiles, waving or thumbs up.',
+    'Whatever the style, keep it family friendly, with nobody hurt and no gore, and keep the important content away from the edges.',
     'The most important rule of this competition: competitors may not use their hands on a prawn. Each one holds a fork in one hand and a table knife in the other, and peels a prawn on a plate using only that cutlery. No fingers ever touch a prawn or its shell, and the cutlery is only ever aimed at prawns.',
   ]
 
