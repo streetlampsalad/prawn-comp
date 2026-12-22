@@ -64,8 +64,19 @@ npm run db:types
 | `npm run db:types` | Regenerate the Supabase types from the local database |
 | `npm run type-check` | Generate Next route types, then `tsc --noEmit` |
 | `npm test` | Unit tests (Vitest) |
+| `npm run verify` | Every CI gate: repo checks, lint, type-check, tests with coverage, build. Run it before pushing |
+| `npm run check:repo` | Migration history, database types, Markdown links and ADR numbers |
+| `npm run pr:merge -- <number>` | Wait for a pull request’s checks and merge it only if they are green |
 
-CI ([.github/workflows/ci.yml](./.github/workflows/ci.yml)) runs lint, type-check, tests and a build on every pull request, using placeholder public env values only.
+## Quality gates
+
+Every pull request runs:
+
+- **CI** ([ci.yml](./.github/workflows/ci.yml)): `npm run verify` with placeholder public env values, and a gitleaks scan of the git history.
+- **Vercel**: a preview build.
+- **Claude review** ([claude-review.yml](./.github/workflows/claude-review.yml)): runs when the pull request is ready, and again when the `re-review` label is added. It needs the `CLAUDE_CODE_OAUTH_TOKEN` repository secret (create the token with `claude setup-token`); without it the review is skipped.
+
+GitHub does not protect `main`, so merge with `npm run pr:merge`. No database or browser tests run yet. See [ADR 0009](./docs/adr/0009-agents-merge-on-green.md) and the rules for agents in [AGENTS.md](./AGENTS.md).
 
 ## Project layout
 
