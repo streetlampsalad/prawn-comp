@@ -66,7 +66,9 @@ export function evaluate(pr, { migrationsApplied = false } = {}) {
 
   const reviews = pr.reviewRuns.filter((run) => run.conclusion !== 'skipped')
   if (reviews.length === 0 || reviews.some((run) => run.status !== 'completed')) {
-    waiting.push('The Claude review has not finished.')
+    waiting.push(
+      'The Claude review has not finished. If none is running, start one by adding the re-review label.'
+    )
   } else if (!reviews.some((run) => run.conclusion === 'success')) {
     warnings.push('The Claude review did not succeed, so this change may be unreviewed.')
   }
