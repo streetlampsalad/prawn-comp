@@ -11,7 +11,7 @@ This updates the Omni model named in [ADR 0004](./0004-reveal-web-with-podium-cl
 | Location Briefing (Search and Maps grounding) | `gemini-3.8-flash` | `gemini-3.5-flash-lite` rejects Search and Maps in one request (400), so the app would fall back to an ungrounded briefing. |
 | Announcer voice | `gemini-3.8-flash-tts` | Current. The voice is what the family hears, so no Lite model. |
 | Opening and Podium Clips | `gemini-omni-1.2-flash` | `gemini-omni-1.1-flash` shut down on 2026-12-10 and now routes here. |
-| Cartoon Portraits | `gemini-nano-banana-2.1` | Current default image model. The Lite image model costs the same per image. |
+| Cartoon Portraits | `gemini-nano-banana-2.1` | Current default image model. The Lite image model costs the same per image. Now `gemini-nano-banana-3`: see [ADR 0008](./0008-ai-welcome-banner.md). |
 
 ## Considered Options
 

@@ -9,7 +9,7 @@ ADR 0004 said no photos of people would be stored or sent to the AI, which kept 
 - an optional **Portrait** per peeler, turned once into a Host-approved **Cartoon Portrait**;
 - **Moment** photos and videos.
 
-This replaces the "no photos of people" consequence of ADR 0004. The rest of ADR 0004 still stands.
+This replaces the "no photos of people" consequence of ADR 0004. The rest of ADR 0004 still stands. [ADR 0008](./0008-ai-welcome-banner.md) later added a third kind: **Banner References**.
 
 ## Consequences
 

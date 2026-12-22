@@ -1557,7 +1557,7 @@ describe('buildRevealPlan (Issue #58)', () => {
     })
   })
 
-  it('builds Peeler Portrait & Cartoon Portrait storage paths and Nano Banana 2.1 cartoon generation prompts (Issue #69)', () => {
+  it('builds Peeler Portrait & Cartoon Portrait storage paths and Nano Banana cartoon generation prompts (Issue #69)', () => {
     expect(
       generatePeelerPortraitStoragePath({
         peelerId: 'peeler-123',
@@ -1581,7 +1581,7 @@ describe('buildRevealPlan (Issue #58)', () => {
     const req = buildPeelerCartoonPortraitPrompt({
       peelerName: 'Dave',
     })
-    expect(req.model).toBe('gemini-nano-banana-2.1')
+    expect(req.model).toBe('gemini-nano-banana-3')
     expect(req.aspectRatio).toBe('1:1')
     expect(req.prompt).toMatch(/cartoon/i)
     expect(req.prompt).toMatch(/family-friendly|stylized/i)
