@@ -9,7 +9,10 @@
     "lint": "eslint",
     "db:types": "supabase gen types typescript --schema public > src/lib/supabase/database.types.ts",
     "type-check": "next typegen && tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "check:repo": "node scripts/check-repo.mjs",
+    "verify": "node scripts/verify.mjs",
+    "pr:merge": "node scripts/pr-merge.mjs"
   },
   "dependencies": {
     "@google/genai": "^2.30.0",
@@ -24,6 +27,7 @@
     "@types/node": "^24.19.2",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "@vitest/coverage-v8": "^5.0.5",
     "eslint": "^9",
     "eslint-config-next": "16.5.3",
     "tailwindcss": "^4",
