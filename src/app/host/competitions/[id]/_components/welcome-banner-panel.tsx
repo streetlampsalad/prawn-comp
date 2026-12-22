@@ -114,9 +114,12 @@ function BannerGenerator() {
   const router = useRouter()
   const [description, setDescription] = useState('')
   const [includeText, setIncludeText] = useState(true)
+  const [change, setChange] = useState('')
   const [references, setReferences] = useState<Reference[]>([])
   const [draft, setDraft] = useState<{ path: string; url: string } | null>(null)
-  const [busy, setBusy] = useState<'generating' | 'accepting' | 'discarding' | null>(null)
+  const [busy, setBusy] = useState<
+    'generating' | 'changing' | 'accepting' | 'discarding' | null
+  >(null)
   const [error, setError] = useState<string | null>(null)
   const [success, setSuccess] = useState<string | null>(null)
 
@@ -181,6 +184,23 @@ function BannerGenerator() {
         // The action deletes references too; this covers it never being reached.
         if (uploaded.length > 0) await bucket.remove(uploaded)
       }
+    })
+  }
+
+  function applyChange(draftPath: string) {
+    return run('changing', async () => {
+      const res = await generateWelcomeBannerDraftAction({
+        competitionId: competition.id,
+        hostPrompt: '',
+        includeText,
+        referencePaths: [],
+        edit: { draftPath, change },
+      })
+      if (!res.ok || !res.draftPath || !res.previewUrl) {
+        throw new Error(res.error ?? 'Could not change the banner.')
+      }
+      setDraft({ path: res.draftPath, url: res.previewUrl })
+      setChange('')
     })
   }
 
@@ -303,7 +323,7 @@ function BannerGenerator() {
       ) : null}
 
       <div aria-live="polite">
-        {busy === 'generating' ? (
+        {busy === 'generating' || busy === 'changing' ? (
           <p className="mt-2 text-xs text-slate-600">
             Drawing your banner. This usually takes under a minute.
           </p>
@@ -349,6 +369,34 @@ function BannerGenerator() {
                 Discard
               </PendingButton>
             </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault()
+                if (change.trim() && !disabled) void applyChange(draft.path)
+              }}
+              className="mt-3 flex flex-col gap-2 border-t border-slate-100 pt-3 sm:flex-row sm:items-end"
+            >
+              <label className="min-w-0 flex-1 text-xs font-semibold text-slate-700">
+                Change something
+                <input
+                  type="text"
+                  value={change}
+                  maxLength={MAX_BANNER_PROMPT_CHARS}
+                  onChange={(e) => setChange(e.target.value)}
+                  placeholder="e.g. make it sunnier"
+                  className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm font-normal text-slate-900 focus:border-amber-600 focus:outline-none"
+                />
+              </label>
+              <PendingButton
+                type="submit"
+                pending={busy === 'changing'}
+                disabled={disabled || !change.trim()}
+                pendingLabel="Changing…"
+                className="shrink-0 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+              >
+                Apply change
+              </PendingButton>
+            </form>
           </div>
         ) : null}
       </div>

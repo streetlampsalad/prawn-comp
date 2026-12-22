@@ -119,6 +119,43 @@ describe('generateWelcomeBannerDraftAction', () => {
   })
 })
 
+describe('changing a Banner Draft', () => {
+  const change = {
+    ...request,
+    referencePaths: [],
+    edit: { draftPath: 'c1/banner-drafts/old.jpg', change: 'make it sunnier' },
+  }
+
+  it('sends the current draft and keeps only the new one', async () => {
+    const result = await generateWelcomeBannerDraftAction(change)
+
+    expect(result.ok).toBe(true)
+    const [{ prompt, images }] = mockGenerate.mock.calls[0]
+    expect(prompt).toContain('make it sunnier')
+    expect(prompt).not.toContain('sunset')
+    expect(Buffer.from(images[0].data, 'base64').toString()).toBe('old')
+    expect(under('c1/banner-drafts/')).toEqual([result.draftPath])
+  })
+
+  it('keeps the current draft when the change fails', async () => {
+    mockGenerate.mockResolvedValue({ ok: false, error: 'Nope.' })
+
+    await generateWelcomeBannerDraftAction(change)
+
+    expect(under('c1/banner-drafts/')).toEqual(['c1/banner-drafts/old.jpg'])
+  })
+
+  it('refuses an empty change or a path that is not a draft', async () => {
+    for (const edit of [
+      { draftPath: 'c1/banner-drafts/old.jpg', change: '   ' },
+      { draftPath: 'c1/banner/live.jpg', change: 'x' },
+    ]) {
+      expect((await generateWelcomeBannerDraftAction({ ...change, edit })).ok).toBe(false)
+    }
+    expect(mockGenerate).not.toHaveBeenCalled()
+  })
+})
+
 describe('acceptWelcomeBannerDraftAction', () => {
   it('moves the draft to the banner folder and records it', async () => {
     const result = await acceptWelcomeBannerDraftAction({

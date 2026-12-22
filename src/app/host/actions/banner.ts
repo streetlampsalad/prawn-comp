@@ -4,10 +4,12 @@ import { randomUUID } from 'crypto'
 import {
   bannerDraftsFolder,
   bannerReferencesFolder,
+  buildWelcomeBannerEditPrompt,
   buildWelcomeBannerPrompt,
   generateBannerDraftStoragePath,
   isBannerCompetitionId,
   isBannerDraftPath,
+  validateBannerChange,
   validateBannerGenerationInput,
 } from '@/lib/competition/banner'
 import { generateWelcomeBannerStoragePath } from '@/lib/competition/domain'
@@ -40,9 +42,12 @@ export async function generateWelcomeBannerDraftAction(params: {
   hostPrompt: string
   includeText: boolean
   referencePaths: string[]
+  /** Change an existing Banner Draft instead of drawing a new one. */
+  edit?: { draftPath: string; change: string }
 }): Promise<{ ok: boolean; error?: string; draftPath?: string; previewUrl?: string }> {
   const supabase = await requireHostClient()
   const competitionId = params.competitionId.trim()
+  const { edit } = params
   if (!isBannerCompetitionId(competitionId)) {
     return { ok: false, error: 'Competition not found.' }
   }
@@ -54,6 +59,10 @@ export async function generateWelcomeBannerDraftAction(params: {
       referencePaths: params.referencePaths,
     })
     if (!validation.ok) return validation
+    if (edit) {
+      const change = validateBannerChange({ competitionId, ...edit })
+      if (!change.ok) return change
+    }
 
     const { hasGeminiApiKey } = await import('@/lib/gemini/adapter')
     if (!hasGeminiApiKey()) {
@@ -70,10 +79,15 @@ export async function generateWelcomeBannerDraftAction(params: {
     }
 
     const images: { data: string; mimeType: string }[] = []
-    for (const path of params.referencePaths) {
+    for (const path of edit ? [edit.draftPath] : params.referencePaths) {
       const { data: blob } = await supabase.storage.from(BUCKET).download(path)
       if (!blob) {
-        return { ok: false, error: 'A reference image could not be read. Try again.' }
+        return {
+          ok: false,
+          error: edit
+            ? 'That banner draft is no longer available. Generate it again.'
+            : 'A reference image could not be read. Try again.',
+        }
       }
       images.push({
         data: Buffer.from(await blob.arrayBuffer()).toString('base64'),
@@ -83,14 +97,16 @@ export async function generateWelcomeBannerDraftAction(params: {
 
     const { generateWelcomeBannerImage } = await import('@/lib/gemini/banner')
     const result = await generateWelcomeBannerImage({
-      prompt: buildWelcomeBannerPrompt({
-        competitionName: comp.name,
-        year: comp.year,
-        locationNickname: comp.location_nickname,
-        hostPrompt: params.hostPrompt,
-        includeText: params.includeText,
-        referenceCount: images.length,
-      }),
+      prompt: edit
+        ? buildWelcomeBannerEditPrompt({ change: edit.change })
+        : buildWelcomeBannerPrompt({
+            competitionName: comp.name,
+            year: comp.year,
+            locationNickname: comp.location_nickname,
+            hostPrompt: params.hostPrompt,
+            includeText: params.includeText,
+            referenceCount: images.length,
+          }),
       images,
     })
     if (!result.ok) {

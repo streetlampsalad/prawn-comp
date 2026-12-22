@@ -79,6 +79,34 @@ export function validateBannerGenerationInput(params: {
   return { ok: true }
 }
 
+export function validateBannerChange(params: {
+  competitionId: string
+  draftPath: string
+  change: string
+}): { ok: true } | { ok: false; error: string } {
+  if (!isBannerDraftPath(params.competitionId, params.draftPath)) {
+    return { ok: false, error: 'That banner draft could not be found.' }
+  }
+  const change = params.change.trim()
+  if (!change || change.length > MAX_BANNER_PROMPT_CHARS) {
+    return {
+      ok: false,
+      error: `Describe the change in up to ${MAX_BANNER_PROMPT_CHARS} characters.`,
+    }
+  }
+  return { ok: true }
+}
+
+/** Edits an existing Banner Draft, which is attached as the only image. */
+export function buildWelcomeBannerEditPrompt(params: { change: string }): string {
+  return [
+    'Edit the attached welcome banner image. Make only this change:',
+    params.change.trim(),
+    'Keep everything else as it is, including the composition, style and any lettering, unless the change asks otherwise. It stays a wide 16:9 banner.',
+    'Do not add name tags, plate letters, scores or placings.',
+  ].join('\n')
+}
+
 export function buildWelcomeBannerPrompt(params: {
   competitionName: string
   year: number
