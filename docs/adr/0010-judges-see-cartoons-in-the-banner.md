@@ -17,6 +17,6 @@ We allow both in the Welcome Banner only, and only when the Host ticks them. Jud
 ## Consequences
 
 - A Judge may be reminded who won before and judge generously or harshly because of it. They cannot act on it without knowing the labels.
-- The prompt tells the model never to tie a person to a prawn or plate, but it can still draw someone holding a plate. The Host checks the **Banner Draft** before using it.
+- Each **Peeler** is drawn peeling a prawn on their own plate, as the family peels. The prompt asks for every prawn and plate to look alike and unmarked, so the picture cannot suggest whose **Prawn** is whose. The model can still get this wrong, so the Host checks the **Banner Draft** before using it.
 - Cartoons are now sent to the AI a second way, beside the Reveal clips. The real **Portraits** still are not.
 - This adds one exception to the "never shown to judges" rule in ADR 0005 and extends [ADR 0008](./0008-ai-welcome-banner.md), which sent only the Host's chosen **Banner References**.

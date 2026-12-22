@@ -31,6 +31,7 @@ A generated **Welcome Banner** knows only the **Competition** name, year and **L
 
 - The default look is a fiercely contested championship poster: game faces and rivalry, not a happy family photo, and still family friendly. The **Host**'s description overrides it.
 - **Peelers** are always drawn peeling with a knife and fork, never their hands, which is the family's rule.
+- Each Peeler has their own plate. Every drawn prawn and plate looks alike and unmarked, so the picture cannot suggest whose **Prawn** is whose.
 - A tagline has its own checkbox, off by default. It is up to 80 characters and is lettered in the picture, with or without the name and year. No other words are allowed. It is not kept, like the description.
 - The browser sends Peeler ids and switches. The Server Action reads the cartoons, Past Wins, nickname and Rules itself.
 - Cartoons are attached before Banner References, and the prompt says which is which by position. No Peeler name, **Prawn Label** or address is in the prompt.
