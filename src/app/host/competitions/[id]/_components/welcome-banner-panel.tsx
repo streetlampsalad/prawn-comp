@@ -10,15 +10,17 @@ import {
 } from '@/app/host/actions/banner'
 import { removeWelcomeBannerAction } from '@/app/host/actions/competition'
 import {
+  MAX_BANNER_PEELERS,
   MAX_BANNER_PROMPT_CHARS,
   MAX_BANNER_REFERENCES,
+  findReigningChampion,
   generateBannerReferenceStoragePath,
 } from '@/lib/competition/banner'
 import { sanitizeAndShrinkPhoto } from '@/lib/media/sanitize-photo'
 import { createClient } from '@/lib/supabase/client'
 import { useHostCompetition } from './host-competition-context'
 
-/** Optional Welcome Banner (Issue #27 and SPEC-v11): upload one, or have AI draw it. */
+/** Optional Welcome Banner (Issue #27, SPEC-v11 and SPEC-v12): upload one, or have AI draw it. */
 export function WelcomeBannerPanel() {
   const {
     competition,
@@ -111,6 +113,7 @@ interface Reference {
 function BannerGenerator() {
   const { competition, isPending, uploadingBanner, geminiApiKeyConfigured } =
     useHostCompetition()
+  const { personalisation, fields } = useBannerPersonalisation()
   const router = useRouter()
   const [description, setDescription] = useState('')
   const [includeText, setIncludeText] = useState(true)
@@ -175,6 +178,7 @@ function BannerGenerator() {
           hostPrompt: description,
           includeText,
           referencePaths: uploaded,
+          personalisation,
         })
         if (!res.ok || !res.draftPath || !res.previewUrl) {
           throw new Error(res.error ?? 'Could not generate a banner.')
@@ -194,6 +198,7 @@ function BannerGenerator() {
         hostPrompt: '',
         includeText,
         referencePaths: [],
+        personalisation,
         edit: { draftPath, change },
       })
       if (!res.ok || !res.draftPath || !res.previewUrl) {
@@ -232,8 +237,9 @@ function BannerGenerator() {
     <div className="mt-3 rounded-xl border border-amber-200/80 bg-amber-50/40 p-3">
       <h3 className="text-xs font-bold text-slate-900">✨ Generate with AI</h3>
       <p className="mt-0.5 text-xs text-slate-600">
-        Everything here is optional. Judges see the banner, so don&apos;t include
-        anything that shows who peeled which prawn.
+        Everything here is optional. Judges see the banner, including any
+        cartoons and crown you tick, so don&apos;t include anything that shows who
+        peeled which prawn.
       </p>
 
       <label
@@ -251,6 +257,8 @@ function BannerGenerator() {
         placeholder="e.g. a backyard Christmas lunch at sunset, retro poster style"
         className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-amber-600 focus:outline-none"
       />
+
+      {fields}
 
       <label
         htmlFor="banner-references"
@@ -401,6 +409,152 @@ function BannerGenerator() {
         ) : null}
       </div>
     </div>
+  )
+}
+
+/** Likenesses get less reliable beyond this many faces in one picture. */
+const FACES_DRAWN_WELL = 4
+
+/**
+ * The "Personalise it" checkboxes (SPEC-v12): what they show, and what to send. Until the
+ * Host touches a Peeler's box, it follows whether they have a Prawn in this Competition.
+ */
+function useBannerPersonalisation() {
+  const { competition, peelers, prawns, pastWins } = useHostCompetition()
+  const [picks, setPicks] = useState<Record<string, boolean>>({})
+  const [includeLocation, setIncludeLocation] = useState(true)
+  const [includeRules, setIncludeRules] = useState(false)
+  const [crown, setCrown] = useState(false)
+
+  const competing = new Set(prawns.map((p) => p.peeler_id))
+  const drawn = peelers.filter((p) => p.cartoon_portrait_url)
+  const undrawn = peelers.filter((p) => !p.cartoon_portrait_url)
+  const peelerIds = drawn
+    .filter((p) => picks[p.id] ?? competing.has(p.id))
+    .slice(0, MAX_BANNER_PEELERS)
+    .map((p) => p.id)
+  const ticked = new Set(peelerIds)
+  const full = peelerIds.length >= MAX_BANNER_PEELERS
+
+  const champion = findReigningChampion(pastWins, competition.year)
+  const championName = peelers.find((p) => p.id === champion?.peeler_id)?.name
+  const canCrown = champion !== null && ticked.has(champion.peeler_id)
+  const nickname = competition.location_nickname?.trim()
+  const hasRules = Boolean(competition.rules?.trim())
+
+  const personalisation = {
+    peelerIds,
+    includeLocation: includeLocation && Boolean(nickname),
+    includeRules: includeRules && hasRules,
+    crownChampion: crown && canCrown,
+  }
+
+  const fields = (
+    <fieldset className="mt-3">
+      <legend className="text-xs font-semibold text-slate-700">Personalise it</legend>
+
+      {drawn.length > 0 ? (
+        <ul className="mt-1 flex flex-wrap gap-2">
+          {drawn.map((peeler) => (
+            <li key={peeler.id}>
+              <label className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white py-1.5 pr-2.5 pl-2 text-xs text-slate-700 has-checked:border-amber-500">
+                <input
+                  type="checkbox"
+                  checked={ticked.has(peeler.id)}
+                  disabled={full && !ticked.has(peeler.id)}
+                  onChange={(e) => setPicks({ ...picks, [peeler.id]: e.target.checked })}
+                  className="accent-amber-600"
+                />
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={peeler.cartoon_portrait_url ?? undefined}
+                  alt=""
+                  loading="lazy"
+                  className="h-10 w-10 rounded object-cover"
+                />
+                {peeler.name}
+              </label>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="mt-1 text-xs text-slate-600">
+          Peelers can be drawn into the banner once they have a Cartoon Portrait.
+        </p>
+      )}
+      {drawn.length > 0 && undrawn.length > 0 ? (
+        <p className="mt-1 text-xs text-slate-500">
+          No cartoon yet: {undrawn.map((p) => p.name).join(', ')}.
+        </p>
+      ) : null}
+      {peelerIds.length > FACES_DRAWN_WELL ? (
+        <p className="mt-1 text-xs text-amber-800">
+          With more than {FACES_DRAWN_WELL} Peelers, some may look less like themselves.
+        </p>
+      ) : null}
+
+      <div className="mt-2 space-y-1.5">
+        <PersonaliseOption
+          label={
+            champion && championName
+              ? `Crown the reigning champion (${championName}, ${champion.year})`
+              : 'Crown the reigning champion'
+          }
+          checked={personalisation.crownChampion}
+          onChange={setCrown}
+          unavailable={
+            !champion
+              ? 'No Past Win from an earlier year'
+              : canCrown
+                ? null
+                : 'Tick their cartoon first'
+          }
+        />
+        <PersonaliseOption
+          label={nickname ? `Set it at ${nickname}` : 'Set it at the Location'}
+          checked={personalisation.includeLocation}
+          onChange={setIncludeLocation}
+          unavailable={nickname ? null : 'Add a Location Nickname first'}
+        />
+        <PersonaliseOption
+          label="Take ideas from the Rules (none of the words are written)"
+          checked={personalisation.includeRules}
+          onChange={setIncludeRules}
+          unavailable={hasRules ? null : 'Save some Rules first'}
+        />
+      </div>
+    </fieldset>
+  )
+
+  return { personalisation, fields }
+}
+
+function PersonaliseOption({
+  label,
+  checked,
+  onChange,
+  unavailable,
+}: {
+  label: string
+  checked: boolean
+  onChange: (checked: boolean) => void
+  /** Why the option cannot be ticked, or null when it can. */
+  unavailable: string | null
+}) {
+  return (
+    <label className="flex items-start gap-2 text-xs text-slate-700">
+      <input
+        type="checkbox"
+        checked={checked}
+        disabled={unavailable !== null}
+        onChange={(e) => onChange(e.target.checked)}
+        className="mt-0.5 accent-amber-600"
+      />
+      <span>
+        {label}
+        {unavailable ? <span className="text-slate-500"> · {unavailable}</span> : null}
+      </span>
+    </label>
   )
 }
 

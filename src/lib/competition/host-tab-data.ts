@@ -9,6 +9,7 @@ import type { HostTab } from './host-tabs'
 export type HostDataKey =
   | 'peelers'
   | 'pastWins'
+  | 'cartoonPortraits'
   | 'criteria'
   | 'prawns'
   | 'prawnMedia'
@@ -31,10 +32,13 @@ const AI_VERDICT_KEYS: HostDataKey[] = [
 ]
 
 const HOST_TAB_DATA: Record<HostTab, readonly HostDataKey[]> = {
-  // Details, Location, Welcome Banner, AI Judge switch (in Setup), Start Judging checklist,
+  // Details, Location, Welcome Banner (which can draw in cartoons and crown the last
+  // winner), AI Judge switch (in Setup), Start Judging checklist,
   // Prawns & Media, Criteria, Rules.
   setup: [
     'peelers',
+    'pastWins',
+    'cartoonPortraits',
     'criteria',
     'prawns',
     'prawnMedia',

@@ -4,14 +4,25 @@ import {
   discardWelcomeBannerDraftAction,
   generateWelcomeBannerDraftAction,
 } from '@/app/host/actions/banner'
+import { MAX_BANNER_IMAGE_BYTES } from '@/lib/competition/banner'
 
 const files = new Map<string, Blob>()
 const competition = {
   name: 'Prawn Cup',
   year: 2026,
-  location_nickname: null,
+  location_nickname: "Nan's backyard",
+  rules: 'Leave the tail on.',
   welcome_banner_path: 'c1/banner/live.jpg' as string | null,
 }
+const peelers = [
+  { id: 'p1', name: 'Ann', cartoon_portrait_path: 'p1/cartoon.png', cartoon_status: 'ready' },
+  { id: 'p2', name: 'Bob', cartoon_portrait_path: 'p2/cartoon.png', cartoon_status: 'ready' },
+  { id: 'p3', name: 'Cat', cartoon_portrait_path: null, cartoon_status: 'failed' },
+]
+const pastWins = [
+  { peeler_id: 'p1', year: 2026 },
+  { peeler_id: 'p2', year: 2025 },
+]
 const mockGenerate = vi.fn()
 const mockRecord = vi.fn()
 
@@ -25,10 +36,18 @@ vi.mock('@/app/host/actions/competition', () => ({
 
 vi.mock('@/app/host/actions/_shared', () => ({
   requireHostClient: vi.fn(async () => ({
-    from: () => ({
-      select: () => ({
-        eq: () => ({ maybeSingle: async () => ({ data: competition }) }),
-      }),
+    from: (table: string) => ({
+      select: () => {
+        if (table === 'peelers') {
+          return {
+            in: async (_column: string, ids: string[]) => ({
+              data: peelers.filter((p) => ids.includes(p.id)),
+            }),
+          }
+        }
+        if (table === 'peeler_past_wins') return Promise.resolve({ data: pastWins })
+        return { eq: () => ({ maybeSingle: async () => ({ data: competition }) }) }
+      },
     }),
     storage: {
       from: () => ({
@@ -68,11 +87,19 @@ vi.mock('@/app/host/actions/_shared', () => ({
 
 const under = (folder: string) => [...files.keys()].filter((p) => p.startsWith(folder))
 
+const nothingTicked = {
+  peelerIds: [] as string[],
+  includeLocation: false,
+  includeRules: false,
+  crownChampion: false,
+}
+
 const request = {
   competitionId: 'c1',
   hostPrompt: 'sunset',
   includeText: true,
   referencePaths: ['c1/banner-refs/a.jpg'],
+  personalisation: nothingTicked,
 }
 
 beforeEach(() => {
@@ -81,6 +108,8 @@ beforeEach(() => {
   files.set('c1/banner/live.jpg', new Blob(['live']))
   files.set('c1/banner-refs/a.jpg', new Blob(['ref']))
   files.set('c1/banner-drafts/old.jpg', new Blob(['old']))
+  files.set('p1/cartoon.png', new Blob(['ann'], { type: 'image/png' }))
+  files.set('p2/cartoon.png', new Blob(['bob'], { type: 'image/jpeg' }))
   mockGenerate.mockResolvedValue({ ok: true, buffer: Buffer.from('img') })
   mockRecord.mockResolvedValue({ ok: true })
 })
@@ -115,6 +144,85 @@ describe('generateWelcomeBannerDraftAction', () => {
     })
 
     expect(result.ok).toBe(false)
+    expect(mockGenerate).not.toHaveBeenCalled()
+  })
+})
+
+describe('personalising a Banner Draft', () => {
+  const ticked = {
+    peelerIds: ['p2', 'p1'],
+    includeLocation: true,
+    includeRules: true,
+    crownChampion: true,
+  }
+  const sent = () => mockGenerate.mock.calls[0][0]
+  const contents = () =>
+    sent().images.map((i: { data: string }) => Buffer.from(i.data, 'base64').toString())
+
+  it('sends the cartoons before the references and crowns the last winner', async () => {
+    const result = await generateWelcomeBannerDraftAction({
+      ...request,
+      personalisation: ticked,
+    })
+
+    expect(result.ok).toBe(true)
+    expect(contents()).toEqual(['bob', 'ann', 'ref'])
+    expect(sent().images.map((i: { mimeType: string }) => i.mimeType)).toEqual([
+      'image/jpeg',
+      'image/png',
+      'image/jpeg',
+    ])
+    expect(sent().prompt).toContain('attached image 1 wears a golden crown')
+    expect(sent().prompt).toContain('Attached image 3 is a reference image')
+    expect(sent().prompt).toContain("Nan's backyard")
+    expect(sent().prompt).toContain('Leave the tail on.')
+    expect(sent().prompt).not.toMatch(/\bAnn\b|\bBob\b/)
+    expect(files.has('p1/cartoon.png')).toBe(true)
+  })
+
+  it('leaves out whatever is not ticked', async () => {
+    await generateWelcomeBannerDraftAction(request)
+
+    expect(contents()).toEqual(['ref'])
+    expect(sent().prompt).not.toMatch(/Nan's backyard|Leave the tail on|crown/)
+  })
+
+  it.each([
+    ['an unknown Peeler', { peelerIds: ['gone'] }, /could not be found/],
+    ['a Peeler with no cartoon', { peelerIds: ['p3'] }, /Cat's cartoon isn't ready/],
+    ['a crown without the champion', { peelerIds: ['p1'], crownChampion: true }, /Tick the reigning champion/],
+  ])('refuses %s without calling Gemini', async (_name, choice, error) => {
+    const result = await generateWelcomeBannerDraftAction({
+      ...request,
+      personalisation: { ...nothingTicked, ...choice },
+    })
+
+    expect(result.error).toMatch(error)
+    expect(mockGenerate).not.toHaveBeenCalled()
+    expect(under('c1/banner-refs/')).toEqual([])
+  })
+
+  it('refuses when a cartoon file is missing', async () => {
+    files.delete('p1/cartoon.png')
+
+    const result = await generateWelcomeBannerDraftAction({
+      ...request,
+      personalisation: { ...nothingTicked, peelerIds: ['p1'] },
+    })
+
+    expect(result.error).toMatch(/Ann's cartoon could not be read/)
+    expect(mockGenerate).not.toHaveBeenCalled()
+  })
+
+  it('refuses pictures too large to send together', async () => {
+    files.set('p1/cartoon.png', new Blob([new Uint8Array(MAX_BANNER_IMAGE_BYTES)]))
+
+    const result = await generateWelcomeBannerDraftAction({
+      ...request,
+      personalisation: { ...nothingTicked, peelerIds: ['p1'] },
+    })
+
+    expect(result.error).toMatch(/too large/)
     expect(mockGenerate).not.toHaveBeenCalled()
   })
 })

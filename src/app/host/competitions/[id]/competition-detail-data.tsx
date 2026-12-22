@@ -66,6 +66,7 @@ async function CompetitionDetailData({
     { data: revealLinesData },
     { data: revealClipsData },
     { data: momentsData },
+    { data: cartoonData },
   ] = await Promise.all([
     supabase
       .from('competitions')
@@ -192,6 +193,12 @@ async function CompetitionDetailData({
         .order('sort_order', { ascending: true })
         .order('created_at', { ascending: true }),
     ),
+    when(needs.has('cartoonPortraits'), () =>
+      supabase
+        .from('peelers')
+        .select('id, cartoon_portrait_path, cartoon_status')
+        .eq('cartoon_status', 'ready'),
+    ),
   ])
 
   if (!compData) {
@@ -201,8 +208,24 @@ async function CompetitionDetailData({
   const allPastWins = sortPastWinsAscending(
     (pastWinsData ?? []),
   )
+  const cartoonUrlByPeelerId = new Map<string, string>()
+  const cartoonPaths = (cartoonData ?? [])
+    .map((c) => c.cartoon_portrait_path)
+    .filter((p): p is string => Boolean(p))
+  if (cartoonPaths.length > 0) {
+    const { data: signedCartoons } = await supabase.storage
+      .from('peeler-portraits')
+      .createSignedUrls(cartoonPaths, HOST_SIGNED_URL_SECONDS)
+    for (const cartoon of cartoonData ?? []) {
+      const url = signedCartoons?.find(
+        (item) => item.path === cartoon.cartoon_portrait_path,
+      )?.signedUrl
+      if (url) cartoonUrlByPeelerId.set(cartoon.id, url)
+    }
+  }
   const peelers: Peeler[] = ((peelersData ?? [])).map((peeler) => ({
     ...peeler,
+    cartoon_portrait_url: cartoonUrlByPeelerId.get(peeler.id) ?? null,
     past_wins: allPastWins.filter((w) => w.peeler_id === peeler.id),
   }))
   const peelerNameById = new Map(peelers.map((p) => [p.id, p.name]))

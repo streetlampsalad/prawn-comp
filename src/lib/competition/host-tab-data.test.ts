@@ -27,6 +27,13 @@ describe('resolveHostTabDataNeeds', () => {
     }
   })
 
+  it('only Setup signs Cartoon Portraits, and it knows the Past Wins', () => {
+    for (const tab of HOST_TABS) {
+      expect(resolveHostTabDataNeeds(tab).has('cartoonPortraits')).toBe(tab === 'setup')
+    }
+    expect(resolveHostTabDataNeeds('setup').has('pastWins')).toBe(true)
+  })
+
   it('Setup does not read scores or comments; Judges does not read comments', () => {
     expect(resolveHostTabDataNeeds('setup').has('scores')).toBe(false)
     expect(resolveHostTabDataNeeds('setup').has('comments')).toBe(false)

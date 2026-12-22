@@ -19,12 +19,16 @@ An optional photo of a peeler, kept across competitions, that only the AI uses t
 _Avoid_: Avatar, profile picture, headshot
 
 **Cartoon Portrait**:
-The AI-drawn cartoon likeness of a peeler made from their portrait, approved by the host and reused in every reveal.
+The AI-drawn cartoon likeness of a peeler made from their portrait, approved by the host and reused in every reveal. Judges see it only if the host draws it into the welcome banner.
 _Avoid_: Caricature, avatar, cartoon
 
 **Past Win**:
-A year a peeler is recorded by the host as having won the competition; every year has at most one winner. Past wins are shown in the Reveal but never to judges.
+A year a peeler is recorded by the host as having won the competition; every year has at most one winner. Past wins are shown in the Reveal but never to judges, apart from the reigning champion's crown.
 _Avoid_: Title, trophy, championship, victory
+
+**Reigning Champion**:
+The peeler with the latest past win before a competition's year; the host may show them wearing a crown in that competition's welcome banner.
+_Avoid_: Defending champion, title holder, current winner
 
 **Judge**:
 A person invited to score every prawn in a single competition without knowing who peeled it.
