@@ -9,6 +9,9 @@ import {
 } from '@/lib/competition/domain'
 import { HOST_SIGNED_URL_SECONDS } from '@/lib/supabase/signed-urls'
 
+// Portrait uploads and regenerations run Cartoon Portrait generation from this page.
+export const maxDuration = 300
+
 function formatBytes(bytes: number): string {
   if (bytes <= 0) return '0 MB'
   const mb = bytes / (1024 * 1024)

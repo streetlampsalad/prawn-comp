@@ -9,9 +9,9 @@ import {
   deletePeelerAction,
   regeneratePeelerCartoonPortraitAction,
   removePeelerPastWinAction,
+  recordPeelerPortraitAction,
   removePeelerPortraitAction,
   renamePeelerAction,
-  uploadPeelerPortraitAction,
 } from '@/app/host/actions/peelers'
 import { createCompetitionAction } from '@/app/host/actions/competition'
 import {
@@ -20,6 +20,11 @@ import {
   type Competition,
   type Peeler,
 } from '@/lib/competition/domain'
+import { generatePeelerPortraitStoragePath } from '@/lib/competition/reveal'
+import { sanitizeAndShrinkPhoto } from '@/lib/media/sanitize-photo'
+import { createClient } from '@/lib/supabase/client'
+
+const PORTRAIT_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp'])
 
 export function PeelersManager({ peelers: serverPeelers }: { peelers: Peeler[] }) {
   // A rename shows at once and falls back to the server's name if the action fails.
@@ -124,14 +129,29 @@ export function PeelersManager({ peelers: serverPeelers }: { peelers: Peeler[] }
   function handleUploadPortrait(peelerId: string, file: File | null) {
     if (!file || isPending) return
     setError(null)
+    if (!PORTRAIT_MIME_TYPES.has(file.type)) {
+      setError('Portrait must be a JPG, PNG, or WebP photo.')
+      return
+    }
     setPendingKey(`upload-portrait:${peelerId}`)
-    const fd = new FormData()
-    fd.set('peeler_id', peelerId)
-    fd.set('file', file)
     startTransition(async () => {
-      const res = await uploadPeelerPortraitAction(fd)
-      if (!res.ok) {
-        setError(res.error ?? 'Failed to upload Portrait.')
+      try {
+        // Shrink in the browser and send straight to Storage, so any size of photo works.
+        const { blob, mimeType } = await sanitizeAndShrinkPhoto(file)
+        const { error: storageErr } = await createClient()
+          .storage.from('peeler-portraits')
+          .upload(generatePeelerPortraitStoragePath({ peelerId, mimeType }), blob, {
+            contentType: mimeType,
+            upsert: true,
+          })
+        if (storageErr) throw new Error(storageErr.message)
+
+        const res = await recordPeelerPortraitAction({ peelerId })
+        if (!res.ok) {
+          setError(res.error ?? 'Failed to upload Portrait.')
+        }
+      } catch (err) {
+        setError(`Failed to upload Portrait. ${(err as Error).message}`)
       }
     })
   }
@@ -141,9 +161,13 @@ export function PeelersManager({ peelers: serverPeelers }: { peelers: Peeler[] }
     setError(null)
     setPendingKey(`regen-cartoon:${peelerId}`)
     startTransition(async () => {
-      const res = await regeneratePeelerCartoonPortraitAction({ peelerId })
-      if (!res.ok) {
-        setError(res.error ?? 'Failed to regenerate Cartoon Portrait.')
+      try {
+        const res = await regeneratePeelerCartoonPortraitAction({ peelerId })
+        if (!res.ok) {
+          setError(res.error ?? 'Failed to regenerate Cartoon Portrait.')
+        }
+      } catch (err) {
+        setError(`Failed to regenerate Cartoon Portrait. ${(err as Error).message}`)
       }
     })
   }
@@ -153,9 +177,13 @@ export function PeelersManager({ peelers: serverPeelers }: { peelers: Peeler[] }
     setError(null)
     setPendingKey(`remove-portrait:${peelerId}`)
     startTransition(async () => {
-      const res = await removePeelerPortraitAction({ peelerId })
-      if (!res.ok) {
-        setError(res.error ?? 'Failed to remove Portrait.')
+      try {
+        const res = await removePeelerPortraitAction({ peelerId })
+        if (!res.ok) {
+          setError(res.error ?? 'Failed to remove Portrait.')
+        }
+      } catch (err) {
+        setError(`Failed to remove Portrait. ${(err as Error).message}`)
       }
     })
   }
