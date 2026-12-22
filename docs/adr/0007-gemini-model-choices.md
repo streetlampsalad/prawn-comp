@@ -6,7 +6,7 @@ This updates the Omni model named in [ADR 0004](./0004-reveal-web-with-podium-cl
 
 | Feature | Model | Why |
 |---|---|---|
-| AI Judge default | `gemini-helium` | Best rank agreement and score spread in the backtest (results below). |
+| AI Judge default | `gemini-helium` | Best rank agreement and score spread in the backtest (results below). Now `gemini-4-neon`: see [ADR 0011](./0011-ai-judge-model-and-detail.md), which also found that this backtest leaked hints about the answers. |
 | Reveal script | `gemini-3.5-flash-lite` | Valid output on the first try, comparable writing, about a third of the time and under half the tokens. |
 | Location Briefing (Search and Maps grounding) | `gemini-3.8-flash` | `gemini-3.5-flash-lite` rejects Search and Maps in one request (400), so the app would fall back to an ungrounded briefing. |
 | Announcer voice | `gemini-3.8-flash-tts` | Current. The voice is what the family hears, so no Lite model. |

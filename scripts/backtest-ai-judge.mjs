@@ -15,7 +15,7 @@
  *
  * Options:
  *   --mode <old|new|both>       Prompt mode to run (default: both)
- *   --model <id[,id...]>        Models to run, Gemini or Claude (default: gemini-helium)
+ *   --model <id[,id...]>        Models to run, Gemini or Claude (default: gemini-4-neon)
  *   --thinking <level>          Thinking level, or "default" to leave it out (default: high)
  *   --video-resolution <level>  Gemini video resolution, or "default" (default: high)
  *   --repeats <n>               Runs per model, mode and year (default: 1)
@@ -101,7 +101,7 @@ function printHelp() {
 
 Options:
   --mode <old|new|both>       Prompt mode to run (default: both)
-  --model <id[,id...]>        Models to run, Gemini or Claude (default: gemini-helium)
+  --model <id[,id...]>        Models to run, Gemini or Claude (default: gemini-4-neon)
   --thinking <level>          Thinking level, or "default" to leave it out (default: high)
   --video-resolution <level>  Gemini video resolution, or "default" (default: high)
   --repeats <n>               Runs per model, mode and year (default: 1)
@@ -305,7 +305,7 @@ async function main() {
 
   const args = process.argv.slice(2)
   let mode = 'both'
-  let modelIds = ['gemini-helium']
+  let modelIds = ['gemini-4-neon']
   let thinking = 'high'
   let videoResolution = 'high'
   let repeats = 1

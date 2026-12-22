@@ -6,8 +6,8 @@
  * `judgeDefault`.
  */
 export const GEMINI_MODELS = {
-  /** AI Judge model pre-selected in the picker when nothing was used before (backtest in ADR 0007). */
-  judgeDefault: 'gemini-helium',
+  /** AI Judge model pre-selected in the picker when nothing was used before (backtest in ADR 0011). */
+  judgeDefault: 'gemini-4-neon',
   /** Reveal announcer script. Lite is as good here and several times cheaper (ADR 0007). */
   revealScript: 'gemini-3.5-flash-lite',
   /**
