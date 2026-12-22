@@ -13,6 +13,7 @@ import {
   MAX_BANNER_PEELERS,
   MAX_BANNER_PROMPT_CHARS,
   MAX_BANNER_REFERENCES,
+  MAX_BANNER_TAGLINE_CHARS,
   findReigningChampion,
   generateBannerReferenceStoragePath,
 } from '@/lib/competition/banner'
@@ -117,6 +118,8 @@ function BannerGenerator() {
   const router = useRouter()
   const [description, setDescription] = useState('')
   const [includeText, setIncludeText] = useState(true)
+  const [includeTagline, setIncludeTagline] = useState(false)
+  const [tagline, setTagline] = useState('')
   const [change, setChange] = useState('')
   const [references, setReferences] = useState<Reference[]>([])
   const [draft, setDraft] = useState<{ path: string; url: string } | null>(null)
@@ -177,6 +180,7 @@ function BannerGenerator() {
           competitionId: competition.id,
           hostPrompt: description,
           includeText,
+          tagline: includeTagline ? tagline : '',
           referencePaths: uploaded,
           personalisation,
         })
@@ -197,6 +201,7 @@ function BannerGenerator() {
         competitionId: competition.id,
         hostPrompt: '',
         includeText,
+        tagline: '',
         referencePaths: [],
         personalisation,
         edit: { draftPath, change },
@@ -312,6 +317,27 @@ function BannerGenerator() {
         />
         Write the competition name and year in the picture
       </label>
+
+      <label className="mt-2 flex items-center gap-2 text-xs text-slate-700">
+        <input
+          type="checkbox"
+          checked={includeTagline}
+          onChange={(e) => setIncludeTagline(e.target.checked)}
+          className="accent-amber-600"
+        />
+        Write a tagline in the picture
+      </label>
+      {includeTagline ? (
+        <input
+          type="text"
+          aria-label="Tagline"
+          maxLength={MAX_BANNER_TAGLINE_CHARS}
+          value={tagline}
+          onChange={(e) => setTagline(e.target.value)}
+          placeholder="e.g. 90 seconds. No hands. Pure skill."
+          className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-amber-600 focus:outline-none"
+        />
+      ) : null}
 
       <PendingButton
         type="button"

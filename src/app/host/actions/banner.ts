@@ -41,8 +41,9 @@ async function emptyFolder(supabase: HostClient, folder: string, keepPath?: stri
 }
 
 /**
- * The cartoons to attach, in the order the Host's ticks arrived, and which one wears the
- * crown (1-based). A ticked Peeler is never silently left out.
+ * The cartoons to attach, and which one wears the crown (1-based). The champion goes
+ * first, because the model crowns the first picture far more reliably than one in the
+ * middle; the rest stay in the order ticked. A ticked Peeler is never silently left out.
  */
 async function loadCartoons(
   supabase: HostClient,
@@ -53,14 +54,15 @@ async function loadCartoons(
   | { ok: false; error: string }
 > {
   let championIndex: number | null = null
+  let orderedIds = peelerIds
   if (crownChampion) {
     const { data: wins } = await supabase.from('peeler_past_wins').select('peeler_id, year')
     const champion = findReigningChampion(wins ?? [], competitionYear)
-    const position = champion ? peelerIds.indexOf(champion.peeler_id) : -1
-    if (position < 0) {
+    if (!champion || !peelerIds.includes(champion.peeler_id)) {
       return { ok: false, error: 'Tick the reigning champion to crown them.' }
     }
-    championIndex = position + 1
+    orderedIds = [champion.peeler_id, ...peelerIds.filter((id) => id !== champion.peeler_id)]
+    championIndex = 1
   }
   if (peelerIds.length === 0) return { ok: true, blobs: [], championIndex }
 
@@ -69,7 +71,7 @@ async function loadCartoons(
     .select('id, name, cartoon_portrait_path, cartoon_status')
     .in('id', peelerIds)
   const chosen: { name: string; path: string }[] = []
-  for (const id of peelerIds) {
+  for (const id of orderedIds) {
     const peeler = peelers?.find((p) => p.id === id)
     if (!peeler) {
       return { ok: false, error: 'A chosen Peeler could not be found. Reload the page.' }
@@ -100,6 +102,7 @@ export async function generateWelcomeBannerDraftAction(params: {
   competitionId: string
   hostPrompt: string
   includeText: boolean
+  tagline: string
   referencePaths: string[]
   personalisation: BannerPersonalisation
   /** Change an existing Banner Draft instead of drawing a new one. */
@@ -116,6 +119,7 @@ export async function generateWelcomeBannerDraftAction(params: {
     const validation = validateBannerGenerationInput({
       competitionId,
       hostPrompt: params.hostPrompt,
+      tagline: params.tagline,
       referencePaths: params.referencePaths,
       peelerIds: personalisation.peelerIds,
     })
@@ -187,6 +191,7 @@ export async function generateWelcomeBannerDraftAction(params: {
             rules: personalisation.includeRules ? comp.rules : null,
             hostPrompt: params.hostPrompt,
             includeText: params.includeText,
+            tagline: params.tagline,
             cartoonCount: cartoons.blobs.length,
             referenceCount: params.referencePaths.length,
             championIndex: cartoons.championIndex,

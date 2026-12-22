@@ -6,6 +6,8 @@ import { formatCompetitionDisplayName } from './domain'
 
 export const MAX_BANNER_REFERENCES = 5
 export const MAX_BANNER_PROMPT_CHARS = 1000
+/** Short enough for the image model to letter correctly. */
+export const MAX_BANNER_TAGLINE_CHARS = 80
 /** The image model takes 14 pictures in all, so this leaves room for the references. */
 export const MAX_BANNER_PEELERS = 9
 /** Gemini caps a request at 20 MB, and base64 makes pictures a third bigger. */
@@ -82,10 +84,11 @@ export function isBannerDraftPath(competitionId: string, path: string): boolean 
 export function validateBannerGenerationInput(params: {
   competitionId: string
   hostPrompt: string
+  tagline: string
   referencePaths: readonly string[]
   peelerIds: readonly string[]
 }): { ok: true } | { ok: false; error: string } {
-  const { competitionId, hostPrompt, referencePaths, peelerIds } = params
+  const { competitionId, hostPrompt, tagline, referencePaths, peelerIds } = params
   if (!isBannerCompetitionId(competitionId)) {
     return { ok: false, error: 'Competition not found.' }
   }
@@ -93,6 +96,12 @@ export function validateBannerGenerationInput(params: {
     return {
       ok: false,
       error: `Keep the description under ${MAX_BANNER_PROMPT_CHARS} characters.`,
+    }
+  }
+  if (tagline.trim().length > MAX_BANNER_TAGLINE_CHARS) {
+    return {
+      ok: false,
+      error: `Keep the tagline under ${MAX_BANNER_TAGLINE_CHARS} characters.`,
     }
   }
   if (referencePaths.length > MAX_BANNER_REFERENCES) {
@@ -151,20 +160,34 @@ function cartoonLines(cartoonCount: number, championIndex: number | null): strin
   const lines =
     cartoonCount === 1
       ? [
-          'Attached image 1 is a cartoon portrait of a family member who peels prawns. Show that person once, keeping their likeness (face, hair, glasses and facial hair), and add no other people.',
+          'Attached image 1 is a cartoon portrait of a family member who peels prawns. Show that person once, keeping their likeness (face, hair, glasses and facial hair), and add no other competitors.',
         ]
       : [
-          `Attached images 1 to ${cartoonCount} are cartoon portraits of ${cartoonCount} different family members who peel prawns. Show each of these ${cartoonCount} people exactly once, together as one happy group, keeping each likeness (face, hair, glasses and facial hair). Add no other people.`,
+          `Attached images 1 to ${cartoonCount} are cartoon portraits of ${cartoonCount} different family members who peel prawns. Show each of these ${cartoonCount} people exactly once, as rivals facing off against each other, keeping each likeness (face, hair, glasses and facial hair). Add no other competitors.`,
         ]
   lines.push(
-    "Use the portraits for the people only, not their backdrop. Never link a person to a particular prawn or plate."
+    'The portraits show friendly smiles: change the expressions and poses to suit the battle. Use the portraits for the people only, not their backdrop. Never link a person to a particular prawn or plate.'
   )
   if (championIndex !== null) {
     lines.push(
-      `The person in attached image ${championIndex} wears a golden crown as the reigning champion. Do not write a name or any title for them.`
+      `The person in attached image ${championIndex} wears a golden crown as the reigning champion, front and centre, with the rivals out to take it. Nobody else wears a crown: draw every other competitor with no crown or tiara, even if their portrait shows one. Do not write a name or any title for them.`
     )
   }
   return lines
+}
+
+/** The only words the picture may carry: the title, the Host's tagline, both or neither. */
+function letteringLine(title: string | null, tagline: string): string {
+  if (title && tagline) {
+    return `Include the title "${title}", large and easy to read, with the tagline "${tagline}" smaller beneath or along the bottom. Spell both exactly like that. Do not add any other words, letters or numbers.`
+  }
+  if (title) {
+    return `Include the title "${title}", spelled exactly like that, large and easy to read. Do not add any other words, letters or numbers.`
+  }
+  if (tagline) {
+    return `Include the tagline "${tagline}", spelled exactly like that and easy to read. Do not add any other words, letters or numbers.`
+  }
+  return 'The image must contain no text, letters or numbers of any kind.'
 }
 
 export function buildWelcomeBannerPrompt(params: {
@@ -173,6 +196,8 @@ export function buildWelcomeBannerPrompt(params: {
   locationNickname: string | null
   hostPrompt: string
   includeText: boolean
+  /** One extra line to letter in the picture; blank for none. */
+  tagline: string
   /** Cartoon Portraits are attached first, then Banner References. */
   cartoonCount: number
   referenceCount: number
@@ -185,8 +210,10 @@ export function buildWelcomeBannerPrompt(params: {
   const rules = params.rules?.trim().slice(0, MAX_BANNER_RULES_CHARS)
   const { cartoonCount, referenceCount } = params
   const lines = [
-    'Create a wide 16:9 welcome banner image for a family prawn peeling competition. It greets the judges, so it should be warm and inviting.',
-    'Default style: a festive, cheerful championship illustration featuring prawns. Keep the important content away from the edges.',
+    'Create a wide 16:9 welcome banner image for a family prawn peeling competition that everyone takes extremely seriously. This is a battle for glory, and the banner greets the judges who will decide it.',
+    'Default style: an epic painted movie poster for a championship showdown, not a cosy family photo. Dramatic low angle, blazing gold and deep blue light beams, high contrast, prawns and shells flying, crashing water, a towering golden prawn trophy to fight over, a roaring but indistinct crowd in the background and a few Christmas touches. Keep the important content away from the edges.',
+    'Competitors mean business: fierce game faces, narrowed eyes, gritted teeth, battle cries and tense action poses. No posed group shot, friendly smiles, waving or thumbs up. It stays family friendly: over-the-top and funny, with nobody hurt and no gore.',
+    'The most important rule of this competition: competitors may not use their hands on a prawn. Each one holds a fork in one hand and a table knife in the other, and peels a prawn on a plate using only that cutlery. No fingers ever touch a prawn or its shell, and the cutlery is only ever aimed at prawns.',
   ]
 
   if (nickname) {
@@ -222,17 +249,10 @@ export function buildWelcomeBannerPrompt(params: {
     )
   }
 
-  if (params.includeText) {
-    const title = formatCompetitionDisplayName({
-      name: params.competitionName,
-      year: params.year,
-    })
-    lines.push(
-      `Include the title "${title}", spelled exactly like that, large and easy to read. Do not add any other words, letters or numbers.`
-    )
-  } else {
-    lines.push('The image must contain no text, letters or numbers of any kind.')
-  }
+  const title = params.includeText
+    ? formatCompetitionDisplayName({ name: params.competitionName, year: params.year })
+    : null
+  lines.push(letteringLine(title, params.tagline.trim().replace(/\s+/g, ' ')))
 
   // Judges see the banner and score blind.
   lines.push('Do not show name tags, plate letters, scores or placings.')

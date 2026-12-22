@@ -98,6 +98,7 @@ const request = {
   competitionId: 'c1',
   hostPrompt: 'sunset',
   includeText: true,
+  tagline: '',
   referencePaths: ['c1/banner-refs/a.jpg'],
   personalisation: nothingTicked,
 }
@@ -150,7 +151,7 @@ describe('generateWelcomeBannerDraftAction', () => {
 
 describe('personalising a Banner Draft', () => {
   const ticked = {
-    peelerIds: ['p2', 'p1'],
+    peelerIds: ['p1', 'p2'],
     includeLocation: true,
     includeRules: true,
     crownChampion: true,
@@ -159,7 +160,7 @@ describe('personalising a Banner Draft', () => {
   const contents = () =>
     sent().images.map((i: { data: string }) => Buffer.from(i.data, 'base64').toString())
 
-  it('sends the cartoons before the references and crowns the last winner', async () => {
+  it("sends the champion's cartoon first, then the others, then the references", async () => {
     const result = await generateWelcomeBannerDraftAction({
       ...request,
       personalisation: ticked,
@@ -178,6 +179,12 @@ describe('personalising a Banner Draft', () => {
     expect(sent().prompt).toContain('Leave the tail on.')
     expect(sent().prompt).not.toMatch(/\bAnn\b|\bBob\b/)
     expect(files.has('p1/cartoon.png')).toBe(true)
+  })
+
+  it("passes the Host's tagline on to be lettered", async () => {
+    await generateWelcomeBannerDraftAction({ ...request, tagline: 'No hands.' })
+
+    expect(sent().prompt).toContain('tagline "No hands."')
   })
 
   it('leaves out whatever is not ticked', async () => {

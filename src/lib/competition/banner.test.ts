@@ -4,6 +4,7 @@ import {
   MAX_BANNER_PROMPT_CHARS,
   MAX_BANNER_REFERENCES,
   MAX_BANNER_RULES_CHARS,
+  MAX_BANNER_TAGLINE_CHARS,
   findReigningChampion,
   buildWelcomeBannerEditPrompt,
   buildWelcomeBannerPrompt,
@@ -19,6 +20,7 @@ const base = {
   locationNickname: null,
   hostPrompt: '',
   includeText: true,
+  tagline: '',
   referenceCount: 0,
   rules: null,
   cartoonCount: 0,
@@ -30,9 +32,18 @@ describe('buildWelcomeBannerPrompt', () => {
     const prompt = buildWelcomeBannerPrompt(base)
 
     expect(prompt).toMatch(/prawn peeling competition/i)
-    expect(prompt).toMatch(/festive/i)
+    expect(prompt).toMatch(/battle/i)
+    expect(prompt).toMatch(/fierce game faces/i)
+    expect(prompt).toMatch(/family friendly/i)
     expect(prompt).not.toMatch(/reference image/i)
     expect(prompt).not.toMatch(/Host's description/i)
+  })
+
+  it('has competitors peel with a knife and fork, never their hands', () => {
+    const prompt = buildWelcomeBannerPrompt(base)
+
+    expect(prompt).toMatch(/may not use their hands/i)
+    expect(prompt).toMatch(/fork in one hand and a table knife in the other/i)
   })
 
   it('asks for exactly the display name when text is on', () => {
@@ -47,6 +58,17 @@ describe('buildWelcomeBannerPrompt', () => {
 
     expect(prompt).toMatch(/no text, letters or numbers/i)
     expect(prompt).not.toContain('Prawn Cup')
+  })
+
+  it('letters the tagline beside the title, or on its own', () => {
+    const both = buildWelcomeBannerPrompt({ ...base, tagline: '  No hands.\n Pure skill. ' })
+    expect(both).toContain('title "2026 Prawn Cup"')
+    expect(both).toContain('tagline "No hands. Pure skill."')
+
+    const alone = buildWelcomeBannerPrompt({ ...base, includeText: false, tagline: 'No hands.' })
+    expect(alone).toContain('tagline "No hands."')
+    expect(alone).not.toContain('Prawn Cup')
+    expect(alone).not.toMatch(/no text, letters or numbers/i)
   })
 
   it("adds the Host's words, references and Location Nickname", () => {
@@ -79,6 +101,13 @@ describe('buildWelcomeBannerPrompt with competition details', () => {
     expect(prompt).toMatch(/never link a person to a particular prawn or plate/i)
   })
 
+  it('tells the cartoons to drop their friendly smiles', () => {
+    const prompt = buildWelcomeBannerPrompt({ ...base, cartoonCount: 4 })
+
+    expect(prompt).toContain('rivals facing off')
+    expect(prompt).toMatch(/change the expressions and poses/i)
+  })
+
   it('words a single cartoon and a single reference correctly', () => {
     const prompt = buildWelcomeBannerPrompt({ ...base, cartoonCount: 1, referenceCount: 1 })
 
@@ -91,6 +120,7 @@ describe('buildWelcomeBannerPrompt with competition details', () => {
 
     expect(prompt).toContain('person in attached image 2 wears a golden crown')
     expect(prompt).toMatch(/do not write a name or any title/i)
+    expect(prompt).toMatch(/nobody else wears a crown/i)
   })
 
   it('uses the Rules for flavour only, and trims a long set', () => {
@@ -167,6 +197,7 @@ describe('validateBannerGenerationInput', () => {
   const input = {
     competitionId: 'c1',
     hostPrompt: '',
+    tagline: '',
     referencePaths: [] as string[],
     peelerIds: [] as string[],
   }
@@ -191,6 +222,12 @@ describe('validateBannerGenerationInput', () => {
         ),
       }).ok
     ).toBe(false)
+  })
+
+  it('limits the tagline', () => {
+    const tagline = 'x'.repeat(MAX_BANNER_TAGLINE_CHARS)
+    expect(validateBannerGenerationInput({ ...input, tagline }).ok).toBe(true)
+    expect(validateBannerGenerationInput({ ...input, tagline: `${tagline}x` }).ok).toBe(false)
   })
 
   it('limits the Peelers and rejects odd or repeated ids', () => {
