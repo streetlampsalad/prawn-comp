@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   MAX_BANNER_PROMPT_CHARS,
   MAX_BANNER_REFERENCES,
+  buildWelcomeBannerEditPrompt,
   buildWelcomeBannerPrompt,
   generateBannerDraftStoragePath,
   generateBannerReferenceStoragePath,
@@ -53,6 +54,16 @@ describe('buildWelcomeBannerPrompt', () => {
     expect(prompt).toContain('beach at sunset')
     expect(prompt).toMatch(/2 attached reference images/)
     expect(prompt).toContain("Nan's backyard")
+  })
+})
+
+describe('buildWelcomeBannerEditPrompt', () => {
+  it('asks for only that change and keeps the rest', () => {
+    const prompt = buildWelcomeBannerEditPrompt({ change: '  make it sunnier  ' })
+
+    expect(prompt).toContain('make it sunnier')
+    expect(prompt).toMatch(/keep everything else/i)
+    expect(prompt).toMatch(/lettering/i)
   })
 })
 
