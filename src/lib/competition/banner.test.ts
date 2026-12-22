@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
+  MAX_BANNER_PEELERS,
   MAX_BANNER_PROMPT_CHARS,
   MAX_BANNER_REFERENCES,
+  MAX_BANNER_RULES_CHARS,
+  findReigningChampion,
   buildWelcomeBannerEditPrompt,
   buildWelcomeBannerPrompt,
   generateBannerDraftStoragePath,
@@ -17,6 +20,9 @@ const base = {
   hostPrompt: '',
   includeText: true,
   referenceCount: 0,
+  rules: null,
+  cartoonCount: 0,
+  championIndex: null,
 }
 
 describe('buildWelcomeBannerPrompt', () => {
@@ -57,6 +63,72 @@ describe('buildWelcomeBannerPrompt', () => {
   })
 })
 
+describe('buildWelcomeBannerPrompt with competition details', () => {
+  it('leaves out cartoons, champion and rules unless asked', () => {
+    const prompt = buildWelcomeBannerPrompt(base)
+
+    expect(prompt).not.toMatch(/cartoon|crown|rules/i)
+  })
+
+  it('says which images are cartoons and which are references', () => {
+    const prompt = buildWelcomeBannerPrompt({ ...base, cartoonCount: 3, referenceCount: 2 })
+
+    expect(prompt).toContain('Attached images 1 to 3 are cartoon portraits of 3 different family members')
+    expect(prompt).toContain('each of these 3 people exactly once')
+    expect(prompt).toContain('Attached images 4 to 5 are reference images')
+    expect(prompt).toMatch(/never link a person to a particular prawn or plate/i)
+  })
+
+  it('words a single cartoon and a single reference correctly', () => {
+    const prompt = buildWelcomeBannerPrompt({ ...base, cartoonCount: 1, referenceCount: 1 })
+
+    expect(prompt).toContain('Attached image 1 is a cartoon portrait of a family member')
+    expect(prompt).toContain('Attached image 2 is a reference image')
+  })
+
+  it('crowns the champion by image number, without naming anyone', () => {
+    const prompt = buildWelcomeBannerPrompt({ ...base, cartoonCount: 2, championIndex: 2 })
+
+    expect(prompt).toContain('person in attached image 2 wears a golden crown')
+    expect(prompt).toMatch(/do not write a name or any title/i)
+  })
+
+  it('uses the Rules for flavour only, and trims a long set', () => {
+    const prompt = buildWelcomeBannerPrompt({
+      ...base,
+      rules: `  Leave the tail on. ${'x'.repeat(MAX_BANNER_RULES_CHARS)}END  `,
+    })
+
+    expect(prompt).toContain('Leave the tail on.')
+    expect(prompt).not.toContain('END')
+    expect(prompt).toMatch(/never write these words/i)
+  })
+
+  it('ignores blank Rules', () => {
+    expect(buildWelcomeBannerPrompt({ ...base, rules: '   ' })).toBe(
+      buildWelcomeBannerPrompt(base)
+    )
+  })
+})
+
+describe('findReigningChampion', () => {
+  const wins = [
+    { peeler_id: 'old', year: 2023 },
+    { peeler_id: 'this-year', year: 2026 },
+    { peeler_id: 'last', year: 2025 },
+    { peeler_id: 'later', year: 2027 },
+  ]
+
+  it('is the latest Past Win before the Competition year, never its own', () => {
+    expect(findReigningChampion(wins, 2026)).toEqual({ peeler_id: 'last', year: 2025 })
+  })
+
+  it('is nobody when there is no earlier Past Win', () => {
+    expect(findReigningChampion(wins, 2023)).toBeNull()
+    expect(findReigningChampion([], 2026)).toBeNull()
+  })
+})
+
 describe('buildWelcomeBannerEditPrompt', () => {
   it('asks for only that change and keeps the rest', () => {
     const prompt = buildWelcomeBannerEditPrompt({ change: '  make it sunnier  ' })
@@ -92,7 +164,12 @@ describe('banner storage paths', () => {
 })
 
 describe('validateBannerGenerationInput', () => {
-  const input = { competitionId: 'c1', hostPrompt: '', referencePaths: [] as string[] }
+  const input = {
+    competitionId: 'c1',
+    hostPrompt: '',
+    referencePaths: [] as string[],
+    peelerIds: [] as string[],
+  }
 
   it('accepts empty input', () => {
     expect(validateBannerGenerationInput(input)).toEqual({ ok: true })
@@ -114,6 +191,16 @@ describe('validateBannerGenerationInput', () => {
         ),
       }).ok
     ).toBe(false)
+  })
+
+  it('limits the Peelers and rejects odd or repeated ids', () => {
+    const ids = (count: number) => Array.from({ length: count }, (_, i) => `p${i}`)
+    expect(
+      validateBannerGenerationInput({ ...input, peelerIds: ids(MAX_BANNER_PEELERS) }).ok
+    ).toBe(true)
+    for (const peelerIds of [ids(MAX_BANNER_PEELERS + 1), ['p1', 'p1'], ['../p1']]) {
+      expect(validateBannerGenerationInput({ ...input, peelerIds }).ok, peelerIds[0]).toBe(false)
+    }
   })
 
   it('rejects references outside this Competition\'s references folder', () => {

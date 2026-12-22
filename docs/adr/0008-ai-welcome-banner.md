@@ -8,6 +8,8 @@ A **Welcome Banner** could only be uploaded. The Host wants to make one inside t
 
 [ADR 0005](./0005-peeler-likenesses-and-moment-photos.md) allowed only Portraits and Moments of people to be sent to the AI. **Banner References** are chosen by the Host and may also show people, so they are now allowed too. They are deleted from Storage after each generation, and the request is sent with `store: false`, which Google would otherwise keep for up to 55 days.
 
+[ADR 0010](./0010-judges-see-cartoons-in-the-banner.md) later let the Host put **Cartoon Portraits** and the champion's crown in a banner.
+
 Banners and **Cartoon Portraits** use `gemini-nano-banana-3`. This replaces the Cartoon Portraits row in [ADR 0007](./0007-gemini-model-choices.md).
 
 ## Considered Options
