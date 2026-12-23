@@ -163,7 +163,7 @@ export function AiModelPickerDialog() {
           <p className="mt-3 text-xs text-slate-700">
             Tone: <strong>{isAdult ? 'Adult (18+)' : 'Family friendly'}</strong>.
             {isAdult && judgesBlind
-              ? ' A blind run knows no Judge names, so it only roasts prawns and peelers.'
+              ? ' A blind run knows no Judge names, so it never mentions them.'
               : null}
           </p>
         ) : null}

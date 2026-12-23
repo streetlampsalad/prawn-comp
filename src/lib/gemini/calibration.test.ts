@@ -9,6 +9,8 @@ import {
   calculateScoreSpread,
   calculateSpearmanRankCorrelation,
   deriveReferencePrawns,
+  friendlyReferencePrawnName,
+  replaceReferenceCodes,
 } from './calibration'
 
 describe('Reference Prawn details and past-score calculation (Issue #49)', () => {
@@ -334,10 +336,10 @@ describe('Calibrated AI Verdict prompt builder with Judging Guide and Reference 
     const rulesIdx = fullText.indexOf('COMPETITION RULES:')
     const guideIdx = fullText.indexOf('JUDGING GUIDE')
     const ref2020Idx = fullText.indexOf(
-      'Reference 2020-C — placed 1st of 6, 86% judge consensus'
+      'Reference 2020-C, call it \"the winning 2020 prawn\" — placed 1st of 6, 86% judge consensus'
     )
     const ref2024Idx = fullText.indexOf(
-      'Reference 2024-D — placed 1st of 5, 100% judge consensus'
+      'Reference 2024-D, call it \"the winning 2024 prawn\" — placed 1st of 5, 100% judge consensus'
     )
     const dividerIdx = fullText.indexOf('END OF REFERENCE PRAWNS')
     const prawnAIdx = fullText.indexOf('--- PRAWN A ---')
@@ -486,7 +488,7 @@ describe('AI Verdict tone and judge context (SPEC-v13)', () => {
     expect(judgesAt).toBeGreaterThan(mediaAt)
     expect(judgesAt).toBe(inputParts.length - 2)
     expect(all).not.toMatch(/blind AI|JUDGE BLIND|strictly BLIND/)
-    expect(systemInstruction).toContain('Never just average or copy their scores.')
+    expect(systemInstruction).toContain('Never average or copy their scores.')
     expect(systemInstruction).toContain('never call one "he" or "she"')
     expect(systemInstruction).toContain('ALWAYS kind')
   })
@@ -494,9 +496,8 @@ describe('AI Verdict tone and judge context (SPEC-v13)', () => {
   it('swears in Adult mode, inside its limits, without touching the scoring rules', () => {
     const { systemInstruction, all } = build({ tone: 'adult', judgeContextText: judgesBlock })
     expect(systemInstruction).toContain('ADULTS ONLY')
-    expect(systemInstruction).toContain('Call the Judges by name')
-    expect(systemInstruction).toContain('No slurs')
-    expect(systemInstruction).toContain('the swearing never changes a score')
+        expect(systemInstruction).toContain('No slurs')
+    expect(systemInstruction).toContain('Friendly words never mean friendly scores.')
     expect(systemInstruction).toContain('"the Prawn A peeler"')
     expect(all).not.toMatch(/\bkind\b/)
   })
@@ -511,7 +512,87 @@ describe('AI Verdict tone and judge context (SPEC-v13)', () => {
     const family = JSON.stringify(buildVerdictResponseSchema(['A'], ['c1']))
     const adult = JSON.stringify(buildVerdictResponseSchema(['A'], ['c1'], 'adult'))
     expect(family).toContain('Short, cheeky, kind')
-    expect(adult).toContain('Savage, sweary')
+    expect(adult).toContain('Cheeky, funny')
     expect(adult).not.toContain('kind')
+  })
+})
+
+describe('Judge Robo-Prawn feedback (SPEC-v14)', () => {
+  const winnerNames = { 2024: 'Scott', 2025: 'Gary' }
+  const refs = deriveReferencePrawns()
+  const ref = (code: string) => refs.find((r) => `${r.year}-${r.label}` === code)!
+  const build = (options: Partial<Parameters<typeof buildVerdictPrompt>[0]> = {}) =>
+    buildVerdictPrompt({
+      rules: 'No forks.',
+      criteria: [{ id: 'c1', name: 'Shell', weight: 1 }],
+      prawns: [{ label: 'A', media: [] }],
+      judgingGuide: JUDGING_GUIDE,
+      ...options,
+    })
+  const informed = '=== WHAT THE OTHER JUDGES SAID (1 submitted) ==='
+
+  it('names past prawns the way the family would remember them', () => {
+    expect(friendlyReferencePrawnName(ref('2025-A'), winnerNames)).toBe("Gary's winning 2025 prawn")
+    expect(friendlyReferencePrawnName(ref('2023-C'), winnerNames)).toBe('the winning 2023 prawn')
+    expect(friendlyReferencePrawnName(ref('2024-E'), winnerNames)).toBe('the last-place 2024 prawn')
+    expect(friendlyReferencePrawnName(ref('2024-B'), winnerNames)).toBe('the 2nd-place 2024 prawn')
+  })
+
+  it('tells the AI each Reference Prawn by that name and never to write its code', () => {
+    const { systemInstruction, inputParts } = build({
+      referencePrawns: [{ ...ref('2025-A'), imagePart: { type: 'image', data: 'x', mime_type: 'image/jpeg' } }],
+      winnerNames,
+    })
+    expect(JSON.stringify(inputParts)).toContain('call it \\"Gary\'s winning 2025 prawn\\"')
+    expect(systemInstruction).toContain('NEVER write a code such as "2025-A"')
+    expect(systemInstruction).toContain('Never suggest that they, or anyone else, peeled')
+  })
+
+  it('swaps any code the AI still writes for the friendly name', () => {
+    expect(
+      replaceReferenceCodes("Up there with the 2024-D and 2025-A legends, unlike 2025-E's mess.", winnerNames)
+    ).toBe(
+      "Up there with Scott's winning 2024 prawn and Gary's winning 2025 prawn legends, unlike the 4th-place 2025 prawn's mess."
+    )
+    expect(replaceReferenceCodes('2024-E was rough. A 2025-D moment! Reference Prawn 2023-C agrees.')).toBe(
+      'The last-place 2024 prawn was rough. The last-place 2025 prawn moment! The winning 2023 prawn agrees.'
+    )
+  })
+
+  it('leaves text that is not a known Reference Prawn alone', () => {
+    const text = 'Six years, 2020–2025, a lovely C-curl and no 2019-A or 2024-Z.'
+    expect(replaceReferenceCodes(text, winnerNames)).toBe(text)
+  })
+
+  it.each(['family', 'adult'] as const)(
+    'only lets an informed %s verdict mention a Judge who was way off',
+    (tone) => {
+      const { systemInstruction } = build({ tone, judgeContextText: informed })
+      expect(systemInstruction).toContain('do not mention any Judge at all')
+      expect(systemInstruction).toContain('4 or more points')
+      expect(systemInstruction).toContain('Comments are optional')
+      expect(systemInstruction).toContain('at most 1 point')
+      expect(systemInstruction).toContain('Use the full 1–10 range')
+      expect(systemInstruction).not.toContain('nobody is safe')
+    }
+  )
+
+  it('keeps Judge rules out of a blind run', () => {
+    const { systemInstruction } = build({ tone: 'adult' })
+    expect(systemInstruction).not.toContain('4 or more points')
+    expect(systemInstruction).not.toContain('at most 1 point')
+  })
+
+  it('asks for cheeky Adult comments rather than savage ones', () => {
+    const { systemInstruction, inputParts } = build({ tone: 'adult', judgeContextText: informed })
+    const everything = JSON.stringify([
+      systemInstruction,
+      inputParts,
+      buildVerdictResponseSchema(['A'], ['c1'], 'adult'),
+    ])
+    expect(everything).not.toMatch(/savage|brutal|filthy|foul|roast/i)
+    expect(systemInstruction).toContain('about once per comment')
+    expect(systemInstruction).toContain('Laugh WITH people, never at them.')
+    expect(systemInstruction).toContain('stupid, blind, lazy or disgusting')
   })
 })
