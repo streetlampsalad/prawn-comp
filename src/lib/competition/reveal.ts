@@ -1815,6 +1815,9 @@ export function evaluateRevealStaleness(params: {
   }
 }
 
+/** Saved as `model_id` on Adult Robo-Prawn lines, which no script writer touched. */
+export const VERBATIM_LINE_MODEL_ID = 'verbatim'
+
 /**
  * Whether playing this Reveal could put Adult Robo-Prawn lines on screen or on the speakers.
  * The screen shows the Active AI Verdict, but the voice reads the saved lines. Those can still
@@ -1824,9 +1827,13 @@ export function mayRevealSwear(params: {
   plan: RevealPlan
   activeTone: AiJudgeTone | null
   hasAdultVerdict: boolean
-  revealLines: ReadonlyArray<Pick<RevealLineRecord, 'beat_key' | 'source_fingerprint'>>
+  revealLines: ReadonlyArray<
+    Pick<RevealLineRecord, 'beat_key' | 'source_fingerprint' | 'model_id'>
+  >
 }): boolean {
   if (params.activeTone === 'adult') return true
+  // A kept Host edit takes on the current fingerprint, so an old Adult line can look up to date.
+  if (params.revealLines.some((line) => line.model_id === VERBATIM_LINE_MODEL_ID)) return true
   if (!params.hasAdultVerdict) return false
   const savedFingerprints = new Map(
     params.revealLines.map((line) => [line.beat_key, line.source_fingerprint])

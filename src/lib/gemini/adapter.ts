@@ -20,6 +20,7 @@ import {
   PEELER_CARTOON_PORTRAIT_MODEL_ID,
   REVEAL_CLIP_HEARTBEAT_INTERVAL_MS,
   REVEAL_PODIUM_CLIP_MODEL_ID,
+  VERBATIM_LINE_MODEL_ID,
   buildGoogleWeatherLookupUrls,
   buildLocationBriefingPrompt,
   buildOpeningClipPrompts,
@@ -1117,7 +1118,7 @@ export async function runRevealScriptGenerationJob(params: {
 
     // Adult Robo-Prawn lines skip the script writer and are saved as written.
     const verbatimLines = getVerbatimRevealLines(plan, onlyBeatKeys)
-    if (verbatimLines.size > 0) await saveLines(verbatimLines, 'verbatim')
+    if (verbatimLines.size > 0) await saveLines(verbatimLines, VERBATIM_LINE_MODEL_ID)
 
     if (prompt.beatKeys.length === 0) {
       await supabase

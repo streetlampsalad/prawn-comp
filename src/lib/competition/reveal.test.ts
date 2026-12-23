@@ -34,6 +34,7 @@ import {
   REVEAL_CLIP_STUCK_THRESHOLD_MS,
   maskPrawnLabelsInComment,
   mayRevealSwear,
+  VERBATIM_LINE_MODEL_ID,
   getVerbatimRevealLines,
   parseRevealScriptResponse,
   resolveRevealClipResumeInteractionId,
@@ -1565,6 +1566,7 @@ describe('buildRevealPlan (Issue #58)', () => {
         plan.flatBeats.map((beat) => ({
           beat_key: beat.beatKey,
           source_fingerprint: isCurrent ? beat.sourceFingerprint : 'old',
+          model_id: 'gemini-test',
         }))
       const adult = buildPlan('adult')
       const family = buildPlan('family')
@@ -1596,6 +1598,16 @@ describe('buildRevealPlan (Issue #58)', () => {
           revealLines: saved(family, false),
         })
       ).toBe(false)
+      // The Host kept an edited Adult line, which gives it the current fingerprint.
+      expect(
+        mayRevealSwear({
+          ...familyActive,
+          hasAdultVerdict: true,
+          revealLines: saved(family, true).map((line, i) =>
+            i === 1 ? { ...line, model_id: VERBATIM_LINE_MODEL_ID } : line
+          ),
+        })
+      ).toBe(true)
     })
 
     it('still sends a Family verdict to the script writer', () => {

@@ -1055,6 +1055,7 @@ export async function regenerateStaleRevealPartsAction(params: {
         text: keepHostEdit ? existing!.text : beat.defaultText,
         edited_by_host: keepHostEdit,
         source_fingerprint: beat.sourceFingerprint,
+        model_id: keepHostEdit ? existing!.model_id : null,
         audio_status: keepHostEdit ? existing!.audio_status : 'pending',
         audio_error: keepHostEdit ? existing!.audio_error : null,
         updated_at: nowIso,
