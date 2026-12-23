@@ -448,10 +448,10 @@ export function maskPrawnLabelsInComment(
       if (isPlainEnglish(match)) return match
       if (/^(?:the\s+)?peeler/i.test(match)) {
         if (!/[A-Z0-9]$/.test(match)) return match
-        // "Worst peeler I have ever seen" is the pronoun. "I" and "A" are only letters after a
-        // small "peeler" when nothing follows them in the phrase.
+        // "Worst peeler I have ever seen" is the pronoun. After a small "peeler", "I" is only a
+        // letter when nothing follows it in the phrase.
         const endsPhrase = /^\s*(?:[.,!?;:)&]|and\b|or\b|$)/.test(whole.slice(offset + match.length))
-        if (/[\s#][AI]$/.test(match) && !match.includes('Peeler') && !endsPhrase) return match
+        if (/[\s#]I$/.test(match) && !match.includes('Peeler') && !endsPhrase) return match
       }
       return `${replacement}'s peeler`
     }

@@ -1535,12 +1535,15 @@ describe('buildRevealPlan (Issue #58)', () => {
     for (const plainEnglish of [
       'Worst peeler I have ever seen.',
       "Easily the worst peeler I've met.",
-      'Best peeler A family could ask for.',
     ]) {
       expect(mask(plainEnglish)).toBe(plainEnglish)
     }
     expect(mask('Sack peeler I. Then Peeler I again, and peeler A, too.')).toBe(
       "Sack this prawn's peeler. Then this prawn's peeler again, and this prawn's peeler, too."
+    )
+    // A capital "A" mid-sentence is a letter, not the article.
+    expect(mask('Shame on peeler A for that vein. I reckon peeler A was in a rush.')).toBe(
+      "Shame on this prawn's peeler for that vein. I reckon this prawn's peeler was in a rush."
     )
   })
 
