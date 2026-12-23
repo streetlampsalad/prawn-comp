@@ -1506,9 +1506,28 @@ describe('buildRevealPlan (Issue #58)', () => {
     expect(mask('A glossy C-curl. C is the best, and Prawn C has a neat C-shape.')).toBe(
       'A glossy C-curl. this prawn is the best, and this prawn has a neat C-shape.'
     )
-    expect(maskPrawnLabelsInComment("Prawn C wins, C's tail rules", labels, 'one prawn')).toBe(
-      "one prawn wins, one prawn's tail rules"
+    expect(
+      maskPrawnLabelsInComment("Prawn C wins, C's tail rules", labels, { replacement: 'one prawn' })
+    ).toBe("one prawn wins, one prawn's tail rules")
+  })
+
+  it('reads a small "a" as English when Robo-Prawn wrote it, but not when a Judge did', () => {
+    const labels = ['A', 'B', 'I']
+    const maskAi = (text: string) =>
+      maskPrawnLabelsInComment(text, labels, { replacement: 'one prawn', aiWritten: true })
+    for (const plainEnglish of [
+      'Sue gave each prawn a 9, the soft sod.',
+      'Not one prawn a chef would serve.',
+      'Who gave that prawn a haircut?',
+      'It is the only prawn i would eat.',
+      'Get that prawn a peeler with thumbs.',
+    ]) {
+      expect(maskAi(plainEnglish)).toBe(plainEnglish)
+    }
+    expect(maskAi("Prawn A won. The Prawn A peeler cried, and prawn b's tail fell off.")).toBe(
+      "one prawn won. one prawn's peeler cried, and one prawn's tail fell off."
     )
+    expect(maskPrawnLabelsInComment('prawn a was robbed', labels)).toBe('this prawn was robbed')
   })
 
   describe('Adult Robo-Prawn (SPEC-v13)', () => {

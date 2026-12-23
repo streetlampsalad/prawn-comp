@@ -410,12 +410,19 @@ function escapeRegExp(str: string): string {
  * "this prawn" / "this prawn's" so pre-unmask beats never spoil the letter. Peelers know
  * their own letter, so "Peeler C" and "the Prawn C peeler" are masked too. Past years'
  * Reference Prawns ("2020-C") are not spoilers and stay.
+ *
+ * Judges may type "prawn a" for Prawn A. Robo-Prawn always writes letters as capitals, so with
+ * `aiWritten` a small "a" or "i" is left as English: "gave each prawn a 9".
  */
 export function maskPrawnLabelsInComment(
   comment: string,
   labels: readonly string[],
-  replacement = 'this prawn'
+  {
+    replacement = 'this prawn',
+    aiWritten = false,
+  }: { replacement?: string; aiWritten?: boolean } = {}
 ): string {
+  const isPlainEnglish = (match: string) => aiWritten && /\s[ai](?:\s+peeler)?$/.test(match)
   const cleanLabels = Array.from(
     new Set(
       labels
@@ -438,7 +445,7 @@ export function maskPrawnLabelsInComment(
     // "peeler a" is far more often "a peeler a week late" than a letter, so the letter
     // itself has to be a capital.
     (match) =>
-      /^(?:the\s+)?peeler/i.test(match) && !/[A-Z0-9]$/.test(match)
+      isPlainEnglish(match) || (/^(?:the\s+)?peeler/i.test(match) && !/[A-Z0-9]$/.test(match))
         ? match
         : `${replacement}'s peeler`
   )
@@ -458,9 +465,10 @@ export function maskPrawnLabelsInComment(
     `\\b(?:the\\s+)?prawn\\s*#?\\s*(?:${allLabelAlternation})(['’]s)?\\b`,
     'gi'
   )
-  result = result.replace(prawnPrefixedRegex, (_match, possessive) =>
-    possessive ? `${replacement}'s` : replacement
-  )
+  result = result.replace(prawnPrefixedRegex, (match, possessive) => {
+    if (isPlainEnglish(match)) return match
+    return possessive ? `${replacement}'s` : replacement
+  })
 
   // 2. Possessive standalone label: "C's", "A's"
   const possessiveLabelRegex = new RegExp(
@@ -734,7 +742,8 @@ export function buildRevealPlan(params: {
         ?.comment?.trim() ?? ''
     const aiCommentText = maskPrawnLabelsInComment(
       rawAiCommentText,
-      allPrawnLabels
+      allPrawnLabels,
+      { aiWritten: true }
     )
 
     const placePrefix = `place-${row.place}`
@@ -961,7 +970,7 @@ export function buildRevealPlan(params: {
             ? maskPrawnLabelsInComment(
                 params.activeAiVerdict.overall_commentary,
                 allPrawnLabels,
-                'one prawn'
+                { replacement: 'one prawn', aiWritten: true }
               )
             : null,
           countedInResults: params.competition.aiJudgeCountInResults,
