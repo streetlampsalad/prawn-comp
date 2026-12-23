@@ -71,10 +71,11 @@ export function removePeelerNames(
   return [...targets]
     .sort((a, b) => b.length - a.length)
     .reduce((result, target) => {
-      const pattern = new RegExp(
-        `(?<![\\p{L}\\p{N}])${escapeRegExp(target).replace(/ /g, '\\s+')}(?![\\p{L}\\p{N}])`,
-        'giu'
-      )
+      // Phones type a curly apostrophe where the Peelers list may hold a straight one.
+      const source = escapeRegExp(target)
+        .replace(/ /g, '\\s+')
+        .replace(/['‘’]/g, "['‘’]")
+      const pattern = new RegExp(`(?<![\\p{L}\\p{N}])${source}(?![\\p{L}\\p{N}])`, 'giu')
       const isWord = WORD_NAMES.has(target.toLowerCase())
       return result.replace(pattern, (match) =>
         isWord && match === match.toLowerCase() ? match : 'a peeler'
