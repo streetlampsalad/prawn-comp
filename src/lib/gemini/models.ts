@@ -6,8 +6,8 @@
  * `judgeDefault`.
  */
 export const GEMINI_MODELS = {
-  /** AI Judge model pre-selected in the picker when nothing was used before (backtest in ADR 0007). */
-  judgeDefault: 'gemini-helium',
+  /** AI Judge model pre-selected in the picker when nothing was used before (backtest in ADR 0011). */
+  judgeDefault: 'gemini-4-neon',
   /** Reveal announcer script. Lite is as good here and several times cheaper (ADR 0007). */
   revealScript: 'gemini-3.5-flash-lite',
   /**
@@ -24,6 +24,38 @@ export const GEMINI_MODELS = {
   /** AI-generated Welcome Banners (ADR 0008). */
   welcomeBanner: 'gemini-nano-banana-3',
 } as const
+
+/**
+ * How the AI Judge asks its model to look and think (ADR 0011). Photos already default to
+ * high detail; videos default to 70 tokens a frame, and `high` raises that to 280.
+ * `scripts/backtest-ai-judge.mjs` uses the same values as its defaults.
+ */
+export const JUDGE_REQUEST_SETTINGS = {
+  thinkingLevel: 'high',
+  videoResolution: 'high',
+} as const
+
+/** Gemini 2.x takes neither setting, and the picker can still list it, so it keeps its defaults. */
+function takesJudgeSettings(modelId: string): boolean {
+  return !/^gemini-2(?:\.|-|$)/i.test(normalizeModelId(modelId))
+}
+
+/** The extra fields for each video in an AI Verdict. */
+export function buildJudgeVideoSettings(
+  modelId: string
+): { resolution?: typeof JUDGE_REQUEST_SETTINGS.videoResolution } {
+  return takesJudgeSettings(modelId)
+    ? { resolution: JUDGE_REQUEST_SETTINGS.videoResolution }
+    : {}
+}
+
+/** The `generation_config` for an AI Verdict. */
+export function buildJudgeGenerationConfig(
+  modelId: string
+): { thinking_level: typeof JUDGE_REQUEST_SETTINGS.thinkingLevel } | undefined {
+  if (!takesJudgeSettings(modelId)) return undefined
+  return { thinking_level: JUDGE_REQUEST_SETTINGS.thinkingLevel }
+}
 
 /** Strips the `models/` prefix the Gemini API adds and surrounding whitespace. */
 export function normalizeModelId(modelId: string | null | undefined): string {

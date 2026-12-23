@@ -40,6 +40,11 @@ export interface InteractionRetryParams<I extends InteractionLike> {
   startedAt?: number
   /** Defaults to `status === 'completed'`. Return false for a completed but unusable result. */
   isCompleted?: (interaction: I) => boolean
+  /**
+   * Keep polling the same interaction when a poll fails with a passing error. Use it for
+   * background interactions, which carry on (and are billed) whether or not we can see them.
+   */
+  keepPollingOnPassingError?: boolean
   /** Called after every poll (for example to bump a heartbeat). */
   onPoll?: (interaction: I) => Promise<void> | void
   /** Called before the backoff wait of a retry (for example to clear a stored interaction id). */
@@ -51,6 +56,15 @@ export interface InteractionRetryParams<I extends InteractionLike> {
 }
 
 const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
+
+/**
+ * True when failing to read an interaction says nothing about the interaction itself: Gemini
+ * is busy, we asked too often, or the connection dropped. A bad key or an unknown id is final.
+ */
+export function isPassingPollError(err: unknown): boolean {
+  const { category } = classifyGeminiError(err)
+  return category !== 'auth' && category !== 'model_rejected'
+}
 
 function isStillRunning(interaction: InteractionLike): boolean {
   return interaction.status === 'in_progress' || interaction.status === 'queued'
@@ -78,6 +92,7 @@ export async function runInteractionWithRetry<I extends InteractionLike>(
     onPoll,
     onRetry,
     maxAttempts,
+    keepPollingOnPassingError = false,
     now = Date.now,
     sleep = defaultSleep,
   } = params
@@ -113,7 +128,12 @@ export async function runInteractionWithRetry<I extends InteractionLike>(
         now() - startedAt < budgetMs
       ) {
         await sleep(pollIntervalMs)
-        interaction = await poll(interaction.id)
+        try {
+          interaction = await poll(interaction.id)
+        } catch (pollErr) {
+          if (keepPollingOnPassingError && isPassingPollError(pollErr)) continue
+          throw pollErr
+        }
         await onPoll?.(interaction)
       }
     } catch (attemptErr) {

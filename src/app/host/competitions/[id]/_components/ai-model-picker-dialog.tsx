@@ -1,6 +1,7 @@
 'use client'
 
 import { PendingButton } from '@/components/pending-button'
+import { GEMINI_MODELS } from '@/lib/gemini/models'
 import { startJudgingAction } from '@/app/host/actions/judging'
 import { startAiVerdictAction, saveAiJudgeModelSelectionAction } from '@/app/host/actions/ai-judge'
 import { useHostCompetition } from './host-competition-context'
@@ -22,6 +23,8 @@ export function AiModelPickerDialog() {
     isActionPending,
     runAction,
   } = useHostCompetition()
+  // A Competition keeps its saved model, so a newer recommendation has to be pointed out.
+  const recommendedModel = aiModels.find((m) => m.id === GEMINI_MODELS.judgeDefault)
   return (
     <>
       {/* AI Judge Live Gemini Model Picker Dialog (Issue #33) */}
@@ -105,6 +108,22 @@ export function AiModelPickerDialog() {
             }}
             className="mt-4 space-y-4"
           >
+            {recommendedModel && selectedAiModelId !== recommendedModel.id ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
+                <p>
+                  <strong>{recommendedModel.displayName}</strong> agreed best
+                  with your past results.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setSelectedAiModelId(recommendedModel.id)}
+                  className="rounded-lg border border-emerald-300 bg-white px-3 py-1.5 font-semibold text-emerald-900 hover:bg-emerald-100"
+                >
+                  Use recommended
+                </button>
+              </div>
+            ) : null}
+
             <div className="max-h-80 space-y-2 overflow-y-auto pr-1">
               {aiModels.map((model) => {
                 const isSelected = selectedAiModelId === model.id
@@ -128,8 +147,13 @@ export function AiModelPickerDialog() {
                     />
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-bold text-slate-900">
+                        <span className="flex flex-wrap items-center gap-2 font-bold text-slate-900">
                           {model.displayName}
+                          {model.id === recommendedModel?.id ? (
+                            <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-900">
+                              Recommended
+                            </span>
+                          ) : null}
                         </span>
                         <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
                           {model.contextSizeLabel}

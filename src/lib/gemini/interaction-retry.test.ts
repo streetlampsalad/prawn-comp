@@ -171,6 +171,47 @@ describe('runInteractionWithRetry', () => {
     expect(polls).toBe(4) // polls at t=1,2,3,4 s; the 4 s poll lands past the 3.5 s budget
   })
 
+  it('keeps polling the same background interaction through passing errors', async () => {
+    const h = harness()
+    const polls = [
+      () => Promise.reject(busyError()),
+      () => Promise.reject(new Error('fetch failed')),
+      () => Promise.resolve({ id: 'i1', status: 'completed' }),
+    ]
+    let starts = 0
+    const result = await runInteractionWithRetry({
+      ...h.base,
+      keepPollingOnPassingError: true,
+      startAttempt: async () => ({ id: `i${++starts}`, status: 'in_progress' }),
+      poll: () => polls.shift()!(),
+    })
+    expect(result).toMatchObject({ kind: 'completed', attempts: 1 })
+    expect(starts).toBe(1)
+  })
+
+  it('hands a background interaction over as running when polls fail until the budget ends', async () => {
+    const h = harness(3_000)
+    const result = await runInteractionWithRetry({
+      ...h.base,
+      keepPollingOnPassingError: true,
+      startAttempt: async () => ({ id: 'i1', status: 'in_progress' }),
+      poll: () => Promise.reject(busyError()),
+    })
+    expect(result).toMatchObject({ kind: 'running', interaction: { id: 'i1' } })
+  })
+
+  it('still gives up at once when a poll fails for good', async () => {
+    const h = harness()
+    await expect(
+      runInteractionWithRetry({
+        ...h.base,
+        keepPollingOnPassingError: true,
+        startAttempt: async () => ({ id: 'i1', status: 'in_progress' }),
+        poll: () => Promise.reject(authError()),
+      })
+    ).rejects.toThrow('Bad key.')
+  })
+
   it('honours maxAttempts and a custom completion check', async () => {
     const h = harness()
     let attempts = 0

@@ -62,7 +62,7 @@ function loadEnvFileIfPresent(envPath) {
   }
 }
 
-function resolveFfmpegBinary(customPath) {
+export function resolveFfmpegBinary(customPath) {
   if (customPath) return customPath
   const winCandidate =
     'C:\\Program Files\\ImageMagick-7.1.0-Q16-HDRI\\ffmpeg.exe'

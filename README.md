@@ -112,10 +112,10 @@ Requires `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in `.env.loc
 
 ## AI Judge backtest script
 
-To replay the 2020–2025 competitions locally against `gemini-helium` (comparing the uncalibrated `old` prompt vs the calibrated `new` prompt with leave-one-year-out Reference Prawns) without writing anything to Supabase:
+To replay the 2020–2025 competitions locally against `gemini-4-neon` (comparing the uncalibrated `old` prompt vs the calibrated `new` prompt with leave-one-year-out Reference Prawns) without writing anything to Supabase:
 
 ```bash
-node scripts/backtest-ai-judge.mjs --mode both --model gemini-helium
+node scripts/backtest-ai-judge.mjs --mode both --model gemini-4-neon
 ```
 
 The report is printed to the console and saved to `.scratch/backtest-report.md`.
