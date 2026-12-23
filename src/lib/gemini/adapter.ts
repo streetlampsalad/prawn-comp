@@ -108,6 +108,8 @@ export function hasGeminiApiKey(): boolean {
   return Boolean(key && key !== 'your_gemini_api_key_here')
 }
 
+const LIST_MODELS_TIMEOUT_MS = 15_000
+
 const NO_GEMINI_KEY =
   'No Gemini API key is configured. Add GEMINI_API_KEY to .env.local or Vercel Environment Variables.'
 
@@ -206,9 +208,11 @@ async function listGeminiJudgeModels(): Promise<{
     return { models: [], error: NO_GEMINI_KEY }
   }
 
+  // The picker waits for both providers, so a Gemini that never answers must not hide Claude.
+  const signal = AbortSignal.timeout(LIST_MODELS_TIMEOUT_MS)
   try {
     const ai = getGeminiClient()
-    const pager = await ai.models.list({ config: { pageSize: 100 } })
+    const pager = await ai.models.list({ config: { pageSize: 100, abortSignal: signal } })
     const rawModels: RawGeminiModel[] = []
     for await (const model of pager) {
       rawModels.push({
@@ -229,9 +233,10 @@ async function listGeminiJudgeModels(): Promise<{
     }
     return { models }
   } catch (err) {
+    const reason = signal.aborted ? 'It did not answer in time.' : formatGeminiErrorPlainly(err)
     return {
       models: [],
-      error: `Gemini is unavailable: ${formatGeminiErrorPlainly(err)}`,
+      error: `Gemini is unavailable: ${reason}`,
     }
   }
 }

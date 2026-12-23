@@ -25,7 +25,9 @@ function getClaudeClient(): Anthropic {
 
 export async function listClaudeJudgeModels(): Promise<JudgeCapableModel[]> {
   const models: Anthropic.ModelInfo[] = []
-  for await (const model of getClaudeClient().models.list({ limit: 100 }, { timeout: 15_000 })) {
+  // One try and a deadline, so a Claude that never answers doesn't hide Gemini's models for long.
+  const options = { timeout: 15_000, maxRetries: 0 }
+  for await (const model of getClaudeClient().models.list({ limit: 100 }, options)) {
     models.push(model)
   }
   return selectClaudeJudgeModels(models)
