@@ -444,10 +444,17 @@ export function maskPrawnLabelsInComment(
     ),
     // "peeler a" is far more often "a peeler a week late" than a letter, so the letter
     // itself has to be a capital.
-    (match) =>
-      isPlainEnglish(match) || (/^(?:the\s+)?peeler/i.test(match) && !/[A-Z0-9]$/.test(match))
-        ? match
-        : `${replacement}'s peeler`
+    (match, offset: number, whole: string) => {
+      if (isPlainEnglish(match)) return match
+      if (/^(?:the\s+)?peeler/i.test(match)) {
+        if (!/[A-Z0-9]$/.test(match)) return match
+        // "Worst peeler I have ever seen" is the pronoun. "I" and "A" are only letters after a
+        // small "peeler" when nothing follows them in the phrase.
+        const endsPhrase = /^\s*(?:[.,!?;:)&]|and\b|or\b|$)/.test(whole.slice(offset + match.length))
+        if (/[\s#][AI]$/.test(match) && !match.includes('Peeler') && !endsPhrase) return match
+      }
+      return `${replacement}'s peeler`
+    }
   )
 
   // 1a. "Prawns A and B". "Prawns a week old" is plain English, so after the plural the letter
