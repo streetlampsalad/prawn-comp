@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
+  countJudgesSubmittedSince,
+  normalizeAiJudgeTone,
+  summarizeJudgeProgress,
   buildDefaultWhatsAppMessage,
   buildWhatsAppInviteUrl,
   formatCompetitionDisplayName,
@@ -1664,5 +1667,38 @@ describe('Competition Moments validation, storage path, and ordering (Issue #74)
       { id: 'm3', sort_order: 1 },
       { id: 'm2', sort_order: 2 },
     ])
+  })
+})
+
+describe('Judge progress for the AI Judge (SPEC-v13)', () => {
+  const judge = (id: string, submitted_at: string | null, excluded = false) => ({
+    id,
+    name: id,
+    submitted_at,
+    excluded,
+  })
+  const judges = [
+    judge('early', '2026-12-25T01:00:00Z'),
+    judge('late', '2026-12-25T03:00:00Z'),
+    judge('slow', null),
+    judge('out', '2026-12-25T03:00:00Z', true),
+  ]
+
+  it('splits the counted Judges into submitted and waiting', () => {
+    const progress = summarizeJudgeProgress(judges)
+    expect(progress.submitted.map((j) => j.id)).toEqual(['early', 'late'])
+    expect(progress.waiting.map((j) => j.id)).toEqual(['slow'])
+    expect(progress.total).toBe(3)
+  })
+
+  it('counts only Judges who submitted after the verdict started', () => {
+    expect(countJudgesSubmittedSince(judges, '2026-12-25T02:00:00Z')).toBe(1)
+    expect(countJudgesSubmittedSince(judges, '2026-12-25T04:00:00Z')).toBe(0)
+  })
+
+  it('treats any unknown tone as Family', () => {
+    expect(normalizeAiJudgeTone('adult')).toBe('adult')
+    expect(normalizeAiJudgeTone('ADULT')).toBe('family')
+    expect(normalizeAiJudgeTone(null)).toBe('family')
   })
 })

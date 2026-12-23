@@ -1,4 +1,5 @@
 import type {
+  AiJudgeTone,
   AiVerdictStatus,
   CompetitionMomentMediaKind,
   CompetitionStage,
@@ -20,10 +21,10 @@ import type { Database as GeneratedDatabase } from './database.types'
  * generated file is never hand-edited). Insert / Update keep the generated `string`.
  */
 interface RowOverrides {
-  competitions: { stage: CompetitionStage }
+  competitions: { stage: CompetitionStage; ai_judge_tone: AiJudgeTone }
   peelers: { cartoon_status: PeelerCartoonStatus }
   prawn_media: { kind: PrawnMedia['kind'] }
-  ai_verdicts: { status: AiVerdictStatus }
+  ai_verdicts: { status: AiVerdictStatus; tone: AiJudgeTone }
   competition_moments: { media_kind: CompetitionMomentMediaKind | null }
   reveals: { status: RevealStatus; briefing_status: RevealBriefingStatus }
   reveal_lines: { audio_status: RevealAudioStatus }

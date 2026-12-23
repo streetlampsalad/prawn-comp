@@ -266,8 +266,8 @@ export async function startJudgingAction(formData: FormData) {
     return { ok: false, error: error.message }
   }
 
-  // Issue #34: If AI Judge is enabled, automatically start an AI Verdict when Judging starts
-  if (comp.ai_judge_enabled) {
+  // SPEC-v13: the Host chooses whether Robo-Prawn judges blind now or waits for the Judges.
+  if (comp.ai_judge_enabled && formData.get('ai_timing') === 'now') {
     const { hasGeminiApiKey, startVerdict, runVerdictGenerationJob } =
       await import('@/lib/gemini/adapter')
     if (hasGeminiApiKey()) {
@@ -276,9 +276,10 @@ export async function startJudgingAction(formData: FormData) {
         supabase,
         competitionId,
         modelId: modelToRun,
+        includeJudges: false,
       })
-      if (verdictStart.ok && verdictStart.verdictId) {
-        const verdictId = verdictStart.verdictId
+      if (verdictStart.ok) {
+        const { verdictId, tone, judgeContextText } = verdictStart
         after(async () => {
           const bgSupabase = await createClient()
           await runVerdictGenerationJob({
@@ -286,6 +287,8 @@ export async function startJudgingAction(formData: FormData) {
             verdictId,
             competitionId,
             modelId: modelToRun,
+            tone,
+            judgeContextText,
           })
         })
       }

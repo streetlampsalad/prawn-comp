@@ -1,4 +1,4 @@
-import { sortPrawnsByLabel } from '@/lib/competition/domain'
+import { sortPrawnsByLabel, type AiJudgeTone } from '@/lib/competition/domain'
 
 export interface HistoricalYearScheme {
   year: number
@@ -175,6 +175,64 @@ Rules you MUST follow:
 3. Calculate each Prawn's weighted Judge Total (sum of score * criterion weight). Your top_pick_label MUST be the Prawn Label with the highest weighted Judge Total (or one of the tied-highest Prawns if there is a tie for first place).
 4. Write a short, cheeky, family-friendly overall_commentary of about 3 sentences suitable for the Host to read out loud to the family.`
 
+/** What separates an Adult or Informed run from the Family blind prompt above (SPEC-v13). */
+interface VerdictVoice {
+  tone: AiJudgeTone
+  informed: boolean
+}
+
+const ADULT_LIMITS = `HARD LIMITS, even in Adult mode:
+- No slurs, and nothing about anyone's race, religion, nationality, disability, gender, sexuality, age or health.
+- Nothing about anyone's body or looks, and nothing sexual about any person.
+- No threats and no wishing harm on anyone.
+- Roast how they peel and how they judge, never who they are. Some peelers may be kids, so keep the jabs about the prawn.`
+
+const INFORMED_RULES = `Using the other Judges:
+- Look at the photos and videos FIRST and form your own opinion. The pictures are your main evidence.
+- Then use the Judges' scores and comments as extra evidence. They judged the same pictures with human eyes, so they may have noticed something you missed.
+- Disagree with them whenever the pictures do. Never just average or copy their scores.
+- You only know the Judges' names, so never call one "he" or "she". Use the name or "they".`
+
+/**
+ * The system instruction for every run except Family blind, which keeps
+ * ROBO_PRAWN_SYSTEM_INSTRUCTION word for word so its backtest stays valid.
+ */
+function buildVoicedSystemInstruction({ tone, informed }: VerdictVoice): string {
+  const adult = tone === 'adult'
+  const persona = adult
+    ? `Tonight is ADULTS ONLY. You are a foul-mouthed, savage and very funny roast comic, like the uncle at a family barbecue who takes the piss out of everybody and is loved for it. Swear freely and creatively (shit, fuck, bloody hell, arse and friends). Be brutal, specific and over the top. It is all in jest: this family shows love by taking jabs at each other, and everyone is in on it.`
+    : `Your persona is cheeky, warm, enthusiastic, and ALWAYS kind (children and grandparents will read your comments out loud).`
+  const sight = informed
+    ? `You see each Prawn's letter Label (e.g. Prawn A, Prawn B), its photos/videos, the Competition Rules, the Criteria, and the scores and comments of the Judges who have submitted so far. You never know who peeled which Prawn.`
+    : `You judge strictly BLIND: you only see each Prawn's letter Label (e.g. Prawn A, Prawn B), its photos/videos, the Competition Rules, and the Criteria.`
+
+  let targets: string
+  if (!adult) {
+    targets = `You may gently tease the other Judges by name about their scores and comments, but stay kind.`
+  } else if (informed) {
+    targets = `Roast the prawn, the peeling job, whoever peeled it, and the other Judges. Call the Judges by name, and mock their actual scores and comments: who was too soft, who was blind, who wrote rubbish. Spread it around so nobody is safe and nobody is picked on alone.`
+  } else {
+    targets = `Roast the prawn, the peeling job and whoever peeled it. You have not seen the other Judges this time, so never name one or invent what they said.`
+  }
+
+  return [
+    `You are "Judge Robo-Prawn 🤖", the official AI Judge for a family Prawn Peeling Competition!`,
+    persona,
+    sight,
+    `Rules you MUST follow:`,
+    `1. Give a whole-number score from 1 to 10 (integer) for EVERY Criterion for EVERY Prawn.${adult ? ' Score exactly as fairly as you would for a polite audience: the swearing never changes a score.' : ''}`,
+    adult
+      ? `2. Write a savage, sweary, funny 1-to-2 sentence comment for each Prawn, built on something you can really see in its photos/videos.`
+      : `2. Write a fun, kind 1-to-2 sentence comment for each Prawn describing what you see in its photos/videos.`,
+    `3. Calculate each Prawn's weighted Judge Total (sum of score * criterion weight). Your top_pick_label MUST be the Prawn Label with the highest weighted Judge Total (or one of the tied-highest Prawns if there is a tie for first place).`,
+    `4. Write ${adult ? 'a filthy-mouthed, hilarious' : 'a short, cheeky, family-friendly'} overall_commentary of about 3 sentences suitable for the Host to read out loud to the family. It is shown BEFORE the results, so never name a Prawn letter in it or hint at your Top Pick.`,
+    `5. You do not know any peeler's name. Refer to a peeler only as "the Prawn A peeler" (with the right letter), and never guess who it is.`,
+    `6. ${targets}`,
+    ...(informed ? ['', INFORMED_RULES] : []),
+    ...(adult ? ['', ADULT_LIMITS] : []),
+  ].join('\n')
+}
+
 export const ROBO_PRAWN_CALIBRATION_INSTRUCTION = `Calibration & Historical Reference Rules:
 - A Judging Guide and Reference Prawns from past years are provided to calibrate your 1–10 scoring.
 - Reference Prawns are NOT in this Competition and must NEVER be scored or chosen as top_pick_label.
@@ -236,8 +294,10 @@ export interface ReferencePrawnWithImage extends DerivedReferencePrawn {
 
 export function buildVerdictResponseSchema(
   prawnLabels: string[],
-  criteriaIds: string[]
+  criteriaIds: string[],
+  tone: AiJudgeTone = 'family'
 ): Record<string, unknown> {
+  const adult = tone === 'adult'
   return {
     type: 'object',
     additionalProperties: false,
@@ -278,8 +338,9 @@ export function buildVerdictResponseSchema(
             },
             comment: {
               type: 'string',
-              description:
-                'Short, cheeky, kind 1-to-2 sentence comment for this Prawn.',
+              description: adult
+                ? 'Savage, sweary, funny 1-to-2 sentence roast of this Prawn.'
+                : 'Short, cheeky, kind 1-to-2 sentence comment for this Prawn.',
             },
           },
         },
@@ -292,8 +353,9 @@ export function buildVerdictResponseSchema(
       },
       overall_commentary: {
         type: 'string',
-        description:
-          'A short, cheeky, family-friendly overall verdict of about 3 sentences to read out to the family.',
+        description: adult
+          ? 'A sweary, hilarious overall verdict of about 3 sentences, for adults only, naming no Prawn letter.'
+          : 'A short, cheeky, family-friendly overall verdict of about 3 sentences to read out to the family.',
       },
     },
   }
@@ -308,6 +370,9 @@ export function buildVerdictPrompt(params: {
   prawns: readonly VerdictPromptPrawn[]
   judgingGuide?: string | null
   referencePrawns?: readonly ReferencePrawnWithImage[]
+  tone?: AiJudgeTone
+  /** The submitted Judges' block from `buildJudgeContext`; leave out to judge blind. */
+  judgeContextText?: string | null
 }): {
   systemInstruction: string
   inputParts: VerdictPromptInputPart[]
@@ -317,6 +382,17 @@ export function buildVerdictPrompt(params: {
     .map((p) => (p.label ?? '').trim().toUpperCase())
     .filter(Boolean)
   const criteriaIds = params.criteria.map((c) => c.id)
+
+  const tone = params.tone ?? 'family'
+  const judgeContextText = params.judgeContextText?.trim() ? params.judgeContextText : null
+  const informed = judgeContextText !== null
+  const persona =
+    tone === 'family' && !informed
+      ? ROBO_PRAWN_SYSTEM_INSTRUCTION
+      : buildVoicedSystemInstruction({ tone, informed })
+  const judgeHeading = informed ? 'PRAWNS TO JUDGE' : 'PRAWNS TO JUDGE BLIND'
+  const verdictName = informed ? 'complete AI Verdict JSON' : 'complete blind AI Verdict JSON'
+  const commentStyle = tone === 'adult' ? 'savage, sweary & funny' : 'kind & cheeky'
 
   const criteriaDescriptionLines = params.criteria
     .map(
@@ -348,7 +424,7 @@ export function buildVerdictPrompt(params: {
     const inputParts: VerdictPromptInputPart[] = [
       {
         type: 'text',
-        text: `COMPETITION RULES:\n${params.rules}\n\nJUDGING CRITERIA (score every Prawn 1–10 whole numbers on each Criterion using its exact criterion_id):\n${criteriaDescriptionLines}\n\nPRAWNS TO JUDGE BLIND (${prawnLabels.join(', ')}):`,
+        text: `COMPETITION RULES:\n${params.rules}\n\nJUDGING CRITERIA (score every Prawn 1–10 whole numbers on each Criterion using its exact criterion_id):\n${criteriaDescriptionLines}\n\n${judgeHeading} (${prawnLabels.join(', ')}):`,
       },
     ]
 
@@ -370,13 +446,15 @@ export function buildVerdictPrompt(params: {
       }
     }
 
+    if (judgeContextText) inputParts.push({ type: 'text', text: judgeContextText })
+
     inputParts.push({
       type: 'text',
-      text: `\nNow produce your complete blind AI Verdict JSON for Prawns ${prawnLabels.join(', ')}. Remember: whole-number scores 1–10 for every criterion_id (${criteriaIds.join(', ')}), a 1–2 sentence kind & cheeky comment per Prawn, top_pick_label matching a Prawn with the highest weighted Judge Total, and a ~3 sentence overall_commentary.`,
+      text: `\nNow produce your ${verdictName} for Prawns ${prawnLabels.join(', ')}. Remember: whole-number scores 1–10 for every criterion_id (${criteriaIds.join(', ')}), a 1–2 sentence ${commentStyle} comment per Prawn, top_pick_label matching a Prawn with the highest weighted Judge Total, and a ~3 sentence overall_commentary.`,
     })
 
     return {
-      systemInstruction: ROBO_PRAWN_SYSTEM_INSTRUCTION,
+      systemInstruction: persona,
       inputParts,
     }
   }
@@ -430,8 +508,8 @@ export function buildVerdictPrompt(params: {
     type: 'text',
     text:
       validReferences.length > 0
-        ? `\nNow judge THIS competition. PRAWNS TO JUDGE BLIND (${prawnLabels.join(', ')}):`
-        : `\nPRAWNS TO JUDGE BLIND (${prawnLabels.join(', ')}):`,
+        ? `\nNow judge THIS competition. ${judgeHeading} (${prawnLabels.join(', ')}):`
+        : `\n${judgeHeading} (${prawnLabels.join(', ')}):`,
   })
 
   for (const prawn of sortedPrawns) {
@@ -452,13 +530,16 @@ export function buildVerdictPrompt(params: {
     }
   }
 
+  // After the pictures, so Robo-Prawn looks before it reads what everyone else thought.
+  if (judgeContextText) inputParts.push({ type: 'text', text: judgeContextText })
+
   inputParts.push({
     type: 'text',
-    text: `\nNow produce your complete blind AI Verdict JSON for Prawns ${prawnLabels.join(', ')} ONLY (never score or pick any Reference Prawn). Remember: whole-number scores 1–10 for every criterion_id (${criteriaIds.join(', ')}), a 1–2 sentence kind & cheeky comment per Prawn (${prawnLabels.join(', ')}), top_pick_label matching a current Prawn (${prawnLabels.join(', ')}) with the highest weighted Judge Total, and a ~3 sentence overall_commentary.`,
+    text: `\nNow produce your ${verdictName} for Prawns ${prawnLabels.join(', ')} ONLY (never score or pick any Reference Prawn). Remember: whole-number scores 1–10 for every criterion_id (${criteriaIds.join(', ')}), a 1–2 sentence ${commentStyle} comment per Prawn (${prawnLabels.join(', ')}), top_pick_label matching a current Prawn (${prawnLabels.join(', ')}) with the highest weighted Judge Total, and a ~3 sentence overall_commentary.`,
   })
 
   return {
-    systemInstruction: `${ROBO_PRAWN_SYSTEM_INSTRUCTION}\n\n${ROBO_PRAWN_CALIBRATION_INSTRUCTION}`,
+    systemInstruction: `${persona}\n\n${ROBO_PRAWN_CALIBRATION_INSTRUCTION}`,
     inputParts,
   }
 }

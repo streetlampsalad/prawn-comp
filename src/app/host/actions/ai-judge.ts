@@ -3,7 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { after } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
-import { canActivateAiVerdict, type CompetitionStage, type AiVerdictStatus } from '@/lib/competition/domain'
+import { canActivateAiVerdict, normalizeAiJudgeTone, type CompetitionStage, type AiVerdictStatus } from '@/lib/competition/domain'
 import { requireHostClient } from './_shared'
 
 // ============================================================================
@@ -43,6 +43,44 @@ export async function toggleAiJudgeEnabledAction(formData: FormData) {
   const { error } = await supabase
     .from('competitions')
     .update({ ai_judge_enabled: enabled })
+    .eq('id', competitionId)
+
+  if (error) {
+    return { ok: false, error: error.message }
+  }
+
+  revalidatePath(`/host/competitions/${competitionId}`, 'layout')
+  return { ok: true }
+}
+
+// ============================================================================
+// SPEC-v13: Tone — Family friendly or Adult
+// ============================================================================
+
+export async function setAiJudgeToneAction(formData: FormData) {
+  const supabase = await requireHostClient()
+  const competitionId = String(formData.get('competition_id') ?? '').trim()
+  const tone = normalizeAiJudgeTone(formData.get('tone'))
+
+  const { data: comp } = await supabase
+    .from('competitions')
+    .select('stage')
+    .eq('id', competitionId)
+    .single()
+
+  if (!comp) {
+    return { ok: false, error: 'Competition not found.' }
+  }
+  if (comp.stage === 'closed') {
+    return {
+      ok: false,
+      error: 'AI Judge settings are locked while the Competition is Closed.',
+    }
+  }
+
+  const { error } = await supabase
+    .from('competitions')
+    .update({ ai_judge_tone: tone })
     .eq('id', competitionId)
 
   if (error) {
@@ -141,13 +179,14 @@ export async function startAiVerdictAction(formData: FormData) {
     supabase,
     competitionId,
     modelId,
+    includeJudges: formData.get('include_judges') === 'true',
   })
 
-  if (!res.ok || !res.verdictId) {
-    return { ok: false, error: res.error ?? 'Failed to start AI Verdict.' }
+  if (!res.ok) {
+    return { ok: false, error: res.error }
   }
 
-  const verdictId = res.verdictId
+  const { verdictId, tone, judgeContextText } = res
   after(async () => {
     const bgSupabase = await createClient()
     await runVerdictGenerationJob({
@@ -155,6 +194,8 @@ export async function startAiVerdictAction(formData: FormData) {
       verdictId,
       competitionId,
       modelId,
+      tone,
+      judgeContextText,
     })
   })
 

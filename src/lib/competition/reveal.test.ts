@@ -33,6 +33,7 @@ import {
   REVEAL_CLIP_HEARTBEAT_INTERVAL_MS,
   REVEAL_CLIP_STUCK_THRESHOLD_MS,
   maskPrawnLabelsInComment,
+  getVerbatimRevealLines,
   parseRevealScriptResponse,
   resolveRevealClipResumeInteractionId,
   reducePlaybackArrival,
@@ -1476,6 +1477,92 @@ describe('buildRevealPlan (Issue #58)', () => {
     expect(scriptPrompt.systemInstruction).toMatch(
       /never.*spoil.*letter|do not.*mention.*letter/i
     )
+  })
+
+  it('masks every way Robo-Prawn names a Peeler by letter, but keeps past years (SPEC-v13)', () => {
+    const labels = ['A', 'B', 'C']
+    const mask = (text: string) => maskPrawnLabelsInComment(text, labels)
+    expect(mask('Nice one, Peeler A!')).toBe("Nice one, this prawn's peeler!")
+    expect(mask('The Prawn A peeler was drunk.')).toBe("this prawn's peeler was drunk.")
+    expect(mask("Prawn C's peeler used a spoon.")).toBe("this prawn's peeler used a spoon.")
+    expect(mask('Prawns A and B are worse than A.')).toBe(
+      'this prawn and this prawn are worse than this prawn.'
+    )
+    expect(mask('I gave the peeler a chance. A shocker, like 2020-C.')).toBe(
+      'I gave the peeler a chance. A shocker, like 2020-C.'
+    )
+    expect(mask('A glossy C-curl. C is the best, and Prawn C has a neat C-shape.')).toBe(
+      'A glossy C-curl. this prawn is the best, and this prawn has a neat C-shape.'
+    )
+    expect(maskPrawnLabelsInComment("Prawn C wins, C's tail rules", labels, 'one prawn')).toBe(
+      "one prawn wins, one prawn's tail rules"
+    )
+  })
+
+  describe('Adult Robo-Prawn (SPEC-v13)', () => {
+    const buildPlan = (tone: 'family' | 'adult') =>
+      buildRevealPlan({
+        competition: {
+          id: 'comp-2026',
+          name: 'Prawn Cup',
+          year: 2026,
+          welcomeBannerUrl: null,
+          aiJudgeCountInResults: false,
+        },
+        results: calculateCompetitionResults({
+          prawns: fivePrawns,
+          criteria,
+          judges: baseJudges,
+          scores: baseScores,
+          countedAiVerdict: null,
+        }),
+        prawns: fivePrawns,
+        judges: baseJudges,
+        comments: [],
+        activeAiVerdict: {
+          id: 'ai-v1',
+          model_id: 'gemini-test',
+          overall_commentary: 'Bloody hell, Prawn D was a crime scene.',
+          top_pick_prawn_id: 'p1',
+          tone,
+          comments: [{ prawn_id: 'p4', comment: 'The Prawn D peeler is a bloody menace.' }],
+        },
+        pastWins,
+        referencePrawns: [],
+        referenceBucketPublicUrlBase: '',
+      })
+    const spoken = `Judge Robo-Prawn chimes in: "this prawn's peeler is a bloody menace."`
+
+    it('keeps his lines word for word and out of the PG script writer prompt', () => {
+      const plan = buildPlan('adult')
+      const [[roboKey, text], ...others] = [...getVerbatimRevealLines(plan)]
+      expect(others).toEqual([])
+      expect(text).toBe(spoken)
+
+      const prompt = buildRevealScriptPrompt({ plan })
+      expect(prompt.beatKeys).not.toContain(roboKey)
+      expect(prompt.beatKeys).toHaveLength(plan.flatBeats.length - 1)
+      expect(prompt.inputText).not.toMatch(/bloody/i)
+
+      expect(getVerbatimRevealLines(plan, [roboKey]).get(roboKey)).toBe(spoken)
+      expect(buildRevealScriptPrompt({ plan, onlyBeatKeys: [roboKey] }).beatKeys).toEqual([])
+      expect(getVerbatimRevealLines(plan, ['intro']).size).toBe(0)
+    })
+
+    it('still sends a Family verdict to the script writer', () => {
+      const plan = buildPlan('family')
+      expect(getVerbatimRevealLines(plan).size).toBe(0)
+      const prompt = buildRevealScriptPrompt({ plan })
+      expect(prompt.beatKeys).toHaveLength(plan.flatBeats.length)
+      expect(prompt.inputText).toContain('bloody menace')
+    })
+
+    it('hides Prawn letters in the overall commentary, which shows before the countdown', () => {
+      const intro = buildPlan('adult').segments.find((segment) => segment.kind === 'intro')
+      expect(intro?.kind === 'intro' && intro.aiJudgeSummary?.overallCommentary).toBe(
+        'Bloody hell, one prawn was a crime scene.'
+      )
+    })
   })
 
   it('condenses each podium reveal into a single unmask beat and sequences video clip playback before announcer audio and name card overlay (Issue #68)', () => {

@@ -1,5 +1,7 @@
 # The AI Judge is calibrated with Reference Prawns and a Judging Guide
 
+> Amended by [ADR 0012](./0012-informed-and-adult-verdicts.md): its tone is no longer fixed, and it no longer always judges blind.
+
 Without guidance, the AI Judge's verdicts didn't reliably agree with what the family values. We have six past years (2020–2025) of prawn photos and videos, each with that year's finishing order. So every AI Verdict now gets two extra inputs. The first is a written **Judging Guide**: visual cues that separated winners from losers, house rules (tail-on is fine), and a score calibration line. The second is one downscaled still of every past **Reference Prawn**, labelled with its year, placing and consensus. We use both because the text alone can't show what "clean" looks like, and full past media (about 250 MB of video) would blow the run's time budget and the free-tier quota.
 
 ## Considered Options

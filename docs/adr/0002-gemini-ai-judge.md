@@ -1,5 +1,7 @@
 # Gemini powers the AI Judge, with the model picked live by the host
 
+> Amended by [ADR 0012](./0012-informed-and-adult-verdicts.md): the AI Judge can also see the submitted Judges' scorecards.
+
 The optional AI Judge has to look at every prawn's photos and videos and return scores and commentary. We chose the Google Gemini API because it understands video natively and has a free tier, so a once-a-year family event costs next to nothing. The only cost is a `GEMINI_API_KEY` secret on the server.
 
 The model is deliberately **not** hard-coded or kept in a fixed list. New Gemini models ship often, and the host may want to re-judge with a stronger model (e.g. Flash, then Argon) if the first verdict is weak. So the picker fetches `models.list` from Gemini every time it opens and filters it down to models that accept images and video and return text. Each run is stored as its own AI Verdict, recording the model used, so verdicts from different models can be compared and the host chooses which one counts.

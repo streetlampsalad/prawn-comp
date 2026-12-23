@@ -1,6 +1,8 @@
 'use client'
 
+import { useState } from 'react'
 import { PendingButton } from '@/components/pending-button'
+import { summarizeJudgeProgress } from '@/lib/competition/domain'
 import { GEMINI_MODELS } from '@/lib/gemini/models'
 import { startJudgingAction } from '@/app/host/actions/judging'
 import { startAiVerdictAction, saveAiJudgeModelSelectionAction } from '@/app/host/actions/ai-judge'
@@ -10,6 +12,7 @@ import { handleBackdropClose } from './host-competition-state'
 export function AiModelPickerDialog() {
   const {
     competition,
+    judges,
     isPending,
     aiModelDialogRef,
     aiPickerMode,
@@ -25,6 +28,18 @@ export function AiModelPickerDialog() {
   } = useHostCompetition()
   // A Competition keeps its saved model, so a newer recommendation has to be pointed out.
   const recommendedModel = aiModels.find((m) => m.id === GEMINI_MODELS.judgeDefault)
+
+  // Starting Judging: wait for the Judges, or judge blind straight away (SPEC-v13).
+  const [timing, setTiming] = useState<'wait' | 'now'>('wait')
+  // null until the Host touches the checkbox, so it follows new submissions.
+  const [includeJudgesChoice, setIncludeJudgesChoice] = useState<boolean | null>(null)
+  const { submitted, waiting, total } = summarizeJudgeProgress(judges)
+  const includeJudges = submitted.length > 0 && (includeJudgesChoice ?? true)
+  const isWaiting = aiPickerMode === 'start_judging' && timing === 'wait'
+  const isAdult = competition.ai_judge_tone === 'adult'
+  const runsNow = aiPickerMode !== 'save_only' && !isWaiting
+  const judgesBlind = runsNow && (aiPickerMode === 'start_judging' || !includeJudges)
+
   return (
     <>
       {/* AI Judge Live Gemini Model Picker Dialog (Issue #33) */}
@@ -32,29 +47,123 @@ export function AiModelPickerDialog() {
         ref={aiModelDialogRef}
         closedby="any"
         onClick={(e) => handleBackdropClose(e, aiModelDialogRef.current)}
+        onClose={() => {
+          setTiming('wait')
+          setIncludeJudgesChoice(null)
+        }}
+        aria-labelledby="ai-model-dialog-title"
         className="m-auto w-full max-w-lg rounded-2xl border border-amber-200 bg-white p-5 shadow-xl backdrop:bg-slate-900/50"
       >
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
-            <h3 className="text-base font-bold text-slate-900">
-              🤖 Choose Gemini Model for Judge Robo-Prawn
+            <h3
+              id="ai-model-dialog-title"
+              className="text-base font-bold text-slate-900"
+            >
+              {aiPickerMode === 'start_judging'
+                ? '🤖 When should Judge Robo-Prawn judge?'
+                : aiPickerMode === 'start_verdict'
+                  ? '🤖 Start Judge Robo-Prawn'
+                  : '🤖 Choose Gemini Model for Judge Robo-Prawn'}
             </h3>
-            <p className="mt-0.5 text-xs text-slate-600">
-              Fetched live from Gemini. Showing multimodal models capable of
-              judging photos and videos, newest first.
-            </p>
+            {isWaiting ? null : (
+              <p className="mt-0.5 text-xs text-slate-600">
+                Models are fetched live from Gemini, newest first.
+              </p>
+            )}
           </div>
-          <a
-            href="https://aistudio.google.com/usage"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="shrink-0 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-100"
-          >
-            Check usage &amp; limits ↗
-          </a>
+          {isWaiting ? null : (
+            <a
+              href="https://aistudio.google.com/usage"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="shrink-0 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+            >
+              Check usage &amp; limits ↗
+            </a>
+          )}
         </div>
 
-        {aiModelsLoading ? (
+        {aiPickerMode === 'start_judging' ? (
+          <fieldset className="mt-4 space-y-2">
+            <legend className="sr-only">When Judge Robo-Prawn judges</legend>
+            {(
+              [
+                [
+                  'wait',
+                  'Wait for the Judges',
+                  'Start it from the Results tab whenever you like, even if only some Judges have submitted. It will use their scores and comments.',
+                ],
+                [
+                  'now',
+                  'Judge now, blind',
+                  'It starts straight away and sees only the photos, videos, Criteria and Rules.',
+                ],
+              ] as const
+            ).map(([value, label, detail]) => (
+              <label
+                key={value}
+                className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 text-xs transition ${
+                  timing === value
+                    ? 'border-amber-500 bg-amber-50/70 ring-1 ring-amber-500'
+                    : 'border-slate-200 bg-white hover:bg-slate-50'
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="ai_timing"
+                  value={value}
+                  checked={timing === value}
+                  onChange={() => setTiming(value)}
+                  className="mt-0.5 h-4 w-4 text-amber-600 focus:ring-amber-500"
+                />
+                <span>
+                  <span className="block font-bold text-slate-900">{label}</span>
+                  <span className="mt-0.5 block text-slate-600">{detail}</span>
+                </span>
+              </label>
+            ))}
+          </fieldset>
+        ) : null}
+
+        {aiPickerMode === 'start_verdict' ? (
+          <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
+            <label className="flex items-start gap-3">
+              <input
+                type="checkbox"
+                checked={includeJudges}
+                disabled={submitted.length === 0}
+                onChange={(e) => setIncludeJudgesChoice(e.target.checked)}
+                aria-describedby="ai-include-judges-detail"
+                className="mt-0.5 h-4 w-4 rounded text-amber-600 focus:ring-amber-500"
+              />
+              <span className="font-bold text-slate-900">
+                Include the Judges&apos; scores and comments
+              </span>
+            </label>
+            <p id="ai-include-judges-detail" className="mt-1 pl-7">
+              {submitted.length === 0
+                ? 'No Judges have submitted yet, so this run is blind.'
+                : includeJudges
+                  ? `Using ${submitted.length} of ${total} Judges.`
+                  : 'This run is blind.'}
+              {submitted.length > 0 && waiting.length > 0
+                ? ` Not submitted yet: ${waiting.map((j) => j.name).join(', ')}.`
+                : null}
+            </p>
+          </div>
+        ) : null}
+
+        {runsNow ? (
+          <p className="mt-3 text-xs text-slate-700">
+            Tone: <strong>{isAdult ? 'Adult (18+)' : 'Family friendly'}</strong>.
+            {isAdult && judgesBlind
+              ? ' A blind run knows no Judge names, so it only roasts prawns and peelers.'
+              : null}
+          </p>
+        ) : null}
+
+        {aiModelsLoading && !isWaiting ? (
           <div
             role="status"
             aria-live="polite"
@@ -62,7 +171,7 @@ export function AiModelPickerDialog() {
           >
             Loading live Gemini models…
           </div>
-        ) : aiModelsError ? (
+        ) : aiModelsError && !isWaiting ? (
           <div className="mt-4 space-y-3 rounded-xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-900">
             <p className="font-semibold">
               Couldn&apos;t load Gemini models: {aiModelsError}
@@ -79,18 +188,22 @@ export function AiModelPickerDialog() {
           <form
             onSubmit={(e) => {
               e.preventDefault()
-              if (!selectedAiModelId) return
+              if (!selectedAiModelId && !isWaiting) return
               const fd = new FormData()
               fd.set('competition_id', competition.id)
               fd.set('model_id', selectedAiModelId)
               if (aiPickerMode === 'start_judging') {
+                fd.set('ai_timing', timing)
                 runAction(
                   'start-judging',
                   () => startJudgingAction(fd),
-                  `Judging started! 🤖 Judge Robo-Prawn (${selectedAiModelId}) is now judging in the background.`,
+                  isWaiting
+                    ? 'Judging started! 🤖 Judge Robo-Prawn is waiting. Start it from the Results tab when you are ready.'
+                    : `Judging started! 🤖 Judge Robo-Prawn (${selectedAiModelId}) is now judging in the background.`,
                   () => aiModelDialogRef.current?.close(),
                 )
               } else if (aiPickerMode === 'start_verdict') {
+                fd.set('include_judges', String(includeJudges))
                 runAction(
                   'start-ai-verdict',
                   () => startAiVerdictAction(fd),
@@ -108,7 +221,9 @@ export function AiModelPickerDialog() {
             }}
             className="mt-4 space-y-4"
           >
-            {recommendedModel && selectedAiModelId !== recommendedModel.id ? (
+            {!isWaiting &&
+            recommendedModel &&
+            selectedAiModelId !== recommendedModel.id ? (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
                 <p>
                   <strong>{recommendedModel.displayName}</strong> agreed best
@@ -124,7 +239,10 @@ export function AiModelPickerDialog() {
               </div>
             ) : null}
 
-            <div className="max-h-80 space-y-2 overflow-y-auto pr-1">
+            <div
+              hidden={isWaiting}
+              className="max-h-80 space-y-2 overflow-y-auto pr-1"
+            >
               {aiModels.map((model) => {
                 const isSelected = selectedAiModelId === model.id
                 const failureWarning = aiModelFailureWarnings[model.id]
@@ -197,7 +315,7 @@ export function AiModelPickerDialog() {
                   isActionPending('start-judging') ||
                   isActionPending('start-ai-verdict')
                 }
-                disabled={!selectedAiModelId || isPending}
+                disabled={(!selectedAiModelId && !isWaiting) || isPending}
                 pendingLabel={
                   aiPickerMode === 'start_judging' ||
                   aiPickerMode === 'start_verdict'
@@ -207,7 +325,9 @@ export function AiModelPickerDialog() {
                 className="rounded-xl bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-60"
               >
                 {aiPickerMode === 'start_judging'
-                  ? 'Start Judging & AI Verdict'
+                  ? isWaiting
+                    ? 'Start Judging'
+                    : 'Start Judging & AI Verdict'
                   : aiPickerMode === 'start_verdict'
                     ? 'Start AI Verdict'
                     : 'Save Model Selection'}

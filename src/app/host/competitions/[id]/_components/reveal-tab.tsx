@@ -32,7 +32,17 @@ export function RevealTab() {
     revealStaleness,
     isActionPending,
     runAction,
+    activeAiVerdict,
   } = useHostCompetition()
+
+  /** An Adult verdict is read out as written, so make sure nobody is caught out. */
+  function confirmAdultReveal(): boolean {
+    if (activeAiVerdict?.tone !== 'adult' || typeof window === 'undefined') return true
+    return window.confirm(
+      '18+ warning: the Active AI Verdict is Adult, so Judge Robo-Prawn will swear on screen and out loud. The other announcer lines stay family friendly. If children are watching, cancel, reopen the Competition and use a Family verdict instead. Continue?',
+    )
+  }
+
   return (
     <>
       <section className="rounded-2xl border border-amber-200/80 bg-white p-5 shadow-xs">
@@ -441,6 +451,7 @@ export function RevealTab() {
                           type="button"
                           disabled={isPending}
                           onClick={() => {
+                            if (!confirmAdultReveal()) return
                             const fd = new FormData()
                             fd.set('competition_id', competition.id)
                             runAction(
@@ -461,7 +472,8 @@ export function RevealTab() {
                             <button
                               type="button"
                               disabled={isPending}
-                              onClick={() =>
+                              onClick={() => {
+                                if (!confirmAdultReveal()) return
                                 runAction(
                                   'regen-stale-reveal',
                                   () =>
@@ -471,7 +483,7 @@ export function RevealTab() {
                                     }),
                                   '🔄 Regenerating out-of-date Reveal parts in the background!',
                                 )
-                              }
+                              }}
                               className="rounded-xl bg-amber-500 px-3.5 py-2 text-xs font-bold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
                             >
                               {isActionPending('regen-stale-reveal')
@@ -484,6 +496,7 @@ export function RevealTab() {
                             type="button"
                             disabled={isPending}
                             onClick={() => {
+                              if (!confirmAdultReveal()) return
                               if (
                                 typeof window !== 'undefined' &&
                                 !window.confirm(
