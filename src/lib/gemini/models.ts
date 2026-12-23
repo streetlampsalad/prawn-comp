@@ -1,5 +1,6 @@
 /**
- * The one place that names the Gemini model each feature uses (ADR 0007).
+ * The one place that names the Gemini model each feature uses (ADR 0007). The AI Judge can also
+ * run on Claude as a backup (ADR 0013, `src/lib/claude/`).
  *
  * To move a feature to another model, change it here. `scripts/backtest-ai-judge.mjs`
  * is plain Node and cannot import this file, so keep its default model in step with

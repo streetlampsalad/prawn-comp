@@ -28,7 +28,7 @@ vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
 vi.mock('next/server', () => ({ after: (job: () => Promise<void>) => void job() }))
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({}) }))
 vi.mock('@/lib/gemini/adapter', () => ({
-  hasGeminiApiKey: () => true,
+  hasAiJudgeKey: () => true,
   startVerdict: (params: unknown) => mockStart(params),
   runVerdictGenerationJob: (params: unknown) => mockRun(params),
 }))

@@ -1,6 +1,6 @@
 /**
- * Claude support for `backtest-ai-judge.mjs` only (ADR 0011). The app itself never calls Claude,
- * so this uses plain HTTPS rather than adding the Anthropic SDK as a dependency.
+ * Claude support for `backtest-ai-judge.mjs` only (ADR 0011). The app has its own version in
+ * `src/lib/claude/` (ADR 0013), which plain Node cannot import, so keep the two in step.
  *
  * Claude cannot take video, so each video is cut into evenly spaced frames with ffmpeg.
  */

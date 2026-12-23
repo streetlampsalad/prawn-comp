@@ -1,6 +1,6 @@
 # Gemini powers the AI Judge, with the model picked live by the host
 
-> Amended by [ADR 0012](./0012-informed-and-adult-verdicts.md): the AI Judge can also see the submitted Judges' scorecards.
+> Amended by [ADR 0012](./0012-informed-and-adult-verdicts.md): the AI Judge can also see the submitted Judges' scorecards. Amended by [ADR 0013](./0013-claude-as-a-backup-ai-judge.md): the picker also offers Claude models as a backup.
 
 The optional AI Judge has to look at every prawn's photos and videos and return scores and commentary. We chose the Google Gemini API because it understands video natively and has a free tier, so a once-a-year family event costs next to nothing. The only cost is a `GEMINI_API_KEY` secret on the server.
 

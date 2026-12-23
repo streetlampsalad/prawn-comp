@@ -268,9 +268,9 @@ export async function startJudgingAction(formData: FormData) {
 
   // SPEC-v13: the Host chooses whether Robo-Prawn judges blind now or waits for the Judges.
   if (comp.ai_judge_enabled && formData.get('ai_timing') === 'now') {
-    const { hasGeminiApiKey, startVerdict, runVerdictGenerationJob } =
+    const { hasAiJudgeKey, startVerdict, runVerdictGenerationJob } =
       await import('@/lib/gemini/adapter')
-    if (hasGeminiApiKey()) {
+    if (hasAiJudgeKey()) {
       const modelToRun = chosenModelId || GEMINI_MODELS.judgeDefault
       const verdictStart = await startVerdict({
         supabase,

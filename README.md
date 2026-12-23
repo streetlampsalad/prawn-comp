@@ -34,6 +34,7 @@ Open <http://localhost:3000>.
 | `HOST_EMAIL` (or `HOST_EMAILS`) | yes | Email address(es) allowed to sign in as Host. Comma, semicolon or space separated. All Host emails share one dashboard |
 | `NEXT_PUBLIC_SITE_URL` | recommended | Public site origin, used for magic links and invite links. Falls back to the request host, then Vercel's URL, then `http://localhost:3000` |
 | `GEMINI_API_KEY` | optional | Enables the AI Judge and all Reveal generation. Server-only. Without it the app works but AI features are disabled |
+| `ANTHROPIC_API_KEY` | optional | Lets the Host pick a Claude model for the AI Judge if Gemini has problems. Server-only. Must be an API key from the [Claude Console](https://platform.claude.com/), not a Claude subscription token (`sk-ant-oat...`) |
 | `GOOGLE_MAPS_API_KEY` | optional | Competition Location search and the weather part of the Location Briefing. Enable "Places API (New)" and "Weather API" |
 | `SUPABASE_SERVICE_ROLE_KEY` | scripts only | Only for `scripts/seed-reference-prawns.mjs`. **Never expose to the browser or commit it** |
 

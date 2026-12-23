@@ -1,3 +1,4 @@
+import { isClaudeModel } from '@/lib/claude/models'
 import { formatGeminiErrorPlainly } from '@/lib/gemini/errors'
 import { GEMINI_MODELS, normalizeModelId } from '@/lib/gemini/models'
 
@@ -1079,7 +1080,7 @@ export interface JudgeCapableModel {
   contextSizeLabel: string
 }
 
-function formatContextSizeLabel(limit: number | null | undefined): string {
+export function formatContextSizeLabel(limit: number | null | undefined): string {
   if (!limit || limit <= 0) return 'Standard context'
   if (limit >= 1_000_000) {
     const millions = Math.round((limit / 1_000_000) * 10) / 10
@@ -1781,14 +1782,17 @@ export function resolveModelFailureWarnings(
     seenModels.add(modelId)
 
     if (verdict.status === 'failed') {
-      const friendly = formatGeminiErrorPlainly({
-        status: verdict.raw_error_code ?? undefined,
-        code: verdict.raw_error_status ?? undefined,
-        message:
-          verdict.raw_error_message ??
-          verdict.error_message ??
-          'Previous run failed.',
-      })
+      // Claude's saved message is already in plain words, and its error codes are not Gemini's.
+      const friendly = isClaudeModel(modelId)
+        ? (verdict.error_message ?? 'Previous run failed.')
+        : formatGeminiErrorPlainly({
+            status: verdict.raw_error_code ?? undefined,
+            code: verdict.raw_error_status ?? undefined,
+            message:
+              verdict.raw_error_message ??
+              verdict.error_message ??
+              'Previous run failed.',
+          })
       warnings[modelId] = `Failed last time: ${friendly}`
     }
   }

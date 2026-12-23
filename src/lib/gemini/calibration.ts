@@ -292,12 +292,28 @@ export interface ReferencePrawnWithImage extends DerivedReferencePrawn {
     | null
 }
 
+/** What each free-text answer should be, shared by the Gemini and Claude schemas. */
+export const VERDICT_TEXT_DESCRIPTIONS = {
+  topPick:
+    'The Prawn Label with the highest weighted AI Judge Total (or your favourite among the tied-highest Prawns).',
+  family: {
+    comment: 'Short, cheeky, kind 1-to-2 sentence comment for this Prawn.',
+    overall:
+      'A short, cheeky, family-friendly overall verdict of about 3 sentences to read out to the family.',
+  },
+  adult: {
+    comment: 'Savage, sweary, funny 1-to-2 sentence roast of this Prawn.',
+    overall:
+      'A sweary, hilarious overall verdict of about 3 sentences, for adults only, naming no Prawn letter.',
+  },
+} as const
+
 export function buildVerdictResponseSchema(
   prawnLabels: string[],
   criteriaIds: string[],
   tone: AiJudgeTone = 'family'
 ): Record<string, unknown> {
-  const adult = tone === 'adult'
+  const text = VERDICT_TEXT_DESCRIPTIONS[tone]
   return {
     type: 'object',
     additionalProperties: false,
@@ -338,9 +354,7 @@ export function buildVerdictResponseSchema(
             },
             comment: {
               type: 'string',
-              description: adult
-                ? 'Savage, sweary, funny 1-to-2 sentence roast of this Prawn.'
-                : 'Short, cheeky, kind 1-to-2 sentence comment for this Prawn.',
+              description: text.comment,
             },
           },
         },
@@ -348,14 +362,11 @@ export function buildVerdictResponseSchema(
       top_pick_label: {
         type: 'string',
         enum: prawnLabels,
-        description:
-          'The Prawn Label with the highest weighted AI Judge Total (or your favourite among the tied-highest Prawns).',
+        description: VERDICT_TEXT_DESCRIPTIONS.topPick,
       },
       overall_commentary: {
         type: 'string',
-        description: adult
-          ? 'A sweary, hilarious overall verdict of about 3 sentences, for adults only, naming no Prawn letter.'
-          : 'A short, cheeky, family-friendly overall verdict of about 3 sentences to read out to the family.',
+        description: text.overall,
       },
     },
   }

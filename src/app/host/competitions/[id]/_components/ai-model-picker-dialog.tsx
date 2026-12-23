@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { PendingButton } from '@/components/pending-button'
 import { summarizeJudgeProgress } from '@/lib/competition/domain'
+import { isClaudeModel, usageUrlFor } from '@/lib/claude/models'
 import { GEMINI_MODELS } from '@/lib/gemini/models'
 import { startJudgingAction } from '@/app/host/actions/judging'
 import { startAiVerdictAction, saveAiJudgeModelSelectionAction } from '@/app/host/actions/ai-judge'
@@ -19,6 +20,7 @@ export function AiModelPickerDialog() {
     aiModels,
     aiModelsLoading,
     aiModelsError,
+    aiModelsNotices,
     selectedAiModelId,
     setSelectedAiModelId,
     aiModelFailureWarnings,
@@ -42,7 +44,7 @@ export function AiModelPickerDialog() {
 
   return (
     <>
-      {/* AI Judge Live Gemini Model Picker Dialog (Issue #33) */}
+      {/* AI Judge live model picker: Gemini, then Claude as a backup (Issue #33, ADR 0013) */}
       <dialog
         ref={aiModelDialogRef}
         closedby="any"
@@ -64,17 +66,20 @@ export function AiModelPickerDialog() {
                 ? '🤖 When should Judge Robo-Prawn judge?'
                 : aiPickerMode === 'start_verdict'
                   ? '🤖 Start Judge Robo-Prawn'
-                  : '🤖 Choose Gemini Model for Judge Robo-Prawn'}
+                  : '🤖 Choose Model for Judge Robo-Prawn'}
             </h3>
             {isWaiting ? null : (
               <p className="mt-0.5 text-xs text-slate-600">
-                Models are fetched live from Gemini, newest first.
+                Newest Gemini models first.
+                {aiModels.some((model) => isClaudeModel(model.id))
+                  ? ' Claude, the backup, is at the end of the list.'
+                  : null}
               </p>
             )}
           </div>
           {isWaiting ? null : (
             <a
-              href="https://aistudio.google.com/usage"
+              href={usageUrlFor(selectedAiModelId)}
               target="_blank"
               rel="noopener noreferrer"
               className="shrink-0 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-100"
@@ -169,12 +174,12 @@ export function AiModelPickerDialog() {
             aria-live="polite"
             className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-6 text-center text-xs font-medium text-slate-600"
           >
-            Loading live Gemini models…
+            Loading models…
           </div>
         ) : aiModelsError && !isWaiting ? (
           <div className="mt-4 space-y-3 rounded-xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-900">
             <p className="font-semibold">
-              Couldn&apos;t load Gemini models: {aiModelsError}
+              Couldn&apos;t load any models: {aiModelsError}
             </p>
             <button
               type="button"
@@ -214,7 +219,7 @@ export function AiModelPickerDialog() {
                 runAction(
                   'save-ai-model',
                   () => saveAiJudgeModelSelectionAction(fd),
-                  `🤖 Selected Gemini model: ${selectedAiModelId}`,
+                  `🤖 Selected model: ${selectedAiModelId}`,
                   () => aiModelDialogRef.current?.close(),
                 )
               }
@@ -272,6 +277,11 @@ export function AiModelPickerDialog() {
                               Recommended
                             </span>
                           ) : null}
+                          {isClaudeModel(model.id) ? (
+                            <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[11px] font-semibold text-sky-900">
+                              Backup
+                            </span>
+                          ) : null}
                         </span>
                         <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
                           {model.contextSizeLabel}
@@ -294,6 +304,14 @@ export function AiModelPickerDialog() {
                 )
               })}
             </div>
+
+            {!isWaiting && aiModelsNotices.length > 0 ? (
+              <ul className="space-y-1 text-xs text-slate-600">
+                {aiModelsNotices.map((notice) => (
+                  <li key={notice}>{notice}</li>
+                ))}
+              </ul>
+            ) : null}
 
             <div className="flex justify-end gap-2 pt-2">
               <button

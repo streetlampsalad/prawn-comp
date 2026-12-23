@@ -11,16 +11,16 @@ import { requireHostClient } from './_shared'
 // ============================================================================
 
 export async function toggleAiJudgeEnabledAction(formData: FormData) {
-  const { hasGeminiApiKey } = await import('@/lib/gemini/adapter')
+  const { hasAiJudgeKey } = await import('@/lib/gemini/adapter')
   const supabase = await requireHostClient()
   const competitionId = String(formData.get('competition_id') ?? '').trim()
   const enabled = formData.get('enabled') === 'true'
 
-  if (enabled && !hasGeminiApiKey()) {
+  if (enabled && !hasAiJudgeKey()) {
     return {
       ok: false,
       error:
-        'No Gemini API key is configured. Add GEMINI_API_KEY to .env.local or Vercel Environment Variables before enabling the AI Judge.',
+        'No Gemini API key is configured. Add GEMINI_API_KEY (or ANTHROPIC_API_KEY for the Claude backup) to .env.local or Vercel Environment Variables before enabling the AI Judge.',
     }
   }
 
@@ -109,7 +109,7 @@ export async function saveAiJudgeModelSelectionAction(formData: FormData) {
     .trim()
 
   if (!modelId) {
-    return { ok: false, error: 'Please select a Gemini model.' }
+    return { ok: false, error: 'Please select a model.' }
   }
 
   const { data: comp } = await supabase
@@ -153,7 +153,7 @@ export async function startAiVerdictAction(formData: FormData) {
     .trim()
 
   if (!modelId) {
-    return { ok: false, error: 'Please select a Gemini model.' }
+    return { ok: false, error: 'Please select a model.' }
   }
 
   const { data: comp } = await supabase
