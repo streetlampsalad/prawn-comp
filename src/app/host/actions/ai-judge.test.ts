@@ -94,6 +94,8 @@ describe('startJudgingAction', () => {
   it('starts no verdict when Robo-Prawn waits for the Judges', async () => {
     expect(await startJudgingAction(form({ ai_timing: 'wait' }))).toEqual({ ok: true })
     expect(updates[0]).toMatchObject({ stage: 'judging' })
+    // No model was chosen, so the saved one stays.
+    expect(updates[0]).toMatchObject({ ai_last_model_id: 'gemini-test' })
     expect(mockStart).not.toHaveBeenCalled()
   })
 

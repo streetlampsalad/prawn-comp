@@ -196,7 +196,8 @@ export function AiModelPickerDialog() {
               if (!selectedAiModelId && !isWaiting) return
               const fd = new FormData()
               fd.set('competition_id', competition.id)
-              fd.set('model_id', selectedAiModelId)
+              // While waiting no model is shown, so none is chosen: the saved one is kept.
+              if (!isWaiting) fd.set('model_id', selectedAiModelId)
               if (aiPickerMode === 'start_judging') {
                 fd.set('ai_timing', timing)
                 runAction(
