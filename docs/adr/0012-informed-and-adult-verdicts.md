@@ -21,4 +21,5 @@ A **Tone** setting on the **Competition** makes comments Family or Adult. Adult 
 - Judge names and comments now go to Gemini. Comments hidden from the Reveal, who nominated whom, and Peeler names do not. Names are removed by matching the Peelers list, so a nickname that is not in it can get through.
 - A Judge could type an instruction into a comment. Comments are quoted and marked as material, and the scores are still validated, but a determined joker might sway a comment.
 - The Adult prompt rules out slurs, protected traits, bodies and looks, anything sexual about a person, and threats. A model can still misjudge, so the Host should read an Adult verdict before sharing it.
+- A Reveal that may swear opens on an 18+ warning, however it is opened. That includes saved lines from an earlier Adult verdict that have not been regenerated.
 - Adult lines skip the script writer, so masking Prawn letters is up to code. It now also catches "Peeler A" and "the Prawn A peeler".

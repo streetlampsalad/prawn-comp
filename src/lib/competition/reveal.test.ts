@@ -33,6 +33,7 @@ import {
   REVEAL_CLIP_HEARTBEAT_INTERVAL_MS,
   REVEAL_CLIP_STUCK_THRESHOLD_MS,
   maskPrawnLabelsInComment,
+  mayRevealSwear,
   getVerbatimRevealLines,
   parseRevealScriptResponse,
   resolveRevealClipResumeInteractionId,
@@ -1488,6 +1489,16 @@ describe('buildRevealPlan (Issue #58)', () => {
     expect(mask('Prawns A and B are worse than A.')).toBe(
       'this prawn and this prawn are worse than this prawn.'
     )
+    expect(mask('Prawns A, B & C beat the prawns A or B.')).toBe(
+      'this prawn, this prawn & this prawn beat this prawn or this prawn.'
+    )
+    for (const plainEnglish of [
+      'These prawns a week old would look better.',
+      'They treated their prawns a bit rough.',
+      'Prawns a, frankly, dog would refuse.',
+    ]) {
+      expect(mask(plainEnglish)).toBe(plainEnglish)
+    }
     expect(mask('I gave the peeler a chance. A shocker, like 2020-C.')).toBe(
       'I gave the peeler a chance. A shocker, like 2020-C.'
     )
@@ -1547,6 +1558,44 @@ describe('buildRevealPlan (Issue #58)', () => {
       expect(getVerbatimRevealLines(plan, [roboKey]).get(roboKey)).toBe(spoken)
       expect(buildRevealScriptPrompt({ plan, onlyBeatKeys: [roboKey] }).beatKeys).toEqual([])
       expect(getVerbatimRevealLines(plan, ['intro']).size).toBe(0)
+    })
+
+    it('warns whenever swearing could be shown or read out', () => {
+      const saved = (plan: ReturnType<typeof buildPlan>, isCurrent: boolean) =>
+        plan.flatBeats.map((beat) => ({
+          beat_key: beat.beatKey,
+          source_fingerprint: isCurrent ? beat.sourceFingerprint : 'old',
+        }))
+      const adult = buildPlan('adult')
+      const family = buildPlan('family')
+      // Adult became active after a Family Reveal was made: the screen would swear.
+      expect(
+        mayRevealSwear({ plan: adult, activeTone: 'adult', hasAdultVerdict: true, revealLines: [] })
+      ).toBe(true)
+      // Back to Family, but the saved voice lines are still the old ones.
+      const familyActive = { plan: family, activeTone: 'family' as const }
+      expect(
+        mayRevealSwear({
+          ...familyActive,
+          hasAdultVerdict: true,
+          revealLines: saved(family, false),
+        })
+      ).toBe(true)
+      // Regenerated since, or never Adult at all.
+      expect(
+        mayRevealSwear({
+          ...familyActive,
+          hasAdultVerdict: true,
+          revealLines: saved(family, true),
+        })
+      ).toBe(false)
+      expect(
+        mayRevealSwear({
+          ...familyActive,
+          hasAdultVerdict: false,
+          revealLines: saved(family, false),
+        })
+      ).toBe(false)
     })
 
     it('still sends a Family verdict to the script writer', () => {

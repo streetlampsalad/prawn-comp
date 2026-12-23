@@ -443,9 +443,19 @@ export function maskPrawnLabelsInComment(
         : `${replacement}'s peeler`
   )
 
-  // 1. "Prawn C", "prawn c", "Prawn #C", "Prawn C's", "the Prawn C"
+  // 1a. "Prawns A and B". "Prawns a week old" is plain English, so after the plural the letter
+  // has to be a capital that ends a phrase or starts a list.
+  result = result.replace(
+    new RegExp(
+      `\\b(?:[Tt]he\\s+)?[Pp]rawns\\s+(?:${allLabelAlternation})(?=\\s*(?:[.,!?;:)&]|and\\b|or\\b|$))`,
+      'g'
+    ),
+    replacement
+  )
+
+  // 1b. "Prawn C", "prawn c", "Prawn #C", "Prawn C's", "the Prawn C"
   const prawnPrefixedRegex = new RegExp(
-    `\\b(?:the\\s+)?prawns?\\s*#?\\s*(?:${allLabelAlternation})(['’]s)?\\b`,
+    `\\b(?:the\\s+)?prawn\\s*#?\\s*(?:${allLabelAlternation})(['’]s)?\\b`,
     'gi'
   )
   result = result.replace(prawnPrefixedRegex, (_match, possessive) =>
@@ -1803,6 +1813,32 @@ export function evaluateRevealStaleness(params: {
     failedClipPlaces,
     summaryText,
   }
+}
+
+/**
+ * Whether playing this Reveal could put Adult Robo-Prawn lines on screen or on the speakers.
+ * The screen shows the Active AI Verdict, but the voice reads the saved lines. Those can still
+ * come from an earlier Adult verdict until the out-of-date parts are regenerated.
+ */
+export function mayRevealSwear(params: {
+  plan: RevealPlan
+  activeTone: AiJudgeTone | null
+  hasAdultVerdict: boolean
+  revealLines: ReadonlyArray<Pick<RevealLineRecord, 'beat_key' | 'source_fingerprint'>>
+}): boolean {
+  if (params.activeTone === 'adult') return true
+  if (!params.hasAdultVerdict) return false
+  const savedFingerprints = new Map(
+    params.revealLines.map((line) => [line.beat_key, line.source_fingerprint])
+  )
+  return params.plan.flatBeats.some((beat) => {
+    const saved = savedFingerprints.get(beat.beatKey)
+    return (
+      beat.placeBeat?.kind === 'roboComment' &&
+      saved !== undefined &&
+      saved !== beat.sourceFingerprint
+    )
+  })
 }
 
 export type PlaybackArrivalState = {

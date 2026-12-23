@@ -18,9 +18,11 @@ import {
   canCreateReveal,
   generateRevealCartoonSnapshotPath,
   isRevealClipStuckGenerating,
+  mayRevealSwear,
   type RevealClipRecord,
   type RevealLineRecord,
 } from '@/lib/competition/reveal'
+import { AdultRevealGate } from './adult-reveal-gate'
 import { RevealPlayerClient } from './reveal-player-client'
 import { REVEAL_SIGNED_URL_SECONDS } from '@/lib/supabase/signed-urls'
 
@@ -468,19 +470,31 @@ async function RevealPageData({
   }
 
   return (
-    <RevealPlayerClient
-      competition={competition}
-      plan={plan}
-      eligibility={eligibility}
-      championPastWinStatus={championPastWinStatus}
-      reveal={revealData ?? null}
-      revealLines={revealLines}
-      revealClips={revealClips}
-      comments={comments}
-      judges={judges}
-      prawns={prawns}
-      initialPreviewOpen={searchParams?.preview === '1'}
-    />
+    <AdultRevealGate
+      competitionId={competition.id}
+      mayRevealSwear={mayRevealSwear({
+        plan,
+        activeTone: activeAiVerdict?.tone ?? null,
+        hasAdultVerdict: aiVerdicts.some(
+          (v) => v.tone === 'adult' && v.status === 'succeeded'
+        ),
+        revealLines,
+      })}
+    >
+      <RevealPlayerClient
+        competition={competition}
+        plan={plan}
+        eligibility={eligibility}
+        championPastWinStatus={championPastWinStatus}
+        reveal={revealData ?? null}
+        revealLines={revealLines}
+        revealClips={revealClips}
+        comments={comments}
+        judges={judges}
+        prawns={prawns}
+        initialPreviewOpen={searchParams?.preview === '1'}
+      />
+    </AdultRevealGate>
   )
 }
 
