@@ -28,7 +28,7 @@ vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
 vi.mock('next/server', () => ({ after: (job: () => Promise<void>) => void job() }))
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({}) }))
 vi.mock('@/lib/gemini/adapter', () => ({
-  hasGeminiApiKey: () => true,
+  hasAiJudgeKey: () => true,
   startVerdict: (params: unknown) => mockStart(params),
   runVerdictGenerationJob: (params: unknown) => mockRun(params),
 }))
@@ -94,6 +94,8 @@ describe('startJudgingAction', () => {
   it('starts no verdict when Robo-Prawn waits for the Judges', async () => {
     expect(await startJudgingAction(form({ ai_timing: 'wait' }))).toEqual({ ok: true })
     expect(updates[0]).toMatchObject({ stage: 'judging' })
+    // No model was chosen, so the saved one stays.
+    expect(updates[0]).toMatchObject({ ai_last_model_id: 'gemini-test' })
     expect(mockStart).not.toHaveBeenCalled()
   })
 

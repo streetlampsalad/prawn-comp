@@ -100,6 +100,8 @@ export type HostCompetitionProps = {
   moments?: CompetitionMoment[]
   siteOrigin: string
   geminiApiKeyConfigured?: boolean
+  /** The AI Judge can also run on Claude alone (ADR 0013). */
+  aiJudgeKeyConfigured?: boolean
 }
 
 /**
@@ -125,6 +127,7 @@ export function useHostCompetitionState({
   moments: serverMoments = [],
   siteOrigin,
   geminiApiKeyConfigured = false,
+  aiJudgeKeyConfigured = false,
 }: HostCompetitionProps) {
   // Quick toggles show their result at once (useOptimistic) and fall back to the server's
   // data when the action settles, which also rolls a failed action back.
@@ -194,6 +197,7 @@ export function useHostCompetitionState({
   const [aiModels, setAiModels] = useState<JudgeCapableModel[]>([])
   const [aiModelsLoading, setAiModelsLoading] = useState(false)
   const [aiModelsError, setAiModelsError] = useState<string | null>(null)
+  const [aiModelsNotices, setAiModelsNotices] = useState<string[]>([])
   const [selectedAiModelId, setSelectedAiModelId] = useState<string>(
     competition.ai_last_model_id ?? '',
   )
@@ -202,13 +206,15 @@ export function useHostCompetitionState({
   async function loadLiveAiModels() {
     setAiModelsLoading(true)
     setAiModelsError(null)
+    setAiModelsNotices([])
     try {
       const res = await listAiJudgeModelsAction()
       if (!res.ok) {
         setAiModels([])
-        setAiModelsError(res.error ?? 'Could not load Gemini models.')
+        setAiModelsError(res.error ?? 'Could not load the models.')
       } else {
         setAiModels(res.models)
+        setAiModelsNotices(res.notices)
         const defaultId = selectDefaultJudgeModel(
           res.models,
           competition.ai_last_model_id,
@@ -218,7 +224,7 @@ export function useHostCompetitionState({
     } catch (err) {
       setAiModels([])
       setAiModelsError(
-        err instanceof Error ? err.message : 'Could not load Gemini models.',
+        err instanceof Error ? err.message : 'Could not load the models.',
       )
     } finally {
       setAiModelsLoading(false)
@@ -1218,6 +1224,7 @@ export function useHostCompetitionState({
     moments,
     siteOrigin,
     geminiApiKeyConfigured,
+    aiJudgeKeyConfigured,
     isSetup,
     isJudging,
     isClosed,
@@ -1260,6 +1267,7 @@ export function useHostCompetitionState({
     aiModelsLoading,
     setAiModelsLoading,
     aiModelsError,
+    aiModelsNotices,
     setAiModelsError,
     selectedAiModelId,
     setSelectedAiModelId,

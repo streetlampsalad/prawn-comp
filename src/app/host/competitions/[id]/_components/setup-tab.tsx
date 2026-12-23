@@ -29,7 +29,7 @@ export function SetupTab() {
     peelers,
     criteria,
     prawns,
-    geminiApiKeyConfigured,
+    aiJudgeKeyConfigured,
     isSetup,
     isPending,
     openAiModelPicker,
@@ -363,7 +363,7 @@ export function SetupTab() {
                     onClick={() => {
                       if (
                         competition.ai_judge_enabled &&
-                        geminiApiKeyConfigured
+                        aiJudgeKeyConfigured
                       ) {
                         openAiModelPicker('start_judging')
                         return

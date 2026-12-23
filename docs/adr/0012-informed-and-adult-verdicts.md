@@ -18,7 +18,7 @@ A **Tone** setting on the **Competition** makes comments Family or Adult. Adult 
 
 - An Informed Verdict is not an independent opinion. Counting one in results partly counts the Judges twice, and the app says so.
 - Its accuracy cannot be backtested, because the Judges' scores are the answer key. Model choice rests on Blind Verdicts ([ADR 0011](./0011-ai-judge-model-and-detail.md)).
-- Judge names and comments now go to Gemini. Comments hidden from the Reveal, who nominated whom, and Peeler names do not. Names are removed by matching the Peelers list, so a nickname that is not in it can get through.
+- Judge names and comments now go to Gemini, or to Claude when the Host picks it ([ADR 0013](./0013-claude-as-a-backup-ai-judge.md)). Comments hidden from the Reveal, who nominated whom, and Peeler names do not. Names are removed by matching the Peelers list, so a nickname that is not in it can get through.
 - A Judge could type an instruction into a comment. Comments are quoted and marked as material, and the scores are still validated, but a determined joker might sway a comment.
 - The Adult prompt rules out slurs, protected traits, bodies and looks, anything sexual about a person, and threats. A model can still misjudge, so the Host should read an Adult verdict before sharing it.
 - A Reveal that may swear opens on an 18+ warning, however it is opened. That includes saved lines from an earlier Adult verdict that have not been regenerated.

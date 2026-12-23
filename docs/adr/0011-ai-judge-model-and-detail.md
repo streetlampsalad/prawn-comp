@@ -35,7 +35,7 @@ Hiding only the labels was not enough. The guide still said that one other winne
 
 - **`gemini-4-carbon`**: rejected. It is the dearest and slowest and did not agree better. It also put 2020 nearly in reverse once.
 - **Stay on `gemini-helium`**: close, and cheaper, but it picked fewer winners. A Host can still choose it.
-- **Claude Opus 5.6**: rejected for now. It had to beat the best Gemini model by at least 0.1 to justify a second provider, and it tied with Neon. It did better on photos and worse on videos, where it only sees 10 frames per Prawn because it cannot take video. It is worth another look if most entries are photos. It ran through the Claude Code CLI on a subscription, which may handle thinking and pictures differently from the API. The cost shown is what the API would have charged.
+- **Claude Opus 5.6 as the default**: rejected. (It was later added as a backup the Host can pick: [ADR 0013](./0013-claude-as-a-backup-ai-judge.md).) It had to beat the best Gemini model by at least 0.1 to justify a second provider, and it tied with Neon. It did better on photos and worse on videos, where it only sees 10 frames per Prawn because it cannot take video. It is worth another look if most entries are photos. It ran through the Claude Code CLI on a subscription, which may handle thinking and pictures differently from the API. The cost shown is what the API would have charged.
 - **Default thinking and video detail**: rejected. A verdict runs once a year, so a few more cents matter less than missing a leftover leg.
 
 ## Consequences

@@ -46,6 +46,15 @@ import {
 } from '@/lib/competition/reveal'
 
 import {
+  describeClaudeError,
+  getClaudeKeyState,
+  listClaudeJudgeModels,
+  requestClaudeVerdict,
+} from '@/lib/claude/client'
+import { isClaudeModel } from '@/lib/claude/models'
+import { framesPerVideo, type VideoFrame } from '@/lib/claude/verdict'
+import { extractVideoFrames } from '@/lib/media/video-frames'
+import {
   classifyGeminiError,
   evaluateGeminiRetryPolicy,
   formatGeminiErrorPlainly,
@@ -99,6 +108,16 @@ export function hasGeminiApiKey(): boolean {
   return Boolean(key && key !== 'your_gemini_api_key_here')
 }
 
+const LIST_MODELS_TIMEOUT_MS = 15_000
+
+const NO_GEMINI_KEY =
+  'No Gemini API key is configured. Add GEMINI_API_KEY to .env.local or Vercel Environment Variables.'
+
+/** Whether the AI Judge can run at all, with Gemini or with Claude as its backup (ADR 0013). */
+export function hasAiJudgeKey(): boolean {
+  return hasGeminiApiKey() || getClaudeKeyState() === 'ready'
+}
+
 /**
  * Creates an authenticated GoogleGenAI client using the server GEMINI_API_KEY.
  * Throws a friendly error if GEMINI_API_KEY is missing.
@@ -106,9 +125,7 @@ export function hasGeminiApiKey(): boolean {
 export function getGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY?.trim()
   if (!apiKey || apiKey === 'your_gemini_api_key_here') {
-    throw new Error(
-      'No Gemini API key is configured. Add GEMINI_API_KEY to .env.local or Vercel Environment Variables.'
-    )
+    throw new Error(NO_GEMINI_KEY)
   }
   return new GoogleGenAI({ vertexai: false, apiKey })
 }
@@ -142,25 +159,60 @@ export async function verifyGeminiConnection(): Promise<{
 }
 
 /**
- * Calls `models.list` live from Gemini and filters/sorts to judge-capable models (Issue #33).
+ * Everything the AI Judge can run on: Gemini first, then Claude as a backup (ADR 0013).
+ * One provider being down never hides the other; `notices` says what is missing and why.
  */
 export async function listJudgeCapableModels(): Promise<{
   ok: boolean
   models: JudgeCapableModel[]
+  notices: string[]
+  error?: string
+}> {
+  const [gemini, claude] = await Promise.all([listGeminiJudgeModels(), listClaudeModelsForPicker()])
+  const models = [...gemini.models, ...claude.models]
+  const problems = [gemini.error, claude.error].filter((e) => e !== undefined)
+  if (models.length === 0) {
+    return { ok: false, models, notices: [], error: problems.join(' ') }
+  }
+  return { ok: true, models, notices: problems }
+}
+
+async function listClaudeModelsForPicker(): Promise<{
+  models: JudgeCapableModel[]
+  error?: string
+}> {
+  const keyState = getClaudeKeyState()
+  if (keyState === 'missing') {
+    return { models: [], error: 'To have Claude as a backup, add an ANTHROPIC_API_KEY.' }
+  }
+  if (keyState === 'subscription') {
+    return {
+      models: [],
+      error:
+        'Claude is unavailable: ANTHROPIC_API_KEY holds a Claude subscription token, which only works in Claude Code. Use an API key from the Claude Console.',
+    }
+  }
+  try {
+    return { models: await listClaudeJudgeModels() }
+  } catch (err) {
+    return { models: [], error: `Claude is unavailable: ${describeClaudeError(err).message}` }
+  }
+}
+
+/** Calls `models.list` live from Gemini and filters/sorts to judge-capable models (Issue #33). */
+async function listGeminiJudgeModels(): Promise<{
+  models: JudgeCapableModel[]
   error?: string
 }> {
   if (!hasGeminiApiKey()) {
-    return {
-      ok: false,
-      models: [],
-      error:
-        'No Gemini API key is configured. Add GEMINI_API_KEY to .env.local or Vercel Environment Variables.',
-    }
+    return { models: [], error: NO_GEMINI_KEY }
   }
 
+  // The picker waits for both providers, so a Gemini that never answers must not hide Claude.
+  const signal = AbortSignal.timeout(LIST_MODELS_TIMEOUT_MS)
   try {
     const ai = getGeminiClient()
-    const pager = await ai.models.list({ config: { pageSize: 100 } })
+    const pager = await ai.models.list({ config: { pageSize: 100, abortSignal: signal } })
     const rawModels: RawGeminiModel[] = []
     for await (const model of pager) {
       rawModels.push({
@@ -175,18 +227,16 @@ export async function listJudgeCapableModels(): Promise<{
     const models = filterAndSortJudgeCapableModels(rawModels)
     if (models.length === 0) {
       return {
-        ok: false,
         models: [],
-        error:
-          'No judge-capable multimodal Gemini models were returned for this API key.',
+        error: 'No judge-capable multimodal Gemini models were returned for this API key.',
       }
     }
-    return { ok: true, models }
+    return { models }
   } catch (err) {
+    const reason = signal.aborted ? 'It did not answer in time.' : formatGeminiErrorPlainly(err)
     return {
-      ok: false,
       models: [],
-      error: formatGeminiErrorPlainly(err),
+      error: `Gemini is unavailable: ${reason}`,
     }
   }
 }
@@ -448,96 +498,238 @@ async function loadJudgeContext(
   })
 }
 
-/**
- * Executes the media upload and Gemini interaction for an already-created `running` verdict row.
- * `tone` and `judgeContextText` come from `startVerdict`, so the run matches what its row says.
- * Uploads are reused across runs for up to 46h when the cache columns exist (see file-cache.ts).
- */
-export async function runVerdictGenerationJob(params: {
+type VerdictInputs = Awaited<ReturnType<typeof loadVerdictInputs>>
+
+/** What an AI Verdict is based on, whichever provider judges. */
+async function loadVerdictInputs(supabase: SupabaseClient, competitionId: string) {
+  // Gather ONLY anonymous inputs: rules, criteria, and each prawn's label, captions, and media
+  // (Never query peeler_id or peeler names!)
+  const [
+    { data: compData },
+    { data: criteriaData },
+    { data: prawnsData },
+    { data: mediaData, error: mediaErr },
+  ] = await Promise.all([
+    supabase
+      .from('competitions')
+      .select('id, rules')
+      .eq('id', competitionId)
+      .single(),
+    supabase
+      .from('criteria')
+      .select('id, name, description, weight, sort_order')
+      .eq('competition_id', competitionId)
+      .order('sort_order', { ascending: true }),
+    supabase
+      .from('prawns')
+      .select('id, label')
+      .eq('competition_id', competitionId),
+    supabase
+      .from('prawn_media')
+      .select(`${VERDICT_MEDIA_COLUMNS}, ${VERDICT_MEDIA_CACHE_COLUMNS}`)
+      .eq('competition_id', competitionId)
+      .order('sort_order', { ascending: true })
+      .order('created_at', { ascending: true }),
+  ])
+
+  if (!compData) {
+    throw new Error('Competition not found.')
+  }
+
+  // Upload reuse needs the gemini_file_* columns (migration 202612210021). If they are
+  // not there yet, fall back to the original upload-then-delete behaviour.
+  let fileCacheEnabled = !mediaErr
+  let allMedia: VerdictMediaRow[] = mediaData ?? []
+  if (mediaErr) {
+    const { data: plainMedia, error: plainMediaErr } = await supabase
+      .from('prawn_media')
+      .select(VERDICT_MEDIA_COLUMNS)
+      .eq('competition_id', competitionId)
+      .order('sort_order', { ascending: true })
+      .order('created_at', { ascending: true })
+    if (plainMediaErr) {
+      throw new Error(`Could not load Prawn media: ${plainMediaErr.message}`)
+    }
+    allMedia = plainMedia ?? []
+    fileCacheEnabled = false
+  }
+
+  const sortedPrawns = sortPrawnsByLabel(prawnsData ?? [])
+  const criteria = (criteriaData ?? []).map((c) => ({ ...c, weight: Number(c.weight) }))
+
+  if (sortedPrawns.length === 0 || criteria.length === 0) {
+    throw new Error(
+      'Competition must have at least one Prawn and one Criterion before running the AI Judge.'
+    )
+  }
+
+  const prawnLabels = sortedPrawns
+    .map((p) => (p.label ?? '').trim().toUpperCase())
+    .filter(Boolean)
+  const criteriaIds = criteria.map((c) => c.id)
+
+  return {
+    rules: compData.rules as string,
+    criteria,
+    criteriaIds,
+    prawnLabels,
+    fileCacheEnabled,
+    prawns: sortedPrawns.map((prawn) => ({
+      label: (prawn.label ?? '?').trim().toUpperCase(),
+      media: allMedia.filter((m) => m.prawn_id === prawn.id),
+    })),
+  }
+}
+
+const isVideoMedia = (media: VerdictMediaRow) =>
+  media.kind === 'video' || media.mime_type.startsWith('video/')
+
+async function downloadPrawnMedia(
+  supabase: SupabaseClient,
+  media: VerdictMediaRow,
+  label: string
+): Promise<Blob> {
+  const { data, error } = await supabase.storage.from('prawn-media').download(media.storage_path)
+  if (error || !data) {
+    throw new Error(`Could not read media for Prawn ${label}: ${error?.message ?? 'missing file'}`)
+  }
+  return data
+}
+
+/** The one prompt both providers judge from, so a backup verdict follows the same rules. */
+async function buildPromptForVerdict(params: {
+  supabase: SupabaseClient
+  inputs: VerdictInputs
+  prawns: VerdictPromptPrawn[]
+  tone: AiJudgeTone
+  judgeContextText: string | null
+}) {
+  return buildVerdictPrompt({
+    rules: params.inputs.rules,
+    criteria: params.inputs.criteria,
+    prawns: params.prawns,
+    judgingGuide: JUDGING_GUIDE,
+    referencePrawns: await fetchReferencePrawnsWithInlineImages({ supabase: params.supabase }),
+    tone: params.tone,
+    judgeContextText: params.judgeContextText,
+  })
+}
+
+interface VerdictJobParams {
   supabase: SupabaseClient
   verdictId: string
   competitionId: string
   modelId: string
   tone: AiJudgeTone
   judgeContextText: string | null
-}): Promise<void> {
+}
+
+/**
+ * Judges an already-created `running` verdict row and saves the result, with whichever provider
+ * the model belongs to. `tone` and `judgeContextText` come from `startVerdict`, so the run
+ * matches what its row says.
+ */
+export async function runVerdictGenerationJob(params: VerdictJobParams): Promise<void> {
+  return isClaudeModel(params.modelId) ? runClaudeVerdictJob(params) : runGeminiVerdictJob(params)
+}
+
+/** The Host pages stop after 300 s, so give up in time to record why. */
+const CLAUDE_VERDICT_BUDGET_MS = 270_000
+
+/** Unlike Gemini, Claude has no background mode: the whole verdict happens in this one run. */
+async function runClaudeVerdictJob(params: VerdictJobParams): Promise<void> {
+  const { supabase, verdictId, competitionId, modelId, tone, judgeContextText } = params
+  const signal = AbortSignal.timeout(CLAUDE_VERDICT_BUDGET_MS)
+  try {
+    const inputs = await loadVerdictInputs(supabase, competitionId)
+    const frameCount = framesPerVideo(
+      inputs.prawns.flatMap((prawn) => prawn.media).filter(isVideoMedia).length
+    )
+    const framesByVideo = new Map<string, VideoFrame[]>()
+    const prawns: VerdictPromptPrawn[] = []
+    for (const { label, media } of inputs.prawns) {
+      const prepared: VerdictPromptPrawn['media'][number][] = []
+      for (const item of media) {
+        const bytes = new Uint8Array(
+          await (await downloadPrawnMedia(supabase, item, label)).arrayBuffer()
+        )
+        if (isVideoMedia(item)) {
+          try {
+            framesByVideo.set(item.id, await extractVideoFrames(bytes, frameCount, signal))
+          } catch (err) {
+            if (signal.aborted) throw err
+            throw new Error(
+              `Could not turn the video for Prawn ${label} into pictures for Claude. Pick a Gemini model.`,
+              { cause: err }
+            )
+          }
+        }
+        prepared.push({
+          caption: item.caption,
+          part: isVideoMedia(item)
+            ? { type: 'video', uri: item.id, mime_type: item.mime_type }
+            : {
+                type: 'image',
+                data: Buffer.from(bytes).toString('base64'),
+                mime_type: item.mime_type,
+              },
+        })
+      }
+      prawns.push({ label, media: prepared })
+    }
+
+    const { systemInstruction, inputParts } = await buildPromptForVerdict({
+      supabase,
+      inputs,
+      prawns,
+      tone,
+      judgeContextText,
+    })
+    const answer = await requestClaudeVerdict({
+      modelId,
+      systemInstruction,
+      inputParts,
+      framesByVideo,
+      prawnLabels: inputs.prawnLabels,
+      criteriaIds: inputs.criteriaIds,
+      tone,
+      signal,
+    })
+    await finalizeVerdictFromOutput({ supabase, verdictId, competitionId, ...answer })
+  } catch (err) {
+    console.error('Claude AI Verdict failed', err)
+    const { message, rawCode, rawStatus, rawMessage } = describeClaudeError(err)
+    await supabase
+      .from('ai_verdicts')
+      .update({
+        status: 'failed',
+        finished_at: new Date().toISOString(),
+        error_message: message,
+        raw_error_code: rawCode,
+        raw_error_status: rawStatus,
+        raw_error_message: rawMessage,
+      })
+      .eq('id', verdictId)
+  }
+}
+
+/**
+ * Uploads the media to Gemini and runs the interaction. Uploads are reused across runs for up
+ * to 46h when the cache columns exist (see file-cache.ts).
+ */
+async function runGeminiVerdictJob(params: VerdictJobParams): Promise<void> {
   const { supabase, verdictId, competitionId, modelId, tone, judgeContextText } = params
   const uploadedFileNames: string[] = []
   const ai = getGeminiClient()
 
   try {
-    // Gather ONLY anonymous inputs: rules, criteria, and each prawn's label, captions, and media
-    // (Never query peeler_id or peeler names!)
-    const [
-      { data: compData },
-      { data: criteriaData },
-      { data: prawnsData },
-      { data: mediaData, error: mediaErr },
-    ] = await Promise.all([
-      supabase
-        .from('competitions')
-        .select('id, rules')
-        .eq('id', competitionId)
-        .single(),
-      supabase
-        .from('criteria')
-        .select('id, name, description, weight, sort_order')
-        .eq('competition_id', competitionId)
-        .order('sort_order', { ascending: true }),
-      supabase
-        .from('prawns')
-        .select('id, label')
-        .eq('competition_id', competitionId),
-      supabase
-        .from('prawn_media')
-        .select(`${VERDICT_MEDIA_COLUMNS}, ${VERDICT_MEDIA_CACHE_COLUMNS}`)
-        .eq('competition_id', competitionId)
-        .order('sort_order', { ascending: true })
-        .order('created_at', { ascending: true }),
-    ])
-
-    if (!compData) {
-      throw new Error('Competition not found.')
-    }
-
-    // Upload reuse needs the gemini_file_* columns (migration 202612210021). If they are
-    // not there yet, fall back to the original upload-then-delete behaviour.
-    let fileCacheEnabled = !mediaErr
-    let allMedia: VerdictMediaRow[] = mediaData ?? []
-    if (mediaErr) {
-      const { data: plainMedia, error: plainMediaErr } = await supabase
-        .from('prawn_media')
-        .select(VERDICT_MEDIA_COLUMNS)
-        .eq('competition_id', competitionId)
-        .order('sort_order', { ascending: true })
-        .order('created_at', { ascending: true })
-      if (plainMediaErr) {
-        throw new Error(`Could not load Prawn media: ${plainMediaErr.message}`)
-      }
-      allMedia = plainMedia ?? []
-      fileCacheEnabled = false
-    }
-
-    const sortedPrawns = sortPrawnsByLabel(prawnsData ?? [])
-    const criteria = criteriaData ?? []
-
-    if (sortedPrawns.length === 0 || criteria.length === 0) {
-      throw new Error(
-        'Competition must have at least one Prawn and one Criterion before running the AI Judge.'
-      )
-    }
-
-    const prawnLabels = sortedPrawns
-      .map((p) => (p.label ?? '').trim().toUpperCase())
-      .filter(Boolean)
-    const criteriaIds = criteria.map((c) => c.id)
+    const inputs = await loadVerdictInputs(supabase, competitionId)
+    const { fileCacheEnabled } = inputs
 
     // Upload each Prawn's media via the Gemini Files API with anonymised display names
     const preparedPrawns: VerdictPromptPrawn[] = []
 
-    for (const prawn of sortedPrawns) {
-      const label = (prawn.label ?? '?').trim().toUpperCase()
-      const prawnMediaItems = allMedia.filter((m) => m.prawn_id === prawn.id)
+    for (const { label, media: prawnMediaItems } of inputs.prawns) {
       const preparedMedia: VerdictPromptPrawn['media'][number][] = []
 
       for (const [mIdx, media] of prawnMediaItems.entries()) {
@@ -562,18 +754,8 @@ export async function runVerdictGenerationJob(params: {
         }
 
         if (!fileUri) {
-          const { data: blobData, error: dlErr } = await supabase.storage
-            .from('prawn-media')
-            .download(media.storage_path)
-
-          if (dlErr || !blobData) {
-            throw new Error(
-              `Could not read media for Prawn ${label}: ${dlErr?.message ?? 'missing file'}`
-            )
-          }
-
           const uploaded = await ai.files.upload({
-            file: blobData,
+            file: await downloadPrawnMedia(supabase, media, label),
             config: {
               mimeType: media.mime_type,
               displayName: `prawn-${label}-item-${mIdx + 1}`,
@@ -622,7 +804,7 @@ export async function runVerdictGenerationJob(params: {
         }
 
         const part =
-          media.kind === 'video' || media.mime_type.startsWith('video/')
+          isVideoMedia(media)
             ? ({
                 type: 'video' as const,
                 uri: fileUri,
@@ -647,26 +829,15 @@ export async function runVerdictGenerationJob(params: {
       })
     }
 
-    const referencePrawns = await fetchReferencePrawnsWithInlineImages({
+    const { systemInstruction, inputParts } = await buildPromptForVerdict({
       supabase,
-    })
-
-    const { systemInstruction, inputParts } = buildVerdictPrompt({
-      rules: compData.rules,
-      criteria: criteria.map((c) => ({
-        id: c.id,
-        name: c.name,
-        description: c.description,
-        weight: Number(c.weight),
-      })),
+      inputs,
       prawns: preparedPrawns,
-      judgingGuide: JUDGING_GUIDE,
-      referencePrawns,
       tone,
       judgeContextText,
     })
 
-    const schema = buildVerdictResponseSchema(prawnLabels, criteriaIds, tone)
+    const schema = buildVerdictResponseSchema(inputs.prawnLabels, inputs.criteriaIds, tone)
     const runStartedAt = Date.now()
     const retryBudgetCutoffMs = 3.5 * 60 * 1000
     const baseInteractionRequest = {
@@ -788,16 +959,20 @@ export async function startVerdict(params: {
   const { supabase, competitionId } = params
   const modelId = normalizeModelId(params.modelId)
 
-  if (!hasGeminiApiKey()) {
-    return {
-      ok: false,
-      error:
-        'No Gemini API key is configured. Add GEMINI_API_KEY to .env.local or Vercel Environment Variables.',
-    }
+  if (!modelId) {
+    return { ok: false, error: 'Please choose a model.' }
   }
 
-  if (!modelId) {
-    return { ok: false, error: 'Please choose a Gemini model.' }
+  if (isClaudeModel(modelId)) {
+    if (getClaudeKeyState() !== 'ready') {
+      return {
+        ok: false,
+        error:
+          'No Claude API key is configured. Add ANTHROPIC_API_KEY to .env.local or Vercel Environment Variables, or pick a Gemini model.',
+      }
+    }
+  } else if (!hasGeminiApiKey()) {
+    return { ok: false, error: NO_GEMINI_KEY }
   }
 
   // Taken before the scorecards are read, so a Judge who submits meanwhile counts as later.
@@ -897,9 +1072,12 @@ export async function refreshVerdict(params: {
 
   if (!verdict.gemini_interaction_id) {
     const ageMs = Date.now() - new Date(verdict.started_at).getTime()
-    if (ageMs > 4 * 60 * 1000) {
-      const timeoutMsg =
-        'AI Verdict timed out while uploading media or waiting for Gemini. Please click Retry or pick another model.'
+    // A Claude verdict never gets an interaction id, so allow it the page's full 300 s.
+    const isClaude = isClaudeModel(verdict.model_id)
+    if (ageMs > (isClaude ? 5.5 : 4) * 60 * 1000) {
+      const timeoutMsg = isClaude
+        ? 'Claude did not finish this AI Verdict in time. Please click Retry or pick another model.'
+        : 'AI Verdict timed out while uploading media or waiting for Gemini. Please click Retry or pick another model.'
       await supabase
         .from('ai_verdicts')
         .update({

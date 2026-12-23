@@ -4,7 +4,7 @@ import { headers } from 'next/headers'
 import { notFound } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { resolveSiteOrigin } from '@/lib/site-url'
-import { hasGeminiApiKey } from '@/lib/gemini/adapter'
+import { hasAiJudgeKey, hasGeminiApiKey } from '@/lib/gemini/adapter'
 import { HostCompetitionProvider } from './_components/host-competition-context'
 import { SetupTab } from './_components/setup-tab'
 import { JudgesTab } from './_components/judges-tab'
@@ -322,6 +322,7 @@ async function CompetitionDetailData({
       moments={moments}
       siteOrigin={siteOrigin}
       geminiApiKeyConfigured={hasGeminiApiKey()}
+      aiJudgeKeyConfigured={hasAiJudgeKey()}
     >
       <TabContent tab={tab} />
     </HostCompetitionProvider>

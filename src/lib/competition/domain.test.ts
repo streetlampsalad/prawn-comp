@@ -1372,6 +1372,21 @@ describe('Peeler Past Wins validation and formatting (Issue #42)', () => {
 })
 
 describe('AI Judge model picker failure warnings (Issue #46)', () => {
+  it('shows the saved plain-English reason for a Claude model, not a Gemini one', () => {
+    const warnings = resolveModelFailureWarnings([
+      {
+        model_id: 'claude-opus-5-6',
+        status: 'failed',
+        started_at: '2026-12-20T10:00:00Z',
+        error_message: 'The Claude account is out of credit.',
+        raw_error_code: 400,
+        raw_error_status: 'invalid_request_error',
+        raw_error_message: 'Your credit balance is too low',
+      },
+    ])
+    expect(JSON.stringify([...Object.entries(warnings)])).toContain('The Claude account is out of credit.')
+  })
+
   it('warns when a model’s latest verdict in this Competition failed, and shows no warning when its latest verdict succeeded or it has no runs', () => {
     const warnings = resolveModelFailureWarnings([
       // gemini-3.8-flash failed earlier, then succeeded later -> NO warning
