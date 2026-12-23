@@ -88,6 +88,11 @@ describe('applyHostOptimisticPatch', () => {
     expect(switched.competition.ai_judge_count_in_results).toBe(true)
   })
 
+  it('sets the AI Judge tone', () => {
+    const next = applyHostOptimisticPatch(state, { type: 'ai-judge-tone', value: 'adult' })
+    expect(next.competition.ai_judge_tone).toBe('adult')
+  })
+
   it('relabels only the targeted Prawn', () => {
     const next = applyHostOptimisticPatch(
       { ...state, prawns: [{ id: 'p1', label: 'A' }, { id: 'p2', label: 'B' }] as unknown as Prawn[] },

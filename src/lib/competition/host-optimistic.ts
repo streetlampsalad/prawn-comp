@@ -1,4 +1,5 @@
 import type {
+  AiJudgeTone,
   Competition,
   CompetitionMoment,
   Criterion,
@@ -33,6 +34,7 @@ export type HostOptimisticPatch =
       hidden: boolean
     }
   | { type: 'ai-count-in-results'; value: boolean }
+  | { type: 'ai-judge-tone'; value: AiJudgeTone }
   | { type: 'active-ai-verdict'; verdictId: string }
   | { type: 'prawn-label'; prawnId: string; label: string }
   | { type: 'criterion-moved'; criterionId: string; direction: 'up' | 'down' }
@@ -93,6 +95,11 @@ export function applyHostOptimisticPatch(
           ...state.competition,
           ai_judge_count_in_results: patch.value,
         },
+      }
+    case 'ai-judge-tone':
+      return {
+        ...state,
+        competition: { ...state.competition, ai_judge_tone: patch.value },
       }
     case 'prawn-label':
       return {

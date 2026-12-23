@@ -45,6 +45,14 @@ export interface AiVerdictComment {
   comment: string
 }
 
+/** How the AI Judge writes its comments. Tone never changes its scores (SPEC-v13). */
+export type AiJudgeTone = 'family' | 'adult'
+
+/** Anything unexpected is Family, so a bad value can never turn swearing on. */
+export function normalizeAiJudgeTone(value: unknown): AiJudgeTone {
+  return value === 'adult' ? 'adult' : 'family'
+}
+
 export interface AiVerdict {
   id: string
   competition_id: string
@@ -61,6 +69,9 @@ export interface AiVerdict {
   attempt_count?: number
   overall_commentary: string | null
   top_pick_prawn_id: string | null
+  tone?: AiJudgeTone
+  /** Submitted Judges this verdict was shown; 0 is a Blind Verdict. */
+  judges_seen_count?: number
   created_at?: string
 }
 
@@ -83,6 +94,7 @@ export interface Competition {
   welcome_banner_url?: string | null
   ai_judge_enabled?: boolean
   ai_judge_count_in_results?: boolean
+  ai_judge_tone?: AiJudgeTone
   active_ai_verdict_id?: string | null
   ai_last_model_id?: string | null
   location_nickname?: string | null
@@ -1312,6 +1324,39 @@ export function calculateJudgeTotal(
     }
   }
   return hasAny ? Math.round(total * 100) / 100 : null
+}
+
+interface JudgeProgress {
+  id: string
+  name: string
+  submitted_at: string | null
+  excluded: boolean
+}
+
+/**
+ * Who an AI Verdict started now would see, and who has not submitted yet (SPEC-v13).
+ * Excluded Judges are left out of both.
+ */
+export function summarizeJudgeProgress<T extends JudgeProgress>(
+  judges: readonly T[]
+): { submitted: T[]; waiting: T[]; total: number } {
+  const counted = judges.filter((j) => !j.excluded)
+  return {
+    submitted: counted.filter((j) => Boolean(j.submitted_at)),
+    waiting: counted.filter((j) => !j.submitted_at),
+    total: counted.length,
+  }
+}
+
+/** How many Judges have submitted since an AI Verdict started, and so are not in it. */
+export function countJudgesSubmittedSince(
+  judges: readonly JudgeProgress[],
+  verdictStartedAt: string
+): number {
+  const startedAt = new Date(verdictStartedAt).getTime()
+  return summarizeJudgeProgress(judges).submitted.filter(
+    (j) => new Date(j.submitted_at ?? 0).getTime() > startedAt
+  ).length
 }
 
 /**

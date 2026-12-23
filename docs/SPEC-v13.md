@@ -1,6 +1,6 @@
 # Prawn Peeling Judging — Spec (v13): Judge Robo-Prawn waits, looks harder and swears
 
-Builds on [SPEC-v12.md](./SPEC-v12.md). Terms in **bold** are defined in [GLOSSARY.md](../GLOSSARY.md). Decisions: [ADR 0011](./adr/0011-ai-judge-model-and-detail.md) for the model, and an ADR for judge context and Adult mode that lands with that work. This spec **withdraws** two rules for the **AI Judge**: that it always judges blind, and that its comments are always kind (SPEC-v2, SPEC-v4). Where this spec contradicts earlier specs, this spec wins.
+Builds on [SPEC-v12.md](./SPEC-v12.md). Terms in **bold** are defined in [GLOSSARY.md](../GLOSSARY.md). Decisions: [ADR 0011](./adr/0011-ai-judge-model-and-detail.md) for the model and [ADR 0012](./adr/0012-informed-and-adult-verdicts.md) for judge context and Adult mode. This spec **withdraws** two rules for the **AI Judge**: that it always judges blind, and that its comments are always kind (SPEC-v2, SPEC-v4). Where this spec contradicts earlier specs, this spec wins.
 
 ## Problem Statement
 

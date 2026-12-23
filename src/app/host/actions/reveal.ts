@@ -91,7 +91,7 @@ async function loadCompetitionRevealPlanForHost(
       .eq('competition_id', competitionId),
     supabase
       .from('ai_verdicts')
-      .select('id, model_id, status, overall_commentary, top_pick_prawn_id')
+      .select('id, model_id, status, overall_commentary, top_pick_prawn_id, tone')
       .eq('competition_id', competitionId)
       .order('started_at', { ascending: false }),
     supabase
@@ -243,6 +243,7 @@ async function loadCompetitionRevealPlanForHost(
           model_id: activeAiVerdictRow.model_id,
           overall_commentary: activeAiVerdictRow.overall_commentary,
           top_pick_prawn_id: activeAiVerdictRow.top_pick_prawn_id,
+          tone: activeAiVerdictRow.tone,
           comments: activeAiComments.map((c) => ({
             prawn_id: c.prawn_id,
             comment: c.comment,
@@ -1054,6 +1055,7 @@ export async function regenerateStaleRevealPartsAction(params: {
         text: keepHostEdit ? existing!.text : beat.defaultText,
         edited_by_host: keepHostEdit,
         source_fingerprint: beat.sourceFingerprint,
+        model_id: keepHostEdit ? existing!.model_id : null,
         audio_status: keepHostEdit ? existing!.audio_status : 'pending',
         audio_error: keepHostEdit ? existing!.audio_error : null,
         updated_at: nowIso,

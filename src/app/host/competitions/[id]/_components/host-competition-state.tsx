@@ -687,6 +687,7 @@ export function useHostCompetitionState({
                 model_id: activeAiVerdict.model_id,
                 overall_commentary: activeAiVerdict.overall_commentary,
                 top_pick_prawn_id: activeAiVerdict.top_pick_prawn_id,
+                tone: activeAiVerdict.tone,
                 comments: activeAiComments.map((c) => ({
                   prawn_id: c.prawn_id,
                   comment: c.comment,

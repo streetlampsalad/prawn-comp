@@ -5,6 +5,7 @@ import {
   RAW_REFERENCE_PRAWNS,
   ROBO_PRAWN_SYSTEM_INSTRUCTION,
   buildVerdictPrompt,
+  buildVerdictResponseSchema,
   calculateScoreSpread,
   calculateSpearmanRankCorrelation,
   deriveReferencePrawns,
@@ -455,4 +456,62 @@ describe('Backtest metrics: Spearman rank correlation and score spread (Issue #5
   })
 })
 
+describe('AI Verdict tone and judge context (SPEC-v13)', () => {
+  const judgesBlock = '=== WHAT THE OTHER JUDGES SAID (1 submitted) ===\nJudge "Sue"'
+  const build = (options: Partial<Parameters<typeof buildVerdictPrompt>[0]> = {}) => {
+    const { systemInstruction, inputParts } = buildVerdictPrompt({
+      rules: 'No forks.',
+      criteria: [{ id: 'c1', name: 'Shell', weight: 1 }],
+      prawns: [
+        {
+          label: 'A',
+          media: [{ part: { type: 'image', uri: 'files/a', mime_type: 'image/jpeg' } }],
+        },
+      ],
+      judgingGuide: JUDGING_GUIDE,
+      ...options,
+    })
+    return { systemInstruction, inputParts, all: JSON.stringify([systemInstruction, inputParts]) }
+  }
 
+  it('leaves a Family blind prompt exactly as it was', () => {
+    expect(build({ tone: 'family', judgeContextText: null })).toEqual(build())
+    expect(build().systemInstruction.startsWith(ROBO_PRAWN_SYSTEM_INSTRUCTION)).toBe(true)
+  })
+
+  it('puts the Judges after the pictures and stops calling the run blind', () => {
+    const { inputParts, systemInstruction, all } = build({ judgeContextText: judgesBlock })
+    const mediaAt = inputParts.findIndex((p) => p.type === 'image')
+    const judgesAt = inputParts.findIndex((p) => p.type === 'text' && p.text === judgesBlock)
+    expect(judgesAt).toBeGreaterThan(mediaAt)
+    expect(judgesAt).toBe(inputParts.length - 2)
+    expect(all).not.toMatch(/blind AI|JUDGE BLIND|strictly BLIND/)
+    expect(systemInstruction).toContain('Never just average or copy their scores.')
+    expect(systemInstruction).toContain('never call one "he" or "she"')
+    expect(systemInstruction).toContain('ALWAYS kind')
+  })
+
+  it('swears in Adult mode, inside its limits, without touching the scoring rules', () => {
+    const { systemInstruction, all } = build({ tone: 'adult', judgeContextText: judgesBlock })
+    expect(systemInstruction).toContain('ADULTS ONLY')
+    expect(systemInstruction).toContain('Call the Judges by name')
+    expect(systemInstruction).toContain('No slurs')
+    expect(systemInstruction).toContain('the swearing never changes a score')
+    expect(systemInstruction).toContain('"the Prawn A peeler"')
+    expect(all).not.toMatch(/\bkind\b/)
+  })
+
+  it('tells a blind Adult run not to invent Judges', () => {
+    const { systemInstruction } = build({ tone: 'adult' })
+    expect(systemInstruction).toContain('never name one or invent what they said')
+    expect(systemInstruction).toContain('strictly BLIND')
+  })
+
+  it('describes the comments in the right tone in the response schema', () => {
+    const family = JSON.stringify(buildVerdictResponseSchema(['A'], ['c1']))
+    const adult = JSON.stringify(buildVerdictResponseSchema(['A'], ['c1'], 'adult'))
+    expect(family).toContain('Short, cheeky, kind')
+    expect(adult).toContain('Savage, sweary')
+    expect(adult).not.toContain('kind')
+  })
+})

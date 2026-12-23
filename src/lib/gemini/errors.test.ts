@@ -30,6 +30,20 @@ describe('Gemini error classifier and friendly formatter (Issue #44)', () => {
     )
   })
 
+  it('tells the Host when prepaid credit has run out, instead of asking them to wait', () => {
+    const message =
+      '{"error":{"code":402,"message":"Your prepayment credits are depleted. Please go to AI Studio.","status":"RESOURCE_EXHAUSTED"}}'
+    for (const err of [Object.assign(new Error(message), { status: 402 }), message]) {
+      expect(classifyGeminiError(err).category).toBe('no_credit')
+      expect(formatGeminiErrorPlainly(err)).toBe(
+        'The Gemini account is out of prepaid credit. Top it up in Google AI Studio, then try again.'
+      )
+    }
+    expect(evaluateGeminiRetryPolicy({ category: 'no_credit', attemptNumber: 1 }).shouldRetry).toBe(
+      false
+    )
+  })
+
   it('classifies HTTP 429 and RESOURCE_EXHAUSTED as rate_limited and never mentions credits or quota', () => {
     const sdk429 = classifyGeminiError({
       status: 429,

@@ -77,14 +77,14 @@ isOneToOne: false
                   ]
                 },"ai_verdicts": {
                   Row: {
-                    "attempt_count": number,"competition_id": string,"created_at": string,"error_message": string | null,"finished_at": string | null,"gemini_interaction_id": string | null,"id": string,"model_id": string,"overall_commentary": string | null,"raw_error_code": number | null,"raw_error_message": string | null,"raw_error_status": string | null,"started_at": string,"status": string,"tokens_used": number | null,"top_pick_prawn_id": string | null
+                    "attempt_count": number,"competition_id": string,"created_at": string,"error_message": string | null,"finished_at": string | null,"gemini_interaction_id": string | null,"id": string,"judges_seen_count": number,"model_id": string,"overall_commentary": string | null,"raw_error_code": number | null,"raw_error_message": string | null,"raw_error_status": string | null,"started_at": string,"status": string,"tokens_used": number | null,"tone": string,"top_pick_prawn_id": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "attempt_count"?: number,"competition_id": string,"created_at"?: string,"error_message"?: string | null,"finished_at"?: string | null,"gemini_interaction_id"?: string | null,"id"?: string,"model_id": string,"overall_commentary"?: string | null,"raw_error_code"?: number | null,"raw_error_message"?: string | null,"raw_error_status"?: string | null,"started_at"?: string,"status": string,"tokens_used"?: number | null,"top_pick_prawn_id"?: string | null
+                    "attempt_count"?: number,"competition_id": string,"created_at"?: string,"error_message"?: string | null,"finished_at"?: string | null,"gemini_interaction_id"?: string | null,"id"?: string,"judges_seen_count"?: number,"model_id": string,"overall_commentary"?: string | null,"raw_error_code"?: number | null,"raw_error_message"?: string | null,"raw_error_status"?: string | null,"started_at"?: string,"status": string,"tokens_used"?: number | null,"tone"?: string,"top_pick_prawn_id"?: string | null
                   }
                   Update: {
-                    "attempt_count"?: number,"competition_id"?: string,"created_at"?: string,"error_message"?: string | null,"finished_at"?: string | null,"gemini_interaction_id"?: string | null,"id"?: string,"model_id"?: string,"overall_commentary"?: string | null,"raw_error_code"?: number | null,"raw_error_message"?: string | null,"raw_error_status"?: string | null,"started_at"?: string,"status"?: string,"tokens_used"?: number | null,"top_pick_prawn_id"?: string | null
+                    "attempt_count"?: number,"competition_id"?: string,"created_at"?: string,"error_message"?: string | null,"finished_at"?: string | null,"gemini_interaction_id"?: string | null,"id"?: string,"judges_seen_count"?: number,"model_id"?: string,"overall_commentary"?: string | null,"raw_error_code"?: number | null,"raw_error_message"?: string | null,"raw_error_status"?: string | null,"started_at"?: string,"status"?: string,"tokens_used"?: number | null,"tone"?: string,"top_pick_prawn_id"?: string | null
                   }
                   Relationships: [
                     {
@@ -123,14 +123,14 @@ isOneToOne: false
                   ]
                 },"competitions": {
                   Row: {
-                    "active_ai_verdict_id": string | null,"ai_judge_count_in_results": boolean,"ai_judge_enabled": boolean,"ai_last_model_id": string | null,"created_at": string,"deadline": string | null,"id": string,"location_address": string | null,"location_lat": number | null,"location_lng": number | null,"location_nickname": string | null,"location_place_id": string | null,"name": string,"rules": string,"stage": string,"welcome_banner_path": string | null,"year": number
+                    "active_ai_verdict_id": string | null,"ai_judge_count_in_results": boolean,"ai_judge_enabled": boolean,"ai_judge_tone": string,"ai_last_model_id": string | null,"created_at": string,"deadline": string | null,"id": string,"location_address": string | null,"location_lat": number | null,"location_lng": number | null,"location_nickname": string | null,"location_place_id": string | null,"name": string,"rules": string,"stage": string,"welcome_banner_path": string | null,"year": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "active_ai_verdict_id"?: string | null,"ai_judge_count_in_results"?: boolean,"ai_judge_enabled"?: boolean,"ai_last_model_id"?: string | null,"created_at"?: string,"deadline"?: string | null,"id"?: string,"location_address"?: string | null,"location_lat"?: number | null,"location_lng"?: number | null,"location_nickname"?: string | null,"location_place_id"?: string | null,"name": string,"rules"?: string,"stage"?: string,"welcome_banner_path"?: string | null,"year": number
+                    "active_ai_verdict_id"?: string | null,"ai_judge_count_in_results"?: boolean,"ai_judge_enabled"?: boolean,"ai_judge_tone"?: string,"ai_last_model_id"?: string | null,"created_at"?: string,"deadline"?: string | null,"id"?: string,"location_address"?: string | null,"location_lat"?: number | null,"location_lng"?: number | null,"location_nickname"?: string | null,"location_place_id"?: string | null,"name": string,"rules"?: string,"stage"?: string,"welcome_banner_path"?: string | null,"year": number
                   }
                   Update: {
-                    "active_ai_verdict_id"?: string | null,"ai_judge_count_in_results"?: boolean,"ai_judge_enabled"?: boolean,"ai_last_model_id"?: string | null,"created_at"?: string,"deadline"?: string | null,"id"?: string,"location_address"?: string | null,"location_lat"?: number | null,"location_lng"?: number | null,"location_nickname"?: string | null,"location_place_id"?: string | null,"name"?: string,"rules"?: string,"stage"?: string,"welcome_banner_path"?: string | null,"year"?: number
+                    "active_ai_verdict_id"?: string | null,"ai_judge_count_in_results"?: boolean,"ai_judge_enabled"?: boolean,"ai_judge_tone"?: string,"ai_last_model_id"?: string | null,"created_at"?: string,"deadline"?: string | null,"id"?: string,"location_address"?: string | null,"location_lat"?: number | null,"location_lng"?: number | null,"location_nickname"?: string | null,"location_place_id"?: string | null,"name"?: string,"rules"?: string,"stage"?: string,"welcome_banner_path"?: string | null,"year"?: number
                   }
                   Relationships: [
                     {

@@ -11,6 +11,7 @@ import {
   filterAndSortJudgeCapableModels,
   parseAndValidateAiVerdict,
   sortPrawnsByLabel,
+  type AiJudgeTone,
   type JudgeCapableModel,
   type RawGeminiModel,
 } from '@/lib/competition/domain'
@@ -19,6 +20,7 @@ import {
   PEELER_CARTOON_PORTRAIT_MODEL_ID,
   REVEAL_CLIP_HEARTBEAT_INTERVAL_MS,
   REVEAL_PODIUM_CLIP_MODEL_ID,
+  VERBATIM_LINE_MODEL_ID,
   buildGoogleWeatherLookupUrls,
   buildLocationBriefingPrompt,
   buildOpeningClipPrompts,
@@ -35,6 +37,7 @@ import {
   generateRevealClipStoragePath,
   generateRevealOpeningClipStoragePath,
   generateRevealTtsStoragePath,
+  getVerbatimRevealLines,
   parseRevealScriptResponse,
   resolveRevealClipResumeInteractionId,
   type PodiumClipPromptPlan,
@@ -50,6 +53,7 @@ import {
   type GeminiErrorCategory,
 } from './errors'
 import { isPassingPollError, runInteractionWithRetry } from './interaction-retry'
+import { buildJudgeContext, type JudgeContext } from './judge-context'
 import { createKeyedAsyncCache, pickReusableGeminiFileHandle } from './file-cache'
 import {
   HISTORICAL_YEAR_SCHEMES,
@@ -400,7 +404,53 @@ interface VerdictMediaRow {
 }
 
 /**
- * Executes the blind media upload and Gemini interaction for an already-created `running` verdict row.
+ * Reads the submitted Judges' scorecards for an Informed Verdict. Returns null when nobody has
+ * submitted, which makes the run blind. Peeler names are read only so they can be removed.
+ */
+async function loadJudgeContext(
+  supabase: SupabaseClient,
+  competitionId: string
+): Promise<JudgeContext | null> {
+  const [judges, prawns, criteria, scores, comments, peelers] = await Promise.all([
+    supabase
+      .from('judges')
+      .select('id, name, submitted_at, excluded, top_pick_prawn_id')
+      .eq('competition_id', competitionId)
+      .order('created_at', { ascending: true }),
+    supabase.from('prawns').select('id, label').eq('competition_id', competitionId),
+    supabase
+      .from('criteria')
+      .select('id, name, weight')
+      .eq('competition_id', competitionId)
+      .order('sort_order', { ascending: true }),
+    supabase
+      .from('scores')
+      .select('judge_id, prawn_id, criterion_id, value')
+      .eq('competition_id', competitionId),
+    supabase
+      .from('prawn_comments')
+      .select('judge_id, prawn_id, comment, hidden_in_reveal')
+      .eq('competition_id', competitionId),
+    supabase.from('peelers').select('name'),
+  ])
+  // Without the names we could not take them out, so any failed read stops the run.
+  const failed = [judges, prawns, criteria, scores, comments, peelers].find((q) => q.error)
+  if (failed?.error) {
+    throw new Error(`Could not load the Judges' scorecards: ${failed.error.message}`)
+  }
+  return buildJudgeContext({
+    judges: judges.data ?? [],
+    prawns: prawns.data ?? [],
+    criteria: (criteria.data ?? []).map((c) => ({ ...c, weight: Number(c.weight) })),
+    scores: scores.data ?? [],
+    comments: comments.data ?? [],
+    peelerNames: (peelers.data ?? []).map((p) => p.name),
+  })
+}
+
+/**
+ * Executes the media upload and Gemini interaction for an already-created `running` verdict row.
+ * `tone` and `judgeContextText` come from `startVerdict`, so the run matches what its row says.
  * Uploads are reused across runs for up to 46h when the cache columns exist (see file-cache.ts).
  */
 export async function runVerdictGenerationJob(params: {
@@ -408,13 +458,15 @@ export async function runVerdictGenerationJob(params: {
   verdictId: string
   competitionId: string
   modelId: string
+  tone: AiJudgeTone
+  judgeContextText: string | null
 }): Promise<void> {
-  const { supabase, verdictId, competitionId, modelId } = params
+  const { supabase, verdictId, competitionId, modelId, tone, judgeContextText } = params
   const uploadedFileNames: string[] = []
   const ai = getGeminiClient()
 
   try {
-    // Gather ONLY blind inputs: rules, criteria, and each prawn's label, captions, and media
+    // Gather ONLY anonymous inputs: rules, criteria, and each prawn's label, captions, and media
     // (Never query peeler_id or peeler names!)
     const [
       { data: compData },
@@ -610,9 +662,11 @@ export async function runVerdictGenerationJob(params: {
       prawns: preparedPrawns,
       judgingGuide: JUDGING_GUIDE,
       referencePrawns,
+      tone,
+      judgeContextText,
     })
 
-    const schema = buildVerdictResponseSchema(prawnLabels, criteriaIds)
+    const schema = buildVerdictResponseSchema(prawnLabels, criteriaIds, tone)
     const runStartedAt = Date.now()
     const retryBudgetCutoffMs = 3.5 * 60 * 1000
     const baseInteractionRequest = {
@@ -725,7 +779,12 @@ export async function startVerdict(params: {
   supabase: SupabaseClient
   competitionId: string
   modelId: string
-}): Promise<{ ok: boolean; verdictId?: string; error?: string }> {
+  /** Show it the submitted Judges' scores and comments. With none submitted it judges blind. */
+  includeJudges: boolean
+}): Promise<
+  | { ok: true; verdictId: string; tone: AiJudgeTone; judgeContextText: string | null }
+  | { ok: false; error: string }
+> {
   const { supabase, competitionId } = params
   const modelId = normalizeModelId(params.modelId)
 
@@ -741,11 +800,28 @@ export async function startVerdict(params: {
     return { ok: false, error: 'Please choose a Gemini model.' }
   }
 
+  // Taken before the scorecards are read, so a Judge who submits meanwhile counts as later.
+  const startedAt = new Date().toISOString()
+  let judgeContext: JudgeContext | null = null
+  if (params.includeJudges) {
+    try {
+      judgeContext = await loadJudgeContext(supabase, competitionId)
+    } catch (err) {
+      return { ok: false, error: (err as Error).message }
+    }
+  }
+
   // Save last-used model and ensure AI Judge is enabled
-  await supabase
+  const { data: comp, error: compErr } = await supabase
     .from('competitions')
     .update({ ai_judge_enabled: true, ai_last_model_id: modelId })
     .eq('id', competitionId)
+    .select('ai_judge_tone')
+    .single()
+  if (compErr || !comp) {
+    return { ok: false, error: compErr?.message ?? 'Competition not found.' }
+  }
+  const tone = comp.ai_judge_tone
 
   const { data: inserted, error: insertErr } = await supabase
     .from('ai_verdicts')
@@ -753,7 +829,9 @@ export async function startVerdict(params: {
       competition_id: competitionId,
       model_id: modelId,
       status: 'running',
-      started_at: new Date().toISOString(),
+      started_at: startedAt,
+      tone,
+      judges_seen_count: judgeContext?.judgeCount ?? 0,
     })
     .select('id')
     .single()
@@ -772,7 +850,12 @@ export async function startVerdict(params: {
     }
   }
 
-  return { ok: true, verdictId: inserted.id }
+  return {
+    ok: true,
+    verdictId: inserted.id,
+    tone,
+    judgeContextText: judgeContext?.text ?? null,
+  }
 }
 
 /**
@@ -1003,6 +1086,40 @@ export async function runRevealScriptGenerationJob(params: {
       locationBriefing,
     })
 
+    const beatMetaByKey = new Map(plan.flatBeats.map((b) => [b.beatKey, b]))
+    const saveLines = async (lines: Map<string, string>, writtenBy: string) => {
+      const { data: existingRows } = await supabase
+        .from('reveal_lines')
+        .select('beat_key, edited_by_host')
+        .eq('reveal_id', revealId)
+      const editedKeys = new Set(
+        (existingRows ?? []).filter((row) => row.edited_by_host).map((row) => row.beat_key)
+      )
+      const rows = [...lines]
+        .filter(([beatKey]) => overwriteHostEdited || !editedKeys.has(beatKey))
+        .map(([beatKey, text]) => ({
+          reveal_id: revealId,
+          competition_id: competitionId,
+          beat_key: beatKey,
+          text,
+          edited_by_host: false,
+          source_fingerprint: beatMetaByKey.get(beatKey)?.sourceFingerprint ?? '',
+          model_id: writtenBy,
+          audio_status: 'pending' as const,
+          audio_error: null,
+          updated_at: new Date().toISOString(),
+        }))
+      if (rows.length > 0) {
+        await supabase
+          .from('reveal_lines')
+          .upsert(rows, { onConflict: 'reveal_id,beat_key' })
+      }
+    }
+
+    // Adult Robo-Prawn lines skip the script writer and are saved as written.
+    const verbatimLines = getVerbatimRevealLines(plan, onlyBeatKeys)
+    if (verbatimLines.size > 0) await saveLines(verbatimLines, VERBATIM_LINE_MODEL_ID)
+
     if (prompt.beatKeys.length === 0) {
       await supabase
         .from('reveals')
@@ -1095,52 +1212,14 @@ export async function runRevealScriptGenerationJob(params: {
       return { ok: false, error: parsed.error }
     }
 
-    const { data: existingRows } = await supabase
-      .from('reveal_lines')
-      .select('beat_key, edited_by_host')
-      .eq('reveal_id', revealId)
-
-    const editedSet = new Set(
-      (existingRows ?? [])
-        .filter((r) => Boolean(r.edited_by_host))
-        .map((r) => r.beat_key)
-    )
-
-    const beatMetaByKey = new Map(
-      plan.flatBeats.map((b) => [b.beatKey, b])
-    )
-    const nowIso = new Date().toISOString()
-
-    const rowsToUpsert = Array.from(parsed.linesByBeatKey.entries())
-      .filter(([beatKey]) => overwriteHostEdited || !editedSet.has(beatKey))
-      .map(([beatKey, text]) => {
-        const beatMeta = beatMetaByKey.get(beatKey)
-        return {
-          reveal_id: revealId,
-          competition_id: competitionId,
-          beat_key: beatKey,
-          text,
-          edited_by_host: false,
-          source_fingerprint: beatMeta?.sourceFingerprint ?? '',
-          model_id: modelId,
-          audio_status: 'pending' as const,
-          audio_error: null,
-          updated_at: nowIso,
-        }
-      })
-
-    if (rowsToUpsert.length > 0) {
-      await supabase
-        .from('reveal_lines')
-        .upsert(rowsToUpsert, { onConflict: 'reveal_id,beat_key' })
-    }
+    await saveLines(parsed.linesByBeatKey, modelId)
 
     await supabase
       .from('reveals')
       .update({
         status: 'ready',
         error_message: null,
-        updated_at: nowIso,
+        updated_at: new Date().toISOString(),
       })
       .eq('id', revealId)
 

@@ -1,6 +1,7 @@
 import {
   formatCompetitionDisplayName,
   sortPastWinsAscending,
+  type AiJudgeTone,
   type CompetitionResultsSummary,
   type CompetitionStage,
   type PrawnMedia,
@@ -148,6 +149,8 @@ export type RevealPlaceBeat =
       comment: string
       countedInResults: boolean
       isTopPick: boolean
+      /** Adult lines are read out as written, never rewritten by the PG script writer. */
+      tone: AiJudgeTone
     }
   | {
       kind: 'scores'
@@ -222,6 +225,7 @@ export type RevealSegment =
       aiJudgeSummary: {
         modelId: string
         overallCommentary: string | null
+        tone: AiJudgeTone
         countedInResults: boolean
       } | null
     }
@@ -403,12 +407,22 @@ function escapeRegExp(str: string): string {
 /**
  * Replaces mentions of any prawn's label in Judge or Robo-Prawn comments
  * (e.g. "Prawn C", "prawn c", "C's tail", standalone uppercase "C") with
- * "this prawn" / "this prawn's" so pre-unmask beats never spoil the letter.
+ * "this prawn" / "this prawn's" so pre-unmask beats never spoil the letter. Peelers know
+ * their own letter, so "Peeler C" and "the Prawn C peeler" are masked too. Past years'
+ * Reference Prawns ("2020-C") are not spoilers and stay.
+ *
+ * Judges may type "prawn a" for Prawn A. Robo-Prawn always writes letters as capitals, so with
+ * `aiWritten` a small "a" or "i" is left as English: "gave each prawn a 9".
  */
 export function maskPrawnLabelsInComment(
   comment: string,
-  labels: readonly string[]
+  labels: readonly string[],
+  {
+    replacement = 'this prawn',
+    aiWritten = false,
+  }: { replacement?: string; aiWritten?: boolean } = {}
 ): string {
+  const isPlainEnglish = (match: string) => aiWritten && /\s[ai](?:\s+peeler)?$/.test(match)
   const cleanLabels = Array.from(
     new Set(
       labels
@@ -422,21 +436,53 @@ export function maskPrawnLabelsInComment(
   const allLabelAlternation = cleanLabels.map(escapeRegExp).join('|')
   let result = comment
 
-  // 1. "Prawn C", "prawn c", "Prawn #C", "Prawn C's"
+  // 0. "the Prawn C peeler", "Prawn C's peeler", "Peeler C"
+  result = result.replace(
+    new RegExp(
+      `\\b(?:the\\s+)?(?:prawn\\s*#?\\s*(?:${allLabelAlternation})(?:['’]s)?\\s+peeler|peeler\\s*#?\\s*(?:${allLabelAlternation}))\\b`,
+      'gi'
+    ),
+    // "peeler a" is far more often "a peeler a week late" than a letter, so the letter
+    // itself has to be a capital.
+    (match, offset: number, whole: string) => {
+      if (isPlainEnglish(match)) return match
+      if (/^(?:the\s+)?peeler/i.test(match)) {
+        if (!/[A-Z0-9]$/.test(match)) return match
+        // "Worst peeler I have ever seen" is the pronoun. After a small "peeler", "I" is only a
+        // letter when nothing follows it in the phrase.
+        const endsPhrase = /^\s*(?:[.,!?;:)&]|and\b|or\b|$)/.test(whole.slice(offset + match.length))
+        if (/[\s#]I$/.test(match) && !match.includes('Peeler') && !endsPhrase) return match
+      }
+      return `${replacement}'s peeler`
+    }
+  )
+
+  // 1a. "Prawns A and B". "Prawns a week old" is plain English, so after the plural the letter
+  // has to be a capital that ends a phrase or starts a list.
+  result = result.replace(
+    new RegExp(
+      `\\b(?:[Tt]he\\s+)?[Pp]rawns\\s+(?:${allLabelAlternation})(?=\\s*(?:[.,!?;:)&]|and\\b|or\\b|$))`,
+      'g'
+    ),
+    replacement
+  )
+
+  // 1b. "Prawn C", "prawn c", "Prawn #C", "Prawn C's", "the Prawn C"
   const prawnPrefixedRegex = new RegExp(
-    `\\bprawn\\s*#?\\s*(?:${allLabelAlternation})(['’]s)?\\b`,
+    `\\b(?:the\\s+)?prawn\\s*#?\\s*(?:${allLabelAlternation})(['’]s)?\\b`,
     'gi'
   )
-  result = result.replace(prawnPrefixedRegex, (_match, possessive) =>
-    possessive ? "this prawn's" : 'this prawn'
-  )
+  result = result.replace(prawnPrefixedRegex, (match, possessive) => {
+    if (isPlainEnglish(match)) return match
+    return possessive ? `${replacement}'s` : replacement
+  })
 
   // 2. Possessive standalone label: "C's", "A's"
   const possessiveLabelRegex = new RegExp(
-    `\\b(?:${allLabelAlternation})['’]s\\b`,
+    `(?<!\\d{4}-)\\b(?:${allLabelAlternation})['’]s\\b`,
     'g'
   )
-  result = result.replace(possessiveLabelRegex, "this prawn's")
+  result = result.replace(possessiveLabelRegex, `${replacement}'s`)
 
   // 3. Standalone uppercase label tokens (excluding 'A' and 'I' which are common English words)
   const standaloneTokens = cleanLabels
@@ -444,10 +490,23 @@ export function maskPrawnLabelsInComment(
     .filter((l) => l !== 'A' && l !== 'I')
   if (standaloneTokens.length > 0) {
     const standaloneRegex = new RegExp(
-      `\\b(?:${standaloneTokens.map(escapeRegExp).join('|')})\\b`,
+      // "C-curve" is a shape, not Prawn C.
+      `(?<!\\d{4}-)\\b(?:${standaloneTokens.map(escapeRegExp).join('|')})\\b(?!-[a-z])`,
       'g'
     )
-    result = result.replace(standaloneRegex, 'this prawn')
+    result = result.replace(standaloneRegex, replacement)
+  }
+
+  // 4. "A" and "I" only where they cannot be English words: "better than A.", "B and A!"
+  const wordLikeTokens = cleanLabels.filter((l) => l === 'A' || l === 'I')
+  if (wordLikeTokens.length > 0) {
+    result = result.replace(
+      new RegExp(
+        `\\b(than|unlike|versus|vs\\.?|and|or|to|over|beats?)(\\s+)(?:${wordLikeTokens.join('|')})(?=\\s*(?:[.,!?;:)]|$))`,
+        'g'
+      ),
+      (_match, before, space) => `${before}${space}${replacement}`
+    )
   }
 
   return result
@@ -536,6 +595,7 @@ export function buildRevealPlan(params: {
     model_id: string
     overall_commentary: string | null
     top_pick_prawn_id: string | null
+    tone?: AiJudgeTone
     comments: readonly { prawn_id: string; comment: string }[]
   } | null
   pastWins: readonly {
@@ -689,7 +749,8 @@ export function buildRevealPlan(params: {
         ?.comment?.trim() ?? ''
     const aiCommentText = maskPrawnLabelsInComment(
       rawAiCommentText,
-      allPrawnLabels
+      allPrawnLabels,
+      { aiWritten: true }
     )
 
     const placePrefix = `place-${row.place}`
@@ -763,6 +824,7 @@ export function buildRevealPlan(params: {
         comment: aiCommentText,
         countedInResults: params.competition.aiJudgeCountInResults,
         isTopPick: params.activeAiVerdict.top_pick_prawn_id === row.prawnId,
+        tone: params.activeAiVerdict.tone ?? 'family',
       })
     }
 
@@ -910,8 +972,16 @@ export function buildRevealPlan(params: {
     aiJudgeSummary: params.activeAiVerdict
       ? {
           modelId: params.activeAiVerdict.model_id,
-          overallCommentary: params.activeAiVerdict.overall_commentary,
+          // Shown before the countdown, so no letter may get through.
+          overallCommentary: params.activeAiVerdict.overall_commentary
+            ? maskPrawnLabelsInComment(
+                params.activeAiVerdict.overall_commentary,
+                allPrawnLabels,
+                { replacement: 'one prawn', aiWritten: true }
+              )
+            : null,
           countedInResults: params.competition.aiJudgeCountInResults,
+          tone: params.activeAiVerdict.tone ?? 'family',
         }
       : null,
   })
@@ -1192,6 +1262,29 @@ export function buildRevealScriptResponseSchema(
   }
 }
 
+/** Adult Robo-Prawn beats: said word for word, and never shown to the PG script writer. */
+function isVerbatimBeat(beat: RevealPlaceBeat): boolean {
+  return beat.kind === 'roboComment' && beat.tone === 'adult'
+}
+
+/** The lines `buildRevealScriptPrompt` leaves out, ready to save as they are. */
+export function getVerbatimRevealLines(
+  plan: RevealPlan,
+  onlyBeatKeys?: readonly string[]
+): Map<string, string> {
+  const requested = onlyBeatKeys ? new Set(onlyBeatKeys) : null
+  const lines = new Map<string, string>()
+  for (const segment of plan.segments) {
+    if (segment.kind !== 'countdown' && segment.kind !== 'podium') continue
+    for (const beat of segment.places.flatMap((p) => p.beats)) {
+      if (isVerbatimBeat(beat) && (!requested || requested.has(beat.beatKey))) {
+        lines.set(beat.beatKey, beat.defaultText)
+      }
+    }
+  }
+  return lines
+}
+
 export function buildRevealScriptPrompt(params: {
   plan: RevealPlan
   onlyBeatKeys?: readonly string[]
@@ -1207,9 +1300,12 @@ export function buildRevealScriptPrompt(params: {
   const locationNickname = params.locationNickname?.trim() || null
   const locationBriefing = params.locationBriefing?.trim() || null
   const requestedSet = onlyBeatKeys ? new Set(onlyBeatKeys) : null
-  const targetBeats = requestedSet
-    ? plan.flatBeats.filter((b) => requestedSet.has(b.beatKey))
-    : plan.flatBeats
+  const verbatimLines = getVerbatimRevealLines(plan)
+  const targetBeats = plan.flatBeats.filter(
+    (b) =>
+      !verbatimLines.has(b.beatKey) &&
+      (!requestedSet || requestedSet.has(b.beatKey))
+  )
 
   const beatKeys = targetBeats.map((b) => b.beatKey)
   const sections: string[] = []
@@ -1244,7 +1340,11 @@ export function buildRevealScriptPrompt(params: {
       )
       if (seg.aiJudgeSummary) {
         sections.push(
-          `AI Judge (Judge Robo-Prawn, model ${seg.aiJudgeSummary.modelId}, ${seg.aiJudgeSummary.countedInResults ? 'Counted in Results' : 'Not Counted in Results'}): "${seg.aiJudgeSummary.overallCommentary ?? ''}"`
+          `AI Judge (Judge Robo-Prawn, model ${seg.aiJudgeSummary.modelId}, ${seg.aiJudgeSummary.countedInResults ? 'Counted in Results' : 'Not Counted in Results'})${
+            seg.aiJudgeSummary.tone === 'adult'
+              ? ': speaks for itself in this Reveal. Do not quote or imitate it.'
+              : `: "${seg.aiJudgeSummary.overallCommentary ?? ''}"`
+          }`
         )
       }
     } else if (seg.kind === 'moments') {
@@ -1294,6 +1394,8 @@ export function buildRevealScriptPrompt(params: {
             sections.push(
               `  - Judge Comment [${b.beatKey}] from ${b.judgeName} (${b.isBonus ? 'Bonus Judge' : `Nominated by ${b.nominatorName}`}${b.isTopPick ? ', ★ Top Pick' : ''}): "${b.comment}"`
             )
+          } else if (isVerbatimBeat(b)) {
+            continue
           } else if (b.kind === 'roboComment') {
             sections.push(
               `  - Robo-Prawn Comment [${b.beatKey}] (${b.countedInResults ? 'Counted in Results' : 'Not Counted in Results'}${b.isTopPick ? ', ★ AI Top Pick' : ''}): "${b.comment}"`
@@ -1727,6 +1829,39 @@ export function evaluateRevealStaleness(params: {
     failedClipPlaces,
     summaryText,
   }
+}
+
+/** Saved as `model_id` on Adult Robo-Prawn lines, which no script writer touched. */
+export const VERBATIM_LINE_MODEL_ID = 'verbatim'
+
+/**
+ * Whether playing this Reveal could put Adult Robo-Prawn lines on screen or on the speakers.
+ * The screen shows the Active AI Verdict, but the voice reads the saved lines. Those can still
+ * come from an earlier Adult verdict until the out-of-date parts are regenerated.
+ */
+export function mayRevealSwear(params: {
+  plan: RevealPlan
+  activeTone: AiJudgeTone | null
+  hasAdultVerdict: boolean
+  revealLines: ReadonlyArray<
+    Pick<RevealLineRecord, 'beat_key' | 'source_fingerprint' | 'model_id'>
+  >
+}): boolean {
+  if (params.activeTone === 'adult') return true
+  // A kept Host edit takes on the current fingerprint, so an old Adult line can look up to date.
+  if (params.revealLines.some((line) => line.model_id === VERBATIM_LINE_MODEL_ID)) return true
+  if (!params.hasAdultVerdict) return false
+  const savedFingerprints = new Map(
+    params.revealLines.map((line) => [line.beat_key, line.source_fingerprint])
+  )
+  return params.plan.flatBeats.some((beat) => {
+    const saved = savedFingerprints.get(beat.beatKey)
+    return (
+      beat.placeBeat?.kind === 'roboComment' &&
+      saved !== undefined &&
+      saved !== beat.sourceFingerprint
+    )
+  })
 }
 
 export type PlaybackArrivalState = {

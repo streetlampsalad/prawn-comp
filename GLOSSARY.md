@@ -43,12 +43,24 @@ A judge added by the host whom no peeler nominated.
 _Avoid_: Extra judge, guest judge, wildcard
 
 **AI Judge**:
-An optional, non-human judge the host can switch on for a competition; it scores every prawn blind like a judge, adds commentary, and is shown apart from the human judges.
+An optional, non-human judge the host can switch on for a competition; it scores every prawn without knowing who peeled it, adds commentary, and is shown apart from the human judges. It may also be shown what the submitted judges said.
 _Avoid_: Robot judge, bot, AI scorer
 
 **AI Verdict**:
 One complete judging run by the AI Judge, with its scores, comments, top pick and overall commentary; a competition can have many, and the host chooses which one is active.
 _Avoid_: AI run, AI result, AI scorecard
+
+**Blind Verdict**:
+An AI verdict made from the photos, videos, criteria and rules alone, without seeing any judge's scorecard.
+_Avoid_: Uninformed verdict, solo run
+
+**Informed Verdict**:
+An AI verdict that was also shown the scores and comments of the judges who had submitted when it started.
+_Avoid_: Combined verdict, final verdict
+
+**Tone**:
+Whether an AI verdict's comments are Family (cheeky but always kind) or Adult (18+: swears and roasts the prawns, the peelers and the judges in jest). Tone never changes a score.
+_Avoid_: Mode, NSFW, style, persona
 
 **Reference Prawn**:
 A prawn from a past year's competition, with its year and placing, that the AI Judge studies as an example of good or poor peeling; it never takes part in the current competition.
@@ -191,7 +203,7 @@ A full-screen, last-to-first presentation of the ranking for sharing with the fa
 _Avoid_: Ceremony, presentation, slideshow
 
 **Reveal Script**:
-The AI-written, host-editable lines the announcer says throughout the reveal; a light-hearted roast of the prawns, never of the peelers.
+The AI-written, host-editable lines the announcer says throughout the reveal; a light-hearted roast of the prawns, never of the peelers. The exception is an Adult AI verdict's own lines, which are read out exactly as written.
 _Avoid_: Commentary, narration, copy
 
 **Unmask**:

@@ -1,6 +1,7 @@
 export type GeminiErrorCategory =
   | 'busy'
   | 'rate_limited'
+  | 'no_credit'
   | 'model_rejected'
   | 'auth'
   | 'unknown'
@@ -174,6 +175,11 @@ export function classifyGeminiError(err: unknown): ClassifiedGeminiError {
     return { category: 'busy', rawCode, rawStatus, rawMessage }
   }
 
+  // Google sends an empty prepaid balance as RESOURCE_EXHAUSTED too, so check it first.
+  if (rawCode === 402 || /prepayment credits are depleted/i.test(rawMessage)) {
+    return { category: 'no_credit', rawCode, rawStatus, rawMessage }
+  }
+
   if (rawCode === 429 || rawStatus === 'RESOURCE_EXHAUSTED') {
     return { category: 'rate_limited', rawCode, rawStatus, rawMessage }
   }
@@ -242,6 +248,8 @@ export function formatGeminiErrorPlainly(err: unknown): string {
       return 'Gemini is busy right now (not a credit issue). Try again in a minute or pick another model.'
     case 'rate_limited':
       return 'Too many requests. Wait a minute and try again.'
+    case 'no_credit':
+      return 'The Gemini account is out of prepaid credit. Top it up in Google AI Studio, then try again.'
     case 'model_rejected':
       return "This model didn't accept the request. Try a Flash model."
     case 'auth':
@@ -256,7 +264,7 @@ export function formatGeminiErrorPlainly(err: unknown): string {
  * Pure retry policy for AI Verdict runs (Issue #45).
  * - On `busy`: up to 3 attempts total (retries on attempt 1 (~5s) and attempt 2 (~15s), stops on attempt 3).
  * - On `rate_limited`: 1 retry after ~20s (retries on attempt 1, stops on attempt 2).
- * - Never retries `model_rejected`, `auth`, or `unknown`.
+ * - Never retries `no_credit`, `model_rejected`, `auth`, or `unknown`.
  */
 export function evaluateGeminiRetryPolicy(params: {
   category: GeminiErrorCategory

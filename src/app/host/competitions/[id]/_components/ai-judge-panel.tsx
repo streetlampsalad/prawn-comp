@@ -5,18 +5,45 @@ import {
   toggleAiJudgeEnabledAction,
   startAiVerdictAction,
   toggleAiJudgeCountInResultsAction,
+  setAiJudgeToneAction,
   setActiveAiVerdictAction,
 } from '@/app/host/actions/ai-judge'
 import {
   calculateJudgeTotal,
   canActivateAiVerdict,
+  countJudgesSubmittedSince,
   formatAiVerdictDuration,
+  summarizeJudgeProgress,
+  type AiVerdict,
 } from '@/lib/competition/domain'
 import { useHostCompetition } from './host-competition-context'
+
+const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`
+
+/** What tone a verdict was written in, and whether it saw the Judges. */
+function VerdictBadges({ verdict }: { verdict: AiVerdict }) {
+  const seen = verdict.judges_seen_count ?? 0
+  const isAdult = verdict.tone === 'adult'
+  return (
+    <>
+      <span
+        className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+          isAdult ? 'bg-rose-100 text-rose-900' : 'bg-sky-100 text-sky-900'
+        }`}
+      >
+        {isAdult ? 'Adult' : 'Family'}
+      </span>
+      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
+        {seen > 0 ? `Saw ${plural(seen, 'Judge')}` : 'Blind'}
+      </span>
+    </>
+  )
+}
 
 export function AiJudgePanel() {
   const {
     competition,
+    judges,
     criteria,
     prawns,
     aiVerdicts,
@@ -38,6 +65,12 @@ export function AiJudgePanel() {
     inspectedVerdictId,
     setInspectedVerdictId,
   } = useHostCompetition()
+  const isAdult = competition.ai_judge_tone === 'adult'
+  const judgeProgress = summarizeJudgeProgress(judges)
+  const submittedSinceActive =
+    isJudging && activeAiVerdict && !runningAiVerdict
+      ? countJudgesSubmittedSince(judges, activeAiVerdict.started_at)
+      : 0
   return (
     <>
       <section className="rounded-2xl border border-amber-200/80 bg-white p-5 shadow-xs">
@@ -80,8 +113,9 @@ export function AiJudgePanel() {
                 ) : null}
               </div>
               <p className="mt-0.5 text-xs text-slate-600">
-                Let Judge Robo-Prawn score every Prawn blind from Prawn Labels,
-                photos, videos, Criteria, and Rules.
+                Judge Robo-Prawn scores every Prawn from its photos and videos.
+                It can judge blind, or also use the scores and comments of the
+                Judges who have submitted.
               </p>
               <div className="mt-1.5 flex flex-wrap items-center gap-3 text-xs">
                 {competition.ai_last_model_id ? (
@@ -101,8 +135,7 @@ export function AiJudgePanel() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              {isJudging &&
-              (competition.ai_judge_enabled || aiVerdicts.length > 0) ? (
+              {isJudging && aiVerdicts.length > 0 ? (
                 <button
                   type="button"
                   disabled={
@@ -182,6 +215,52 @@ export function AiJudgePanel() {
             </div>
           </div>
 
+          <div className="mt-3 flex items-center justify-between gap-3 border-t border-slate-100 pt-3">
+            <div className="min-w-0 text-xs">
+              <p id="ai-tone-label" className="font-semibold text-slate-900">
+                Adult comments (18+)
+              </p>
+              <p id="ai-tone-detail" className="mt-0.5 text-slate-600">
+                {isAdult
+                  ? 'Swears and roasts the prawns, the peelers and any Judges it has seen.'
+                  : 'Family friendly: cheeky but always kind.'}{' '}
+                Applies to the next verdict and never changes a score.
+              </p>
+            </div>
+            <PendingButton
+              type="button"
+              role="switch"
+              aria-checked={isAdult}
+              aria-labelledby="ai-tone-label"
+              aria-describedby="ai-tone-detail"
+              pending={isActionPending('set-ai-judge-tone')}
+              disabled={isClosed || isPending}
+              pendingLabel="Saving…"
+              onClick={() => {
+                const next = isAdult ? 'family' : 'adult'
+                const fd = new FormData()
+                fd.set('competition_id', competition.id)
+                fd.set('tone', next)
+                runAction(
+                  'set-ai-judge-tone',
+                  () => setAiJudgeToneAction(fd),
+                  next === 'adult'
+                    ? '🤖 Adult comments are on for the next AI Verdict.'
+                    : '🤖 The next AI Verdict will be family friendly.',
+                  undefined,
+                  { type: 'ai-judge-tone', value: next },
+                )
+              }}
+              className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                isAdult
+                  ? 'bg-rose-700 text-white hover:bg-rose-800'
+                  : 'border border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
+              }`}
+            >
+              {isAdult ? 'ON' : 'OFF'}
+            </PendingButton>
+          </div>
+
           {!geminiApiKeyConfigured ? (
             <p className="mt-2 rounded-xl border border-amber-200 bg-amber-50/80 px-3 py-2 text-xs text-amber-950">
               ⚠️ <strong>No Gemini API key configured:</strong> Add{' '}
@@ -211,9 +290,12 @@ export function AiJudgePanel() {
                     </span>
                   </div>
                   <p className="text-slate-600">
-                    Inspecting blind Prawn Labels, photos, videos, Criteria, and
-                    Rules in the background. You can safely close this tab and
-                    come back anytime.
+                    Studying the photos and videos
+                    {(runningAiVerdict.judges_seen_count ?? 0) > 0
+                      ? `, plus the scorecards of ${plural(runningAiVerdict.judges_seen_count ?? 0, 'Judge')},`
+                      : ' blind'}{' '}
+                    in the background. You can safely close this tab and come
+                    back anytime.
                   </p>
                 </div>
               ) : null}
@@ -250,6 +332,10 @@ export function AiJudgePanel() {
                           const fd = new FormData()
                           fd.set('competition_id', competition.id)
                           fd.set('model_id', latestAiVerdict.model_id)
+                          fd.set(
+                            'include_judges',
+                            String((latestAiVerdict.judges_seen_count ?? 0) > 0),
+                          )
                           runAction(
                             'retry-ai-verdict',
                             () => startAiVerdictAction(fd),
@@ -286,6 +372,7 @@ export function AiJudgePanel() {
                       <span className="rounded-md bg-white px-2 py-0.5 font-mono text-[11px] text-slate-700">
                         {activeAiVerdict.model_id}
                       </span>
+                      <VerdictBadges verdict={activeAiVerdict} />
                       {activeAiVerdict.top_pick_prawn_id ? (
                         <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-semibold text-amber-900">
                           ★ AI Top Pick: Prawn{' '}
@@ -343,6 +430,31 @@ export function AiJudgePanel() {
                       </PendingButton>
                     </div>
                   </div>
+
+                  {(activeAiVerdict.judges_seen_count ?? 0) > 0 ? (
+                    <p className="text-[11px] text-slate-600">
+                      This verdict saw the Judges&apos; scores, so counting it in
+                      results partly counts those Judges twice.
+                    </p>
+                  ) : null}
+
+                  {submittedSinceActive > 0 ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-950">
+                      <p>
+                        {plural(submittedSinceActive, 'more Judge')}{' '}
+                        {submittedSinceActive === 1 ? 'has' : 'have'} submitted
+                        since this verdict.
+                      </p>
+                      <button
+                        type="button"
+                        disabled={!geminiApiKeyConfigured || isPending}
+                        onClick={() => openAiModelPicker('start_verdict')}
+                        className="rounded-lg border border-sky-300 bg-white px-3 py-1.5 font-semibold text-sky-950 hover:bg-sky-100 disabled:opacity-50"
+                      >
+                        Re-judge…
+                      </button>
+                    </div>
+                  ) : null}
 
                   {activeAiVerdict.overall_commentary ? (
                     <p className="rounded-xl border border-amber-200/70 bg-white p-3 text-xs italic text-slate-700">
@@ -422,7 +534,11 @@ export function AiJudgePanel() {
                 </div>
               ) : !runningAiVerdict && latestAiVerdict?.status !== 'failed' ? (
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
-                  <span>No AI Verdict has been generated yet.</span>
+                  <span>
+                    {isJudging
+                      ? `${judgeProgress.submitted.length} of ${plural(judgeProgress.total, 'Judge')} submitted. You can start Judge Robo-Prawn at any time.`
+                      : 'No AI Verdict has been generated yet.'}
+                  </span>
                   {isJudging && geminiApiKeyConfigured ? (
                     <button
                       type="button"
@@ -497,6 +613,7 @@ export function AiJudgePanel() {
                                     ? 'Running…'
                                     : 'Failed'}
                               </span>
+                              <VerdictBadges verdict={verdict} />
                               {isThisActive ? (
                                 <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-950">
                                   Active Verdict

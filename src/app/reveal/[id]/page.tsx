@@ -18,9 +18,11 @@ import {
   canCreateReveal,
   generateRevealCartoonSnapshotPath,
   isRevealClipStuckGenerating,
+  mayRevealSwear,
   type RevealClipRecord,
   type RevealLineRecord,
 } from '@/lib/competition/reveal'
+import { AdultRevealGate } from './adult-reveal-gate'
 import { RevealPlayerClient } from './reveal-player-client'
 import { REVEAL_SIGNED_URL_SECONDS } from '@/lib/supabase/signed-urls'
 
@@ -72,7 +74,7 @@ async function RevealPageData({
     supabase
       .from('competitions')
       .select(
-        'id, name, year, deadline, rules, stage, welcome_banner_path, ai_judge_enabled, ai_judge_count_in_results, active_ai_verdict_id, ai_last_model_id, location_nickname, location_address, location_place_id, location_lat, location_lng, created_at'
+        'id, name, year, deadline, rules, stage, welcome_banner_path, ai_judge_enabled, ai_judge_count_in_results, ai_judge_tone, active_ai_verdict_id, ai_last_model_id, location_nickname, location_address, location_place_id, location_lat, location_lng, created_at'
       )
       .eq('id', id)
       .single(),
@@ -119,7 +121,7 @@ async function RevealPageData({
     supabase
       .from('ai_verdicts')
       .select(
-        'id, competition_id, model_id, status, gemini_interaction_id, started_at, finished_at, tokens_used, error_message, raw_error_code, raw_error_status, raw_error_message, attempt_count, overall_commentary, top_pick_prawn_id, created_at'
+        'id, competition_id, model_id, status, gemini_interaction_id, started_at, finished_at, tokens_used, error_message, raw_error_code, raw_error_status, raw_error_message, attempt_count, overall_commentary, top_pick_prawn_id, tone, judges_seen_count, created_at'
       )
       .eq('competition_id', id)
       .order('started_at', { ascending: false }),
@@ -385,6 +387,7 @@ async function RevealPageData({
           model_id: activeAiVerdict.model_id,
           overall_commentary: activeAiVerdict.overall_commentary,
           top_pick_prawn_id: activeAiVerdict.top_pick_prawn_id,
+          tone: activeAiVerdict.tone,
           comments: activeAiComments.map((c) => ({
             prawn_id: c.prawn_id,
             comment: c.comment,
@@ -467,19 +470,31 @@ async function RevealPageData({
   }
 
   return (
-    <RevealPlayerClient
-      competition={competition}
-      plan={plan}
-      eligibility={eligibility}
-      championPastWinStatus={championPastWinStatus}
-      reveal={revealData ?? null}
-      revealLines={revealLines}
-      revealClips={revealClips}
-      comments={comments}
-      judges={judges}
-      prawns={prawns}
-      initialPreviewOpen={searchParams?.preview === '1'}
-    />
+    <AdultRevealGate
+      competitionId={competition.id}
+      mayRevealSwear={mayRevealSwear({
+        plan,
+        activeTone: activeAiVerdict?.tone ?? null,
+        hasAdultVerdict: aiVerdicts.some(
+          (v) => v.tone === 'adult' && v.status === 'succeeded'
+        ),
+        revealLines,
+      })}
+    >
+      <RevealPlayerClient
+        competition={competition}
+        plan={plan}
+        eligibility={eligibility}
+        championPastWinStatus={championPastWinStatus}
+        reveal={revealData ?? null}
+        revealLines={revealLines}
+        revealClips={revealClips}
+        comments={comments}
+        judges={judges}
+        prawns={prawns}
+        initialPreviewOpen={searchParams?.preview === '1'}
+      />
+    </AdultRevealGate>
   )
 }
 
