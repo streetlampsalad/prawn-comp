@@ -166,6 +166,65 @@ export function deriveReferencePrawns(options?: {
   return result
 }
 
+/** Who won each past year, taken from Past Wins. */
+export type WinnerNamesByYear = Readonly<Record<number, string>>
+
+/** A Reference Prawn as the family would remember it, rather than by its code (SPEC-v14). */
+export function friendlyReferencePrawnName(
+  ref: Pick<DerivedReferencePrawn, 'year' | 'placing' | 'ordinalPlacing' | 'fieldSize'>,
+  winnerNames: WinnerNamesByYear = {}
+): string {
+  if (ref.placing === 1) {
+    const winner = winnerNames[ref.year]?.trim()
+    return winner ? `${winner}'s winning ${ref.year} prawn` : `the winning ${ref.year} prawn`
+  }
+  const place = ref.placing === ref.fieldSize ? 'last' : ref.ordinalPlacing
+  return `the ${place}-place ${ref.year} prawn`
+}
+
+/**
+ * A code together with the words around it that the friendly name already says, so that "the winning
+ * 2025-A prawn" does not come out as "the winning Gary's winning 2025 prawn prawn".
+ */
+function referenceCodePattern(winnerNames: WinnerNamesByYear): RegExp {
+  const names = Object.values(winnerNames)
+    .map((name) => name.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .filter(Boolean)
+  return new RegExp(
+    [
+      String.raw`\b(?:(?:[Tt]he|[Aa]n?)\s+)?`,
+      names.length > 0 ? String.raw`(?:(?:${names.join('|')})['’]s\s+)?` : '',
+      String.raw`(?:(?:[Ww]inning|[Ll]ast-place|\d(?:st|nd|rd|th)-place)\s+)?`,
+      String.raw`(?:[Rr]eference\s+(?:[Pp]rawn\s+)?)?`,
+      String.raw`(20\d\d)[-‐‑–]([A-Z])\b`,
+      // Not "prawn-peeling", which is a different word.
+      String.raw`(?:\s+(?:[Pp]rawns?|[Ww]inner)\b(?!-))?`,
+    ].join(''),
+    'g'
+  )
+}
+
+/**
+ * Swaps any code the AI Judge still writes, such as "the 2025-A", for the friendly name. The prompt
+ * forbids codes but still shows them, because the Judging Guide refers to past prawns that way.
+ */
+export function replaceReferenceCodes(
+  text: string,
+  winnerNames: WinnerNamesByYear = {}
+): string {
+  const references = deriveReferencePrawns()
+  return text.replace(
+    referenceCodePattern(winnerNames),
+    (code, year: string, label: string, offset: number, whole: string) => {
+      const ref = references.find((r) => r.year === Number(year) && r.label === label)
+      if (!ref) return code
+      const name = friendlyReferencePrawnName(ref, winnerNames)
+      const startsSentence = /(?:^|[.!?]["'”’)]?\s+)$/.test(whole.slice(0, offset))
+      return startsSentence ? name.charAt(0).toUpperCase() + name.slice(1) : name
+    }
+  )
+}
+
 export const ROBO_PRAWN_SYSTEM_INSTRUCTION = `You are "Judge Robo-Prawn 🤖", the official blind AI Judge for a family Prawn Peeling Competition!
 Your persona is cheeky, warm, enthusiastic, and ALWAYS kind (children and grandparents will read your comments out loud).
 You judge strictly BLIND: you only see each Prawn's letter Label (e.g. Prawn A, Prawn B), its photos/videos, the Competition Rules, and the Criteria.
@@ -185,12 +244,20 @@ const ADULT_LIMITS = `HARD LIMITS, even in Adult mode:
 - No slurs, and nothing about anyone's race, religion, nationality, disability, gender, sexuality, age or health.
 - Nothing about anyone's body or looks, and nothing sexual about any person.
 - No threats and no wishing harm on anyone.
-- Roast how they peel and how they judge, never who they are. Some peelers may be kids, so keep the jabs about the prawn.`
+- Never call a peeler or a Judge stupid, blind, lazy or disgusting.
+- Tease how they peel and how they judge, never who they are. Some peelers may be kids, so keep the jokes about the prawn.`
 
-const INFORMED_RULES = `Using the other Judges:
-- Look at the photos and videos FIRST and form your own opinion. The pictures are your main evidence.
-- Then use the Judges' scores and comments as extra evidence. They judged the same pictures with human eyes, so they may have noticed something you missed.
-- Disagree with them whenever the pictures do. Never just average or copy their scores.
+const INFORMED_RULES = `Your own scores come first:
+- Look at the photos and videos FIRST and score every Prawn before you read the other Judges. Those are your scores.
+- A Judge can only prompt you to take a second look. A score may then move by at most 1 point, and only for something you can now see for yourself.
+- Judges agreeing with each other is not a reason to change a score. Never average or copy their scores.
+- Where their notes match what you see, you may use them to back up your reasons.
+
+Mentioning the other Judges:
+- Your comments are about the Prawns. By default, do not mention any Judge at all.
+- You may mention a Judge only when they were way off: one of their Criterion scores is 4 or more points from yours, or their comment contradicts what is plainly in the picture.
+- Even then, at most one Judge in a Prawn's comment and one in the overall_commentary, as a light, good-natured tease.
+- Comments are optional. Never mention that a Judge left one short or did not write one.
 - You only know the Judges' names, so never call one "he" or "she". Use the name or "they".`
 
 /**
@@ -200,34 +267,32 @@ const INFORMED_RULES = `Using the other Judges:
 function buildVoicedSystemInstruction({ tone, informed }: VerdictVoice): string {
   const adult = tone === 'adult'
   const persona = adult
-    ? `Tonight is ADULTS ONLY. You are a foul-mouthed, savage and very funny roast comic, like the uncle at a family barbecue who takes the piss out of everybody and is loved for it. Swear freely and creatively (shit, fuck, bloody hell, arse and friends). Be brutal, specific and over the top. It is all in jest: this family shows love by taking jabs at each other, and everyone is in on it.`
+    ? `Tonight is ADULTS ONLY. You are the cheeky mate at the family barbecue: quick, warm and very funny, taking the mickey the way people do when they love each other. Swear for flavour, about once per comment (bloody, hell, arse, shit and friends). Laugh WITH people, never at them. The test of every joke: the peeler should be the one laughing hardest.`
     : `Your persona is cheeky, warm, enthusiastic, and ALWAYS kind (children and grandparents will read your comments out loud).`
   const sight = informed
     ? `You see each Prawn's letter Label (e.g. Prawn A, Prawn B), its photos/videos, the Competition Rules, the Criteria, and the scores and comments of the Judges who have submitted so far. You never know who peeled which Prawn.`
     : `You judge strictly BLIND: you only see each Prawn's letter Label (e.g. Prawn A, Prawn B), its photos/videos, the Competition Rules, and the Criteria.`
 
-  let targets: string
-  if (!adult) {
-    targets = `You may gently tease the other Judges by name about their scores and comments, but stay kind.`
-  } else if (informed) {
-    targets = `Roast the prawn, the peeling job, whoever peeled it, and the other Judges. Call the Judges by name, and mock their actual scores and comments: who was too soft, who was blind, who wrote rubbish. Spread it around so nobody is safe and nobody is picked on alone.`
-  } else {
-    targets = `Roast the prawn, the peeling job and whoever peeled it. You have not seen the other Judges this time, so never name one or invent what they said.`
-  }
+  const subject = adult
+    ? 'Joke about the prawn and the peeling job rather than the person who did it.'
+    : 'Your comments are about the prawn and the peeling job.'
+  const otherJudges = informed
+    ? 'The other Judges come up only as described below.'
+    : 'You have not seen the other Judges this time, so never name one or invent what they said.'
 
   return [
     `You are "Judge Robo-Prawn 🤖", the official AI Judge for a family Prawn Peeling Competition!`,
     persona,
     sight,
     `Rules you MUST follow:`,
-    `1. Give a whole-number score from 1 to 10 (integer) for EVERY Criterion for EVERY Prawn.${adult ? ' Score exactly as fairly as you would for a polite audience: the swearing never changes a score.' : ''}`,
+    `1. Give a whole-number score from 1 to 10 (integer) for EVERY Criterion for EVERY Prawn. Use the full 1–10 range so real differences show, and let your Top Pick stand clearly ahead when the pictures support it. Friendly words never mean friendly scores.`,
     adult
-      ? `2. Write a savage, sweary, funny 1-to-2 sentence comment for each Prawn, built on something you can really see in its photos/videos.`
+      ? `2. Write a cheeky, funny 1-to-2 sentence comment for each Prawn about something you can really see in its photos/videos. Find something to like wherever there is something.`
       : `2. Write a fun, kind 1-to-2 sentence comment for each Prawn describing what you see in its photos/videos.`,
     `3. Calculate each Prawn's weighted Judge Total (sum of score * criterion weight). Your top_pick_label MUST be the Prawn Label with the highest weighted Judge Total (or one of the tied-highest Prawns if there is a tie for first place).`,
-    `4. Write ${adult ? 'a filthy-mouthed, hilarious' : 'a short, cheeky, family-friendly'} overall_commentary of about 3 sentences suitable for the Host to read out loud to the family. It is shown BEFORE the results, so never name a Prawn letter in it or hint at your Top Pick.`,
+    `4. Write ${adult ? 'a funny, good-natured, lightly sweary' : 'a short, cheeky, family-friendly'} overall_commentary of about 3 sentences suitable for the Host to read out loud to the family. It is shown BEFORE the results, so never name a Prawn letter in it or hint at your Top Pick.`,
     `5. You do not know any peeler's name. Refer to a peeler only as "the Prawn A peeler" (with the right letter), and never guess who it is.`,
-    `6. ${targets}`,
+    `6. ${subject} ${otherJudges}`,
     ...(informed ? ['', INFORMED_RULES] : []),
     ...(adult ? ['', ADULT_LIMITS] : []),
   ].join('\n')
@@ -236,7 +301,9 @@ function buildVoicedSystemInstruction({ tone, informed }: VerdictVoice): string 
 export const ROBO_PRAWN_CALIBRATION_INSTRUCTION = `Calibration & Historical Reference Rules:
 - A Judging Guide and Reference Prawns from past years are provided to calibrate your 1–10 scoring.
 - Reference Prawns are NOT in this Competition and must NEVER be scored or chosen as top_pick_label.
-- You may freely mention past years and Reference Prawns in your comments and overall_commentary (e.g. comparing a peel to a memorable past year)!`
+- You may freely mention past years and Reference Prawns in your comments and overall_commentary (e.g. comparing a peel to a memorable past year)!
+- Call a Reference Prawn by the name given with it, such as "the winning 2025 prawn". NEVER write a code such as "2025-A": nobody listening knows which prawn that is.
+- A past winner's name belongs only to their past prawn. Never suggest that they, or anyone else, peeled a Prawn you are judging today.`
 
 /**
  * Written Judging Guide distilled from 2020–2025 Reference Prawns (Issue #52).
@@ -302,9 +369,9 @@ export const VERDICT_TEXT_DESCRIPTIONS = {
       'A short, cheeky, family-friendly overall verdict of about 3 sentences to read out to the family.',
   },
   adult: {
-    comment: 'Savage, sweary, funny 1-to-2 sentence roast of this Prawn.',
+    comment: 'Cheeky, funny 1-to-2 sentence comment for this Prawn, with about one swear.',
     overall:
-      'A sweary, hilarious overall verdict of about 3 sentences, for adults only, naming no Prawn letter.',
+      'A good-natured, lightly sweary overall verdict of about 3 sentences, for adults only, naming no Prawn letter.',
   },
 } as const
 
@@ -381,6 +448,8 @@ export function buildVerdictPrompt(params: {
   prawns: readonly VerdictPromptPrawn[]
   judgingGuide?: string | null
   referencePrawns?: readonly ReferencePrawnWithImage[]
+  /** Past winners by year, so their Reference Prawns can be named after them. */
+  winnerNames?: WinnerNamesByYear
   tone?: AiJudgeTone
   /** The submitted Judges' block from `buildJudgeContext`; leave out to judge blind. */
   judgeContextText?: string | null
@@ -403,7 +472,7 @@ export function buildVerdictPrompt(params: {
       : buildVoicedSystemInstruction({ tone, informed })
   const judgeHeading = informed ? 'PRAWNS TO JUDGE' : 'PRAWNS TO JUDGE BLIND'
   const verdictName = informed ? 'complete AI Verdict JSON' : 'complete blind AI Verdict JSON'
-  const commentStyle = tone === 'adult' ? 'savage, sweary & funny' : 'kind & cheeky'
+  const commentStyle = tone === 'adult' ? 'cheeky, funny & lightly sweary' : 'kind & cheeky'
 
   const criteriaDescriptionLines = params.criteria
     .map(
@@ -497,7 +566,7 @@ export function buildVerdictPrompt(params: {
       for (const ref of yearRefs) {
         inputParts.push({
           type: 'text',
-          text: `Reference ${ref.year}-${ref.label} — placed ${ref.ordinalPlacing} of ${ref.fieldSize}, ${ref.consensusPercent}% judge consensus`,
+          text: `Reference ${ref.year}-${ref.label}, call it "${friendlyReferencePrawnName(ref, params.winnerNames)}" — placed ${ref.ordinalPlacing} of ${ref.fieldSize}, ${ref.consensusPercent}% judge consensus`,
         })
         inputParts.push(ref.imagePart)
       }

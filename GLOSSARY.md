@@ -23,7 +23,7 @@ The AI-drawn cartoon likeness of a peeler made from their portrait, approved by 
 _Avoid_: Caricature, avatar, cartoon
 
 **Past Win**:
-A year a peeler is recorded by the host as having won the competition; every year has at most one winner. Past wins are shown in the Reveal but never to judges, apart from the reigning champion's crown.
+A year a peeler is recorded by the host as having won the competition; every year has at most one winner. Past wins are shown in the Reveal, and the AI Judge is told them so it can name past winning prawns. Judges never see them, apart from the reigning champion's crown.
 _Avoid_: Title, trophy, championship, victory
 
 **Reigning Champion**:
@@ -59,7 +59,7 @@ An AI verdict that was also shown the scores and comments of the judges who had 
 _Avoid_: Combined verdict, final verdict
 
 **Tone**:
-Whether an AI verdict's comments are Family (cheeky but always kind) or Adult (18+: swears and roasts the prawns, the peelers and the judges in jest). Tone never changes a score.
+Whether an AI verdict's comments are Family (cheeky but always kind) or Adult (18+: the same playful ribbing with some swearing). Tone never changes a score.
 _Avoid_: Mode, NSFW, style, persona
 
 **Reference Prawn**:

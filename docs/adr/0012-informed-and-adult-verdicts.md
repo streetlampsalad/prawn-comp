@@ -1,5 +1,7 @@
 # The AI Judge may see the other Judges' scorecards and may swear
 
+> Amended by [ADR 0014](./0014-ai-judge-knows-past-winners.md): past winners' names are now sent. [SPEC-v14](../SPEC-v14.md) also softens the Adult tone and mentions a Judge only when way off.
+
 The Host wants Judge Robo-Prawn to use what the other **Judges** thought, and to join in when the family takes jabs at each other. Until now it was always blind ([ADR 0002](./0002-gemini-ai-judge.md)) and always kind ([ADR 0003](./0003-ai-judge-reference-prawns.md)). This amends both.
 
 An **AI Verdict** can now be an **Informed Verdict**: it is shown the scores and comments of every Judge who has submitted when it starts, however many that is. The Host chooses for each run, and a **Blind Verdict** is still available. "Blind" now means blind to the other Judges. No verdict ever knows who peeled which **Prawn**.

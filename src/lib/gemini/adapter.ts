@@ -73,11 +73,13 @@ import {
   buildVerdictPrompt,
   buildVerdictResponseSchema,
   deriveReferencePrawns,
+  replaceReferenceCodes,
   type DerivedReferencePrawn,
   type HistoricalYearScheme,
   type RawReferencePrawn,
   type ReferencePrawnWithImage,
   type VerdictPromptPrawn,
+  type WinnerNamesByYear,
 } from './calibration'
 
 export {
@@ -305,6 +307,28 @@ async function loadReferencePrawnsWithInlineImages(params: {
   )
 }
 
+/**
+ * Past winners by year, so Robo-Prawn can say "Gary's winning 2025 prawn" (SPEC-v14). Names are a
+ * nicety, so a failed read just leaves them out.
+ */
+async function loadPastWinnerNames(supabase: SupabaseClient): Promise<WinnerNamesByYear> {
+  try {
+    const [wins, peelers] = await Promise.all([
+      supabase.from('peeler_past_wins').select('peeler_id, year'),
+      supabase.from('peelers').select('id, name'),
+    ])
+    const names = new Map((peelers.data ?? []).map((p) => [p.id, p.name]))
+    return Object.fromEntries(
+      (wins.data ?? []).flatMap((win) => {
+        const name = names.get(win.peeler_id)
+        return name ? [[win.year, name]] : []
+      })
+    )
+  } catch {
+    return {}
+  }
+}
+
 async function finalizeVerdictFromOutput(params: {
   supabase: SupabaseClient
   verdictId: string
@@ -382,12 +406,14 @@ async function finalizeVerdictFromOutput(params: {
     }
   }
 
+  const winnerNames = await loadPastWinnerNames(supabase)
+
   if (parsed.comments.length > 0) {
     const commentRows = parsed.comments.map((c) => ({
       verdict_id: verdictId,
       competition_id: competitionId,
       prawn_id: c.prawn_id,
-      comment: c.comment,
+      comment: replaceReferenceCodes(c.comment, winnerNames),
     }))
     const { error: commentErr } = await supabase
       .from('ai_verdict_comments')
@@ -417,7 +443,7 @@ async function finalizeVerdictFromOutput(params: {
       status: 'succeeded',
       finished_at: finishedAt,
       tokens_used: tokensUsed,
-      overall_commentary: parsed.overallCommentary,
+      overall_commentary: replaceReferenceCodes(parsed.overallCommentary, winnerNames),
       top_pick_prawn_id: parsed.topPickPrawnId,
       error_message: null,
       raw_error_code: null,
@@ -604,12 +630,17 @@ async function buildPromptForVerdict(params: {
   tone: AiJudgeTone
   judgeContextText: string | null
 }) {
+  const [referencePrawns, winnerNames] = await Promise.all([
+    fetchReferencePrawnsWithInlineImages({ supabase: params.supabase }),
+    loadPastWinnerNames(params.supabase),
+  ])
   return buildVerdictPrompt({
     rules: params.inputs.rules,
     criteria: params.inputs.criteria,
     prawns: params.prawns,
     judgingGuide: JUDGING_GUIDE,
-    referencePrawns: await fetchReferencePrawnsWithInlineImages({ supabase: params.supabase }),
+    referencePrawns,
+    winnerNames,
     tone: params.tone,
     judgeContextText: params.judgeContextText,
   })

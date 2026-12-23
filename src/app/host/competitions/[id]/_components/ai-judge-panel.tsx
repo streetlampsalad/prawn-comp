@@ -223,7 +223,7 @@ export function AiJudgePanel() {
               </p>
               <p id="ai-tone-detail" className="mt-0.5 text-slate-600">
                 {isAdult
-                  ? 'Swears and roasts the prawns, the peelers and any Judges it has seen.'
+                  ? 'Swears a bit and pokes fun at the prawns and the peeling.'
                   : 'Family friendly: cheeky but always kind.'}{' '}
                 Applies to the next verdict and never changes a score.
               </p>
