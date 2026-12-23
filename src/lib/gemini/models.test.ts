@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   GEMINI_MODELS,
   buildJudgeGenerationConfig,
+  buildJudgeVideoSettings,
   normalizeModelId,
 } from './models'
 
@@ -45,7 +46,12 @@ describe('buildJudgeGenerationConfig', () => {
     })
   })
 
-  it('leaves it out for Gemini 2.x, which rejects thinking_level', () => {
+  it('asks for detailed video', () => {
+    expect(buildJudgeVideoSettings(GEMINI_MODELS.judgeDefault)).toEqual({ resolution: 'high' })
+  })
+
+  it('leaves both out for Gemini 2.x, which does not take them', () => {
     expect(buildJudgeGenerationConfig('gemini-2.5-pro')).toBeUndefined()
+    expect(buildJudgeVideoSettings('models/gemini-2.5-pro')).toEqual({})
   })
 })

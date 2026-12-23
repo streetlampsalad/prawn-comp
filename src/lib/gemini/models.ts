@@ -35,14 +35,25 @@ export const JUDGE_REQUEST_SETTINGS = {
   videoResolution: 'high',
 } as const
 
-/**
- * The `generation_config` for an AI Verdict. Gemini 2.x models reject `thinking_level`,
- * and the picker can still list them, so they keep their own defaults.
- */
+/** Gemini 2.x takes neither setting, and the picker can still list it, so it keeps its defaults. */
+function takesJudgeSettings(modelId: string): boolean {
+  return !/^gemini-2(?:\.|-|$)/i.test(normalizeModelId(modelId))
+}
+
+/** The extra fields for each video in an AI Verdict. */
+export function buildJudgeVideoSettings(
+  modelId: string
+): { resolution?: typeof JUDGE_REQUEST_SETTINGS.videoResolution } {
+  return takesJudgeSettings(modelId)
+    ? { resolution: JUDGE_REQUEST_SETTINGS.videoResolution }
+    : {}
+}
+
+/** The `generation_config` for an AI Verdict. */
 export function buildJudgeGenerationConfig(
   modelId: string
 ): { thinking_level: typeof JUDGE_REQUEST_SETTINGS.thinkingLevel } | undefined {
-  if (/^gemini-2(?:\.|-|$)/i.test(normalizeModelId(modelId))) return undefined
+  if (!takesJudgeSettings(modelId)) return undefined
   return { thinking_level: JUDGE_REQUEST_SETTINGS.thinkingLevel }
 }
 

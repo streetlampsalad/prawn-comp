@@ -3,7 +3,7 @@ import { GoogleGenAI } from '@google/genai'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
   GEMINI_MODELS,
-  JUDGE_REQUEST_SETTINGS,
+  buildJudgeVideoSettings,
   buildJudgeGenerationConfig,
   normalizeModelId,
 } from '@/lib/gemini/models'
@@ -49,7 +49,7 @@ import {
   type ClassifiedGeminiError,
   type GeminiErrorCategory,
 } from './errors'
-import { runInteractionWithRetry } from './interaction-retry'
+import { isPassingPollError, runInteractionWithRetry } from './interaction-retry'
 import { createKeyedAsyncCache, pickReusableGeminiFileHandle } from './file-cache'
 import {
   HISTORICAL_YEAR_SCHEMES,
@@ -575,7 +575,7 @@ export async function runVerdictGenerationJob(params: {
                 type: 'video' as const,
                 uri: fileUri,
                 mime_type: media.mime_type,
-                resolution: JUDGE_REQUEST_SETTINGS.videoResolution,
+                ...buildJudgeVideoSettings(modelId),
               })
             : ({
                 type: 'image' as const,
@@ -650,6 +650,7 @@ export async function runVerdictGenerationJob(params: {
         return created
       },
       poll: (interactionId) => ai.interactions.get(interactionId),
+      keepPollingOnPassingError: true,
       onRetry: async () => {
         await supabase
           .from('ai_verdicts')
@@ -829,9 +830,23 @@ export async function refreshVerdict(params: {
     return { ok: true, status: 'running' }
   }
 
+  // A background interaction has no deadline of its own. Without one here, a stuck run
+  // would block every later verdict for this Competition.
+  const isOverdue =
+    Date.now() - new Date(verdict.started_at).getTime() > 20 * 60 * 1000
+
   try {
     const ai = getGeminiClient()
-    const interaction = await ai.interactions.get(verdict.gemini_interaction_id)
+    let interaction
+    try {
+      interaction = await ai.interactions.get(verdict.gemini_interaction_id)
+    } catch (pollErr) {
+      // Gemini is still working even when one check on it fails, so look again next time.
+      if (!isOverdue && isPassingPollError(pollErr)) {
+        return { ok: true, status: 'running' }
+      }
+      throw pollErr
+    }
 
     if (interaction.status === 'completed') {
       const outputText = interaction.output_text ?? ''
@@ -877,9 +892,7 @@ export async function refreshVerdict(params: {
       return { ok: false, status: 'failed', error: plainErr }
     }
 
-    // A background interaction has no deadline of its own. Without one here, a stuck run
-    // would block every later verdict for this Competition.
-    if (Date.now() - new Date(verdict.started_at).getTime() > 20 * 60 * 1000) {
+    if (isOverdue) {
       const timeoutMsg =
         'Gemini did not finish this AI Verdict within 20 minutes. Please click Retry or pick another model.'
       await supabase
