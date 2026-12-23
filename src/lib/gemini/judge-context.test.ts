@@ -93,6 +93,14 @@ describe('removePeelerNames', () => {
     expect(removePeelerNames('Will said it will win', ['Will'])).toBe('a peeler said it will win')
   })
 
+  it('hides a name whichever way its apostrophe was typed', () => {
+    for (const stored of ["Sam O'Brien", 'Sam O’Brien']) {
+      expect(removePeelerNames("O’Brien butchered it. O'Brien again.", [stored])).toBe(
+        'a peeler butchered it. a peeler again.'
+      )
+    }
+  })
+
   it('copes with punctuation in names and with blanks', () => {
     expect(removePeelerNames("J.J. and D'Arcy", ['J.J.', "D'Arcy", ' '])).toBe('a peeler and a peeler')
   })
