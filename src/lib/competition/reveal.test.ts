@@ -1530,6 +1530,23 @@ describe('buildRevealPlan (Issue #58)', () => {
     expect(maskPrawnLabelsInComment('prawn a was robbed', labels)).toBe('this prawn was robbed')
   })
 
+  it('reads "peeler I have" as the pronoun when there is a Prawn I (SPEC-v13)', () => {
+    const mask = (text: string) => maskPrawnLabelsInComment(text, ['A', 'B', 'I'])
+    for (const plainEnglish of [
+      'Worst peeler I have ever seen.',
+      "Easily the worst peeler I've met.",
+    ]) {
+      expect(mask(plainEnglish)).toBe(plainEnglish)
+    }
+    expect(mask('Sack peeler I. Then Peeler I again, and peeler A, too.')).toBe(
+      "Sack this prawn's peeler. Then this prawn's peeler again, and this prawn's peeler, too."
+    )
+    // A capital "A" mid-sentence is a letter, not the article.
+    expect(mask('Shame on peeler A for that vein. I reckon peeler A was in a rush.')).toBe(
+      "Shame on this prawn's peeler for that vein. I reckon this prawn's peeler was in a rush."
+    )
+  })
+
   describe('Adult Robo-Prawn (SPEC-v13)', () => {
     const buildPlan = (tone: 'family' | 'adult') =>
       buildRevealPlan({
