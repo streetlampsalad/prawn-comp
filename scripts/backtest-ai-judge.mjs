@@ -61,14 +61,36 @@ function costUsd(modelId, tokens) {
   )
 }
 
+/** Guide text that gives a year's result away even without its labels, so it goes for every year. */
+const GUIDE_GIVEAWAYS = [
+  / Five of the six historical winners [^.]*\./,
+  / \(see unanimous winners [^)]*\)/,
+  / rather than shredded \(unlike 2020-F\)/,
+  / If the back was butterflied [^.]*\./,
+]
+
 /**
- * The Judging Guide names good and bad Prawns from every year ("2022-B won"). A model that notices
- * which year has no Reference Prawns could read the answers there, so the tested year goes too.
+ * The Judging Guide describes good and bad Prawns from every year ("2022-B won with the tail
+ * removed"). A model that notices which year has no Reference Prawns could read the answers
+ * there, so the tested year's labels go, along with any fault that only that year showed.
  */
 function hideYearInGuide(guide, year) {
-  const hidden = guide.replace(new RegExp(`\\b${year}-[A-Z]\\b`, 'g'), 'another past prawn')
-  if (new RegExp(`${year}-[A-Z]`).test(hidden)) {
-    throw new Error(`The Judging Guide still names Prawns from ${year}.`)
+  const label = `${year}-[A-Z]`
+  let hidden = guide
+  for (const giveaway of GUIDE_GIVEAWAYS) {
+    if (!giveaway.test(hidden)) throw new Error(`The Judging Guide no longer has ${giveaway}.`)
+    hidden = hidden.replace(giveaway, '')
+  }
+  hidden = hidden
+    // "deep jagged gouges along the back or belly (2023-A, 2023-B),"
+    .replace(new RegExp(`,(?: or)? [^,.()]*\\(${label}(?:, ${label})*\\)`, 'g'), '')
+    // "unlike 2022-D with shell casing still attached, 2025-D with..."
+    .replace(new RegExp(`${label}(?: with [^,)]*)?, (?:or )?`, 'g'), '')
+    .replace(new RegExp(`,? (?:and |or )?${label}(?: with [^,)]*)?(?=[,)])`, 'g'), '')
+    // "like 2024-C or 2025-B"
+    .replace(new RegExp(`${label} or `, 'g'), '')
+  if (hidden.replace('2020–2025', '').includes(String(year))) {
+    throw new Error(`The Judging Guide still mentions ${year}.`)
   }
   return hidden
 }
