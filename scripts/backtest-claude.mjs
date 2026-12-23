@@ -6,8 +6,9 @@
  */
 
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { resolveFfmpegBinary } from './seed-reference-prawns.mjs'
 
 export const FRAMES_PER_VIDEO = 10
@@ -193,6 +194,69 @@ async function readClaudeStream(body) {
   return { text, stopReason, usage }
 }
 
+/**
+ * Runs one verdict through the Claude Code CLI, which is how a Claude subscription can be used from
+ * a script: its token (`claude setup-token`) is not accepted by the API itself.
+ * The CLI starts in an empty folder with no tools, settings or MCP servers, and with none of the
+ * caller's own Claude variables, so nothing but the prompt reaches the model.
+ */
+async function runViaClaudeCode({ token, modelId, systemInstruction, content, schema, effort }) {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'backtest-claude-'))
+  try {
+    const systemPromptFile = path.join(cwd, 'system.txt')
+    fs.writeFileSync(systemPromptFile, systemInstruction)
+    const env = Object.fromEntries(
+      Object.entries(process.env).filter(([key]) => !/^(CLAUDE|ANTHROPIC)/i.test(key))
+    )
+    const child = spawn(
+      'claude',
+      [
+        '-p',
+        ...['--model', modelId],
+        ...(effort === 'default' ? [] : ['--effort', effort]),
+        ...['--system-prompt-file', systemPromptFile],
+        ...['--tools', ''],
+        '--strict-mcp-config',
+        ...['--setting-sources', ''],
+        '--no-session-persistence',
+        ...['--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose'],
+        ...['--json-schema', JSON.stringify(schema)],
+      ],
+      { cwd, env: { ...env, CLAUDE_CODE_OAUTH_TOKEN: token } }
+    )
+    let stdout = ''
+    let stderr = ''
+    child.stdout.on('data', (chunk) => (stdout += chunk))
+    child.stderr.on('data', (chunk) => (stderr += chunk))
+    child.stdin.end(`${JSON.stringify({ type: 'user', message: { role: 'user', content } })}\n`)
+    await new Promise((resolve, reject) => {
+      child.on('error', reject)
+      child.on('close', resolve)
+    })
+
+    const result = stdout
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line))
+      .find((event) => event.type === 'result')
+    const usage = result?.usage ?? {}
+    const tokens = {
+      inputTokens:
+        (usage.input_tokens ?? 0) +
+        (usage.cache_creation_input_tokens ?? 0) +
+        (usage.cache_read_input_tokens ?? 0),
+      outputTokens: usage.output_tokens ?? 0,
+    }
+    if (!result || result.is_error || !result.structured_output) {
+      const detail = String(result?.result || stderr || 'no result').slice(0, 300)
+      throw Object.assign(new Error(`Claude Code: ${detail}`), { tokens })
+    }
+    return { text: JSON.stringify(result.structured_output), tokens }
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+}
+
 const RETRYABLE_STATUSES = new Set([408, 429, 500, 502, 503, 504, 529])
 
 export async function runSingleClaudeVerdict({
@@ -204,6 +268,18 @@ export async function runSingleClaudeVerdict({
   criteriaIds,
   effort,
 }) {
+  if (apiKey.startsWith('sk-ant-oat')) {
+    const { text, tokens } = await runViaClaudeCode({
+      token: apiKey,
+      modelId,
+      systemInstruction,
+      content: toClaudeContent(inputParts),
+      schema: buildClaudeSchema(prawnLabels, criteriaIds),
+      effort,
+    })
+    return { outputText: toSharedVerdictJson(text), ...tokens }
+  }
+
   const body = JSON.stringify({
     model: modelId,
     // A hard cap on thinking plus the answer; the answer itself is about 1,000 tokens.

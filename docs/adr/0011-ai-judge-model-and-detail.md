@@ -12,6 +12,7 @@ Each year was judged blind, without that year's **Reference Prawns** (`scripts/b
 |---|---|---|---|---|---|---|---|---|
 | `gemini-4-neon` | 12 | 12 | 8 of 12 | **0.791** | 0.718 | 0.936 | 51 s | US$0.19 |
 | `gemini-helium` | 12 | 12 | 6 of 12 | 0.778 | 0.704 | 0.925 | 35 s | US$0.11 |
+| Claude Opus 5.6 | 12 | 12 | 6 of 12 | 0.764 | 0.763 | 0.765 | 15 s | US$0.32 |
 | `gemini-4-carbon` | 12 | 12 | 8 of 12 | 0.742 | 0.645 | 0.936 | 136 s | US$0.36 |
 | `gemini-helium`, old settings | 6 | 6 | 3 of 6 | 0.691 | 0.600 | 0.871 | 31 s | US$0.10 |
 
@@ -27,7 +28,7 @@ The **Judging Guide** names past winners and losers by label ("2022-B won"). The
 
 - **`gemini-4-carbon`**: rejected. It is the dearest and slowest and did not agree better. It also put 2020 nearly in reverse once.
 - **Stay on `gemini-helium`**: close, and cheaper, but it picked fewer winners. A Host can still choose it.
-- **Claude Opus 5.6**: not measured yet. The backtest supports it (`--model claude-opus-5-6`) and needs an `ANTHROPIC_API_KEY`. Claude cannot take video, so videos are cut into 10 frames per Prawn. It would have to beat Neon by at least 0.1 to justify a second provider and key.
+- **Claude Opus 5.6**: rejected. It had to beat Neon by at least 0.1 to justify a second provider, and it came in slightly behind with fewer winners. It did a little better on photos and clearly worse on videos, where it only sees 10 frames per Prawn because it cannot take video. It ran through the Claude Code CLI on a subscription, which may handle thinking and pictures differently from the API. The cost shown is what the API would have charged.
 - **Default thinking and video detail**: rejected. A verdict runs once a year, so a few more cents matter less than missing a leftover leg.
 
 ## Consequences

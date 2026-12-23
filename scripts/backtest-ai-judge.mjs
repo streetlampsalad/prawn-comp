@@ -25,8 +25,10 @@
  *                               (default: .scratch/backtest-report.md)
  *   --help                      Show usage information
  *
- * Claude models (ADR 0011) need ANTHROPIC_API_KEY and ffmpeg: Claude cannot take video, so it
- * gets frames. A verdict that fails is recorded and the rest carry on.
+ * Claude models (ADR 0011) need ffmpeg, because Claude cannot take video and gets frames, plus
+ * ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN. The second runs through the Claude Code CLI on a
+ * Claude subscription, so its cost is what the API would have charged, not a bill.
+ * A verdict that fails is recorded and the rest carry on.
  */
 
 import fs from 'node:fs'
@@ -376,9 +378,11 @@ async function main() {
   if (!apiKey || apiKey === 'your_gemini_api_key_here') {
     throw new Error('Missing GEMINI_API_KEY in .env.local or environment.')
   }
-  const anthropicKey = process.env.ANTHROPIC_API_KEY?.trim()
+  const anthropicKey = (
+    process.env.ANTHROPIC_API_KEY || process.env.CLAUDE_CODE_OAUTH_TOKEN
+  )?.trim()
   if (modelIds.some(isClaude) && !anthropicKey) {
-    throw new Error('Missing ANTHROPIC_API_KEY in .env.local or environment.')
+    throw new Error('Missing ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN in .env.local or environment.')
   }
 
   const ai = new GoogleGenAI({ vertexai: false, apiKey })
