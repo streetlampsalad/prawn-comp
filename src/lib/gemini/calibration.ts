@@ -183,6 +183,28 @@ export function friendlyReferencePrawnName(
 }
 
 /**
+ * A code together with the words around it that the friendly name already says, so that "the winning
+ * 2025-A prawn" does not come out as "the winning Gary's winning 2025 prawn prawn".
+ */
+function referenceCodePattern(winnerNames: WinnerNamesByYear): RegExp {
+  const names = Object.values(winnerNames)
+    .map((name) => name.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .filter(Boolean)
+  return new RegExp(
+    [
+      String.raw`\b(?:(?:[Tt]he|[Aa]n?)\s+)?`,
+      names.length > 0 ? String.raw`(?:(?:${names.join('|')})['’]s\s+)?` : '',
+      String.raw`(?:(?:[Ww]inning|[Ll]ast-place|\d(?:st|nd|rd|th)-place)\s+)?`,
+      String.raw`(?:[Rr]eference\s+(?:[Pp]rawn\s+)?)?`,
+      String.raw`(20\d\d)[-‐‑–]([A-Z])\b`,
+      // Not "prawn-peeling", which is a different word.
+      String.raw`(?:\s+(?:[Pp]rawns?|[Ww]inner)\b(?!-))?`,
+    ].join(''),
+    'g'
+  )
+}
+
+/**
  * Swaps any code the AI Judge still writes, such as "the 2025-A", for the friendly name. The prompt
  * forbids codes but still shows them, because the Judging Guide refers to past prawns that way.
  */
@@ -192,7 +214,7 @@ export function replaceReferenceCodes(
 ): string {
   const references = deriveReferencePrawns()
   return text.replace(
-    /\b(?:(?:[Tt]he|[Aa]n?)\s+)?(?:[Rr]eference\s+(?:[Pp]rawn\s+)?)?(20\d\d)[-‐‑–]([A-Z])\b/g,
+    referenceCodePattern(winnerNames),
     (code, year: string, label: string, offset: number, whole: string) => {
       const ref = references.find((r) => r.year === Number(year) && r.label === label)
       if (!ref) return code

@@ -559,6 +559,23 @@ describe('Judge Robo-Prawn feedback (SPEC-v14)', () => {
     )
   })
 
+  it.each([
+    ['Cleaner than the 2025-A prawn.', "Cleaner than Gary's winning 2025 prawn."],
+    ['Not quite the winning 2025-A standard.', "Not quite Gary's winning 2025 prawn standard."],
+    ["Gary's 2025-A prawn's curl.", "Gary's winning 2025 prawn's curl."],
+    ["Winning 2025-A energy, like Gary's winning 2025-A.", "Gary's winning 2025 prawn energy, like Gary's winning 2025 prawn."],
+    ['Not the 2025-A winner.', "Not Gary's winning 2025 prawn."],
+    ['The last-place 2025-D prawn wept.', 'The last-place 2025 prawn wept.'],
+    ['Like the 2024-D and 2025-A prawns.', "Like Scott's winning 2024 prawn and Gary's winning 2025 prawn."],
+    ['A 2025-A prawn-peeling classic.', "Gary's winning 2025 prawn prawn-peeling classic."],
+  ])('does not double words around a code: %s', (written, saved) => {
+    expect(replaceReferenceCodes(written, winnerNames)).toBe(saved)
+  })
+
+  it('takes a winner name with regex characters literally', () => {
+    expect(replaceReferenceCodes("J.J.'s 2025-A prawn.", { 2025: 'J.J.' })).toBe("J.J.'s winning 2025 prawn.")
+  })
+
   it('leaves text that is not a known Reference Prawn alone', () => {
     const text = 'Six years, 2020–2025, a lovely C-curl and no 2019-A or 2024-Z.'
     expect(replaceReferenceCodes(text, winnerNames)).toBe(text)
