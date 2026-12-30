@@ -1639,6 +1639,12 @@ export async function generateChampionSongJob(params: {
   const finish = (values: Record<string, unknown>) =>
     update(values).eq('song_status', 'generating').eq('song_lyrics', run.lyrics).select('id')
 
+  const fail = async (err: unknown) => {
+    const plain = formatChampionSongError(err)
+    await finish({ song_status: 'failed', song_error: plain })
+    return { ok: false, error: plain }
+  }
+
   await update({
     song_status: 'generating',
     song_error: null,
@@ -1663,9 +1669,8 @@ export async function generateChampionSongJob(params: {
         }),
       poll: (interactionId) => ai.interactions.get(interactionId),
     })
-    if (outcome.kind !== 'completed') {
-      throw new Error(formatGeminiErrorPlainly(outcome.interaction))
-    }
+    // The interaction itself, so the message can say what was wrong with the song.
+    if (outcome.kind !== 'completed') return await fail(outcome.interaction)
 
     const path = generateChampionSongStoragePath({
       competitionId,
@@ -1695,9 +1700,7 @@ export async function generateChampionSongJob(params: {
     return { ok: true }
   } catch (err) {
     // A blocked request is not retried: the same words would be blocked again.
-    const plain = formatChampionSongError(err)
-    await finish({ song_status: 'failed', song_error: plain })
-    return { ok: false, error: plain }
+    return await fail(err)
   }
 }
 

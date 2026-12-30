@@ -539,7 +539,8 @@ export function limitToOneSentence(text: string): string {
   const clean = text.replace(/\s+/g, ' ').trim()
   // The segmenter won't end a sentence before a small letter, which is what masking a prawn's
   // letter ("vein. this prawn") leaves behind. Capitals keep every index where it was.
-  const probe = clean.replace(
+  // A title's full stop is hidden from it too ("Mr. Prawn").
+  const probe = clean.replace(/\b(Mr|Mrs|Ms|Dr|St)\./g, '$1 ').replace(
     /(?<!\b(?:e\.g|i\.e|vs))([.!?]["”]? )([a-z])/g,
     (_match, end: string, letter: string) => end + letter.toUpperCase()
   )

@@ -264,7 +264,9 @@ export function formatGeminiErrorPlainly(err: unknown): string {
  * Lyria turns down some lyrics. Other features' advice ("try a Flash model") is no help there.
  */
 export function formatChampionSongError(err: unknown): string {
-  const code = (err as { code?: unknown } | null)?.code
+  // A thrown error carries the code itself; a failed interaction lists it under `errors`.
+  const failure = err as { code?: unknown; errors?: { code?: unknown }[] } | null
+  const code = failure?.code ?? failure?.errors?.[0]?.code
   const { category, rawMessage } = classifyGeminiError(err)
   if (/prohibited_content|recitation|safety|blocklist|content_blocked/i.test(`${code} ${rawMessage}`)) {
     return "Gemini wouldn't sing those lyrics. Change the words and try again."

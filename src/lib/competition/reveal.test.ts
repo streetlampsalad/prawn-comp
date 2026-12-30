@@ -2135,6 +2135,13 @@ describe('buildRevealPlan (Issue #58)', () => {
       )
       expect(limitToOneSentence('  no full stop\n  at all ')).toBe('no full stop at all')
       expect(limitToOneSentence('   ')).toBe('')
+      // A title's full stop doesn't end the sentence.
+      expect(limitToOneSentence('Poor old Mr. Prawn never stood a chance. Sad.')).toBe(
+        'Poor old Mr. Prawn never stood a chance.'
+      )
+      expect(limitToOneSentence('Looks like Mrs. Jones ran over it.')).toBe(
+        'Looks like Mrs. Jones ran over it.'
+      )
       expect(limitToOneSentence('Very tidy effort. A little vein left behind.')).toBe(
         'Very tidy effort.'
       )

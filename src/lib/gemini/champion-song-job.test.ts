@@ -87,6 +87,18 @@ describe('generateChampionSongJob (SPEC-v16)', () => {
     expect(row).toMatchObject({ song_status: 'generating', song_path: null })
   })
 
+  it('asks for other words when Lyria ends the request by blocking them', async () => {
+    mockCreate.mockResolvedValue({
+      status: 'failed',
+      errors: [{ code: 400, message: 'Prompt blocked by safety filters.' }],
+    })
+
+    await makeSong()
+
+    expect(row).toMatchObject({ song_status: 'failed' })
+    expect(row.song_error).toContain('Change the words')
+  })
+
   it('does not mark an uploaded file as failed', async () => {
     mockCreate.mockImplementation(async () => {
       Object.assign(row, upload)

@@ -127,6 +127,11 @@ describe("formatChampionSongError (SPEC-v16)", () => {
     )
   })
 
+  it('reads a block code from a failed interaction', () => {
+    const failed = { status: 'failed', errors: [{ code: 'prohibited_content', message: 'No.' }] }
+    expect(formatChampionSongError(failed)).toContain('Change the words')
+  })
+
   it('never suggests a Flash model, and leaves other errors as they are', () => {
     expect(formatChampionSongError(new Error('404 model not found'))).toContain('upload your own')
     expect(formatChampionSongError(new Error('429 slow down'))).toBe(
