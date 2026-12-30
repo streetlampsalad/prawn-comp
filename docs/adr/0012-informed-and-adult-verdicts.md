@@ -1,6 +1,7 @@
 # The AI Judge may see the other Judges' scorecards and may swear
 
 > Amended by [ADR 0014](./0014-ai-judge-knows-past-winners.md): past winners' names are now sent. [SPEC-v14](../SPEC-v14.md) also softens the Adult tone and mentions a Judge only when way off.
+> [SPEC-v16](../SPEC-v16.md) shortens a long Adult comment to one sentence for the Reveal. The family-friendly script writer still never sees it.
 
 The Host wants Judge Robo-Prawn to use what the other **Judges** thought, and to join in when the family takes jabs at each other. Until now it was always blind ([ADR 0002](./0002-gemini-ai-judge.md)) and always kind ([ADR 0003](./0003-ai-judge-reference-prawns.md)). This amends both.
 

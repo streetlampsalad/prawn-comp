@@ -203,20 +203,24 @@ A submitted scorecard the host has left out of final scores and top-pick counts 
 _Avoid_: Discarded, rejected, deleted
 
 **Reveal**:
-A full-screen, last-to-first presentation of the ranking for sharing with the family, created by the host once a competition is closed and every shared place is settled.
+A full-screen, last-to-first presentation of the ranking for sharing with the family (1st place is unmasked before its comments and scores), created by the host once a competition is closed and every shared place is settled.
 _Avoid_: Ceremony, presentation, slideshow
 
 **Reveal Script**:
-The AI-written, host-editable lines the announcer says throughout the reveal; a light-hearted roast of the prawns, never of the peelers. The exception is an Adult AI verdict's own lines, which are read out exactly as written.
+The AI-written, host-editable lines the announcer says throughout the reveal; a light-hearted roast of the prawns, never of the peelers. The exception is an Adult AI verdict's own lines, which are its words, shortened to one sentence. A comment is never read as more than one sentence.
 _Avoid_: Commentary, narration, copy
 
 **Unmask**:
-The moment in the reveal when a place's prawn label, peeler, prawn photos and cartoon portrait are shown together for the first time.
+The moment in the reveal when a place's prawn label, peeler, prawn photos and cartoon portrait are shown together for the first time. Every place is unmasked after its comments and scores, except 1st, which is unmasked before them.
 _Avoid_: Reveal (for a single place), name drop
 
 **Podium Clip**:
 A short (10 s) AI-generated video that unmasks the winning prawn in the reveal, starring the prawn itself and its peeler's cartoon portrait, with the peeler's name on screen. Only 1st place gets one; 2nd and 3rd place unmask with a fanfare and a name card.
 _Avoid_: Winner video, finale video, AI video
+
+**Champion's Song**:
+The short song that plays on the last screen of the reveal for the winner: an original AI-written anthem, or a file the host uploads.
+_Avoid_: Winner's song, theme tune, cover
 
 **Opening Clip**:
 A short AI-generated, sports-broadcast-style video that opens the reveal, over which the announcer introduces the competition.

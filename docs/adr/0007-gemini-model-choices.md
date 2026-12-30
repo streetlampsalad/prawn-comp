@@ -12,6 +12,7 @@ This updates the Omni model named in [ADR 0004](./0004-reveal-web-with-podium-cl
 | Announcer voice | `gemini-3.8-flash-tts` | Current. The voice is what the family hears, so no Lite model. |
 | Opening and Podium Clips | `gemini-omni-1.2-flash` | `gemini-omni-1.1-flash` shut down on 2026-12-10 and now routes here. |
 | Cartoon Portraits | `gemini-nano-banana-2.1` | Current default image model. The Lite image model costs the same per image. Now `gemini-nano-banana-3`: see [ADR 0008](./0008-ai-welcome-banner.md). |
+| Champion's Song | `lyria-3-clip-preview` | Added later: see [ADR 0015](./0015-champions-song.md). |
 
 ## Considered Options
 

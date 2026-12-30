@@ -16,6 +16,10 @@ export type RevealClipStatus = 'pending' | 'generating' | 'ready' | 'failed'
 export type RevealClipKind = 'podium' | 'opening'
 export type RevealBriefingStatus = 'none' | 'generating' | 'ready' | 'failed'
 
+export type RevealSongStatus = 'none' | 'generating' | 'ready' | 'failed'
+/** Who the Champion's Song came from: Lyria, or a file the Host uploaded. */
+export type RevealSongSource = 'ai' | 'upload'
+
 export interface RevealRecord {
   id: string
   competition_id: string
@@ -24,6 +28,15 @@ export interface RevealRecord {
   location_briefing?: string | null
   briefing_status?: RevealBriefingStatus
   briefing_error?: string | null
+  song_status?: RevealSongStatus
+  song_source?: RevealSongSource | null
+  song_path?: string | null
+  song_lyrics?: string | null
+  song_error?: string | null
+  /** The champion the song and its lyrics were made for. */
+  song_fingerprint?: string | null
+  /** Added by the player page; not a column. */
+  song_signed_url?: string | null
   created_at: string
   updated_at: string
 }
@@ -512,6 +525,43 @@ export function maskPrawnLabelsInComment(
   return result
 }
 
+/** A sentence shorter than this is an opener ("Bloody hell!"), so the next one comes with it. */
+const MIN_SPOKEN_SENTENCE_WORDS = 3
+/** The longest Adult Robo-Prawn comment the Announcer reads as written. */
+const MAX_SPOKEN_COMMENT_WORDS = 25
+
+function countWords(text: string): number {
+  return text.split(/\s+/).filter(Boolean).length
+}
+
+/** The first sentence of `text`, so a long comment doesn't slow the Reveal down. */
+export function limitToOneSentence(text: string): string {
+  const clean = text.replace(/\s+/g, ' ').trim()
+  // The segmenter won't end a sentence before a small letter, which is what masking a prawn's
+  // letter ("vein. this prawn") leaves behind. Capitals keep every index where it was.
+  // A title's full stop is hidden from it too ("Mr. Prawn").
+  const probe = clean.replace(/\b(Mr|Mrs|Ms|Dr|St)\./g, '$1 ').replace(
+    /(?<!\b(?:e\.g|i\.e|vs)|\.\.)([.!?]["”]? )([a-z])/g,
+    (_match, end: string, letter: string) => end + letter.toUpperCase()
+  )
+  let length = 0
+  for (const { segment } of new Intl.Segmenter('en', { granularity: 'sentence' }).segment(probe)) {
+    length += segment.length
+    // "Dave says:" introduces the comment, so it isn't counted as part of it.
+    const said = probe.slice(0, length).replace(/^[^.!?"“]*(?:[:,]|\bsays)\s*["“]/, '')
+    if (countWords(said) >= MIN_SPOKEN_SENTENCE_WORDS) break
+  }
+  let kept = clean.slice(0, length).trim()
+  const count = (mark: string) => kept.split(mark).length - 1
+  if (count('"') % 2 === 1) kept += '"'
+  if (count('“') > count('”')) kept += '”'
+  return kept
+}
+
+function spokenRoboLine(comment: string): string {
+  return `Judge Robo-Prawn chimes in: "${limitToOneSentence(comment)}"`
+}
+
 export function computePeelerPastWinFlair(params: {
   peelerId: string
   competitionYear: number
@@ -703,6 +753,17 @@ export function buildRevealPlan(params: {
     const photos = rawMedia.filter((m) => m.kind === 'photo')
     const bestPhoto = photos[0] ?? null
     const media = photos
+    // The champion is unmasked before anything is said about their Prawn (SPEC-v16): by then
+    // everyone has worked out who won, so there is nothing left to hide from those beats.
+    const isChampion = row.place === 1
+    const maskComment = (
+      comment: string,
+      options?: Parameters<typeof maskPrawnLabelsInComment>[2]
+    ) => (isChampion ? comment : maskPrawnLabelsInComment(comment, allPrawnLabels, options))
+    // Lines for those beats name the champion, so a Peeler Swap has to make them out of date.
+    const afterUnmask = isChampion
+      ? { afterUnmask: { peelerId: row.peelerId, peelerName: row.peelerName, prawnLabel: row.label } }
+      : {}
     const pastWinFlair = computePeelerPastWinFlair({
       peelerId: row.peelerId,
       competitionYear: params.competition.year,
@@ -737,7 +798,7 @@ export function buildRevealPlan(params: {
               ? (peelerNameById.get(j.nominator_peeler_id) ?? null)
               : null),
           isBonus: j.nominator_peeler_id === null,
-          comment: maskPrawnLabelsInComment(c.comment.trim(), allPrawnLabels),
+          comment: maskComment(c.comment.trim()),
           isTopPick: j.top_pick_prawn_id === row.prawnId,
         })
       }
@@ -747,41 +808,39 @@ export function buildRevealPlan(params: {
       params.activeAiVerdict?.comments
         .find((c) => c.prawn_id === row.prawnId)
         ?.comment?.trim() ?? ''
-    const aiCommentText = maskPrawnLabelsInComment(
-      rawAiCommentText,
-      allPrawnLabels,
-      { aiWritten: true }
-    )
+    const aiCommentText = maskComment(rawAiCommentText, { aiWritten: true })
 
     const placePrefix = `place-${row.place}`
     const beats: RevealPlaceBeat[] = []
 
     // 1. Teaser (Issue #67: letter, Peeler, and photos hidden before unmask)
-    const teaserBeatKey = `${placePrefix}/teaser`
-    const teaserSourceFp = computeDeterministicHash({
-      beatKey: teaserBeatKey,
-      place: row.place,
-      totalRanked,
-      prawnId: row.prawnId,
-      finalScore: row.finalScore,
-      settledByTiebreak: row.settledByTiebreak,
-      comments: visibleJudgeComments.map((c) => ({
-        j: c.judgeName,
-        t: c.comment,
-      })),
-      aiComment: aiCommentText,
-    })
-    beats.push({
-      kind: 'teaser',
-      beatKey: teaserBeatKey,
-      sourceFingerprint: teaserSourceFp,
-      defaultText:
-        row.place === totalRanked
-          ? `Starting our countdown in ${ordinalPlace} place (${totalRanked} of ${totalRanked})… step forward, our ${ordinalPlace}-place Mystery Prawn!`
-          : `Next up, in ${ordinalPlace} place… let's hear what the judges thought of our ${ordinalPlace}-place Mystery Prawn!`,
-      place: row.place,
-      ordinalPlace,
-    })
+    if (!isChampion) {
+      const teaserBeatKey = `${placePrefix}/teaser`
+      const teaserSourceFp = computeDeterministicHash({
+        beatKey: teaserBeatKey,
+        place: row.place,
+        totalRanked,
+        prawnId: row.prawnId,
+        finalScore: row.finalScore,
+        settledByTiebreak: row.settledByTiebreak,
+        comments: visibleJudgeComments.map((c) => ({
+          j: c.judgeName,
+          t: c.comment,
+        })),
+        aiComment: aiCommentText,
+      })
+      beats.push({
+        kind: 'teaser',
+        beatKey: teaserBeatKey,
+        sourceFingerprint: teaserSourceFp,
+        defaultText:
+          row.place === totalRanked
+            ? `Starting our countdown in ${ordinalPlace} place (${totalRanked} of ${totalRanked})… step forward, our ${ordinalPlace}-place Mystery Prawn!`
+            : `Next up, in ${ordinalPlace} place… let's hear what the judges thought of our ${ordinalPlace}-place Mystery Prawn!`,
+        place: row.place,
+        ordinalPlace,
+      })
+    }
 
     // 2. Judge comments one at a time
     for (const jc of visibleJudgeComments) {
@@ -795,8 +854,9 @@ export function buildRevealPlan(params: {
           judgeName: jc.judgeName,
           comment: jc.comment,
           isTopPick: jc.isTopPick,
+          ...afterUnmask,
         }),
-        defaultText: `${jc.judgeName} says: "${jc.comment}"`,
+        defaultText: `${jc.judgeName} says: "${limitToOneSentence(jc.comment)}"`,
         judgeId: jc.judgeId,
         judgeName: jc.judgeName,
         nominatorName: jc.nominatorName,
@@ -818,8 +878,9 @@ export function buildRevealPlan(params: {
           modelId: params.activeAiVerdict.model_id,
           comment: aiCommentText,
           counted: params.competition.aiJudgeCountInResults,
+          ...afterUnmask,
         }),
-        defaultText: `Judge Robo-Prawn chimes in: "${aiCommentText}"`,
+        defaultText: spokenRoboLine(aiCommentText),
         modelId: params.activeAiVerdict.model_id,
         comment: aiCommentText,
         countedInResults: params.competition.aiJudgeCountInResults,
@@ -830,6 +891,9 @@ export function buildRevealPlan(params: {
 
     // 4. Scores (Olympic-style Judge Totals then Final Score — still Mystery Prawn before unmask)
     const scoresBeatKey = `${placePrefix}/scores`
+    const scoresSubject = isChampion
+      ? `Our champion ${row.peelerName}`
+      : `Our ${ordinalPlace}-place Mystery Prawn`
     const judgeTotalsList = params.results.countedJudges.map((cj) => {
       const humanJudge = countedHumanJudges.find((hj) => hj.id === cj.id)
       const isTopPick = cj.isAiJudge
@@ -852,11 +916,12 @@ export function buildRevealPlan(params: {
         finalScore: row.finalScore,
         topPickCount: row.topPickCount,
         settledByTiebreak: row.settledByTiebreak,
+        ...afterUnmask,
       }),
       defaultText:
         row.finalScore !== null
-          ? `Our ${ordinalPlace}-place Mystery Prawn locks in a Final Score of ${row.finalScore.toFixed(0)}${row.settledByTiebreak ? ' — decided by a dramatic Host Tie-break!' : '!'}`
-          : `Scores are in for our ${ordinalPlace}-place Mystery Prawn!`,
+          ? `${scoresSubject} locks in a Final Score of ${row.finalScore.toFixed(0)}${row.settledByTiebreak ? ' — decided by a dramatic Host Tie-break!' : '!'}`
+          : `Scores are in for ${isChampion ? row.peelerName : scoresSubject}!`,
       judgeTotals: judgeTotalsList,
       finalScore: row.finalScore,
       topPickCount: row.topPickCount,
@@ -876,6 +941,8 @@ export function buildRevealPlan(params: {
       pastWinFlair,
       isPodium,
       targetClipSeconds,
+      // The champion's line now opens their segment, so one written to follow their scores is old.
+      ...(isChampion ? { championFirst: true } : {}),
     })
     beats.push({
       kind: 'unmask',
@@ -898,6 +965,8 @@ export function buildRevealPlan(params: {
       isPodium,
       targetClipSeconds,
     })
+
+    if (isChampion) beats.unshift(beats.pop()!)
 
     const clipSourceFingerprint =
       isPodium && targetClipSeconds !== null
@@ -1083,6 +1152,8 @@ export function buildRevealPlan(params: {
     null
   const finaleSourceFp = computeDeterministicHash({
     segment: 'finale',
+    // Lines saved before the song don't lead into it.
+    leadsIntoSong: true,
     ranking: params.results.rankedPrawns.map((r) => ({
       place: r.place,
       prawnId: r.prawnId,
@@ -1220,14 +1291,16 @@ export function buildRevealPlan(params: {
 }
 
 export const REVEAL_SCRIPT_SYSTEM_INSTRUCTION = `You are the theatrical, witty, PG family-roast Announcer for the annual Family Prawn Peeling Competition Reveal on the lounge-room TV!
-Your job is to write a short, punchy, entertaining spoken announcer line (1–2 sentences per beat) for every requested beat_key in the Reveal presentation.
+Your job is to write a short, punchy, entertaining spoken announcer line (1–2 sentences per beat, one for comment beats) for every requested beat_key in the Reveal presentation.
 
 STRICT TONE & CONTENT RULES:
 1. PG Family-Roast Tone: Keep every line warm, funny, suspenseful, and suitable for children and grandparents in the lounge room.
 2. Roast the Prawn, NEVER the Peeler: You may playfully roast the prawn's appearance, the peeling job, mangled heads, dangling vein/shell remnants, or judge score splits — but NEVER roast, insult, or demean the Peeler personally.
-3. No Early Spoilers (Neither Letter Nor Peeler): Peelers know each other's prawn letters, so saying the prawn's letter gives away the Peeler! On "teaser", "judgeComment", "roboComment", and "scores" beats for a place, NEVER spoil or mention the prawn's letter (e.g. "Prawn A", "Prawn B", "Prawn C") or the Peeler's name! Refer to the entry only as "this prawn", "our mystery prawn", or by its place until the "unmask" beat. Only reveal the prawn's letter and the Peeler's name together on the "unmask" (and "nameCard" / "finale") beats, and never reveal higher-ranked places early.
+3. No Early Spoilers (Neither Letter Nor Peeler): Peelers know each other's prawn letters, so saying the prawn's letter gives away the Peeler! On "teaser", "judgeComment", "roboComment", and "scores" beats for a place below 1st, NEVER spoil or mention the prawn's letter (e.g. "Prawn A", "Prawn B", "Prawn C") or the Peeler's name! Refer to the entry only as "this prawn", "our mystery prawn", or by its place until the "unmask" beat. Only reveal the prawn's letter and the Peeler's name together on the "unmask" (and "nameCard" / "finale") beats, and never reveal higher-ranked places early. Nothing before 1st place's "unmask" beat may name or hint at the champion, including 2nd place's beats.
 4. Use Only Supplied Facts: Draw directly from the supplied Judge comments, Judge Totals, Final Scores, Top Picks, Nominator relationships (e.g. "Did your own Nominated Judge betray you or back you?"), Judge Robo-Prawn commentary, Host Tie-breaks, and Past Wins (prior years only). Never invent scores, comments, or past championships.
-5. Moments of the Day Spoiler Rule: You may comment on Moments of the Day on their own "moment-<id>" beats and call back to them elsewhere in the script, but NEVER tie or link a Moment to a specific prawn (or hint which prawn belongs to a person in a Moment) before that prawn's "unmask" beat!`
+5. Moments of the Day Spoiler Rule: You may comment on Moments of the Day on their own "moment-<id>" beats and call back to them elsewhere in the script, but NEVER tie or link a Moment to a specific prawn (or hint which prawn belongs to a person in a Moment) before that prawn's "unmask" beat!
+6. Champion First: 1st place is unmasked FIRST, straight after 2nd place, so its "unmask" line crowns the champion and gives no score. Its "judgeComment", "roboComment" and "scores" beats come after the crowning: name the champion and speak about their winning prawn, not a mystery prawn. The "finale" line congratulates the champion one last time and leads into their song.
+7. Keep Comments Short: Every "judgeComment" and "roboComment" beat is exactly one sentence of about 25 words at most. Condense a long comment to its best point instead of reading it all out.`
 
 export function buildRevealScriptResponseSchema(
   beatKeys: readonly string[]
@@ -1240,7 +1313,7 @@ export function buildRevealScriptResponseSchema(
       lines: {
         type: 'array',
         description:
-          'Spoken announcer script line (1-2 sentences) for every requested beat_key.',
+          'Spoken announcer script line (1-2 sentences, one for comment beats) for every requested beat_key.',
         items: {
           type: 'object',
           additionalProperties: false,
@@ -1253,7 +1326,7 @@ export function buildRevealScriptResponseSchema(
             text: {
               type: 'string',
               description:
-                'Punchy 1-2 sentence announcer line for this beat.',
+                'Punchy announcer line for this beat: 1-2 sentences, one for comment beats.',
             },
           },
         },
@@ -1262,12 +1335,15 @@ export function buildRevealScriptResponseSchema(
   }
 }
 
-/** Adult Robo-Prawn beats: said word for word, and never shown to the PG script writer. */
+/** Adult Robo-Prawn beats: his own words, never shown to the PG script writer. */
 function isVerbatimBeat(beat: RevealPlaceBeat): boolean {
   return beat.kind === 'roboComment' && beat.tone === 'adult'
 }
 
-/** The lines `buildRevealScriptPrompt` leaves out, ready to save as they are. */
+/**
+ * The lines `buildRevealScriptPrompt` leaves out, ready to save: his first sentence, which
+ * `buildAdultCondensePrompt` then improves on for a long comment.
+ */
 export function getVerbatimRevealLines(
   plan: RevealPlan,
   onlyBeatKeys?: readonly string[]
@@ -1281,6 +1357,63 @@ export function getVerbatimRevealLines(
         lines.set(beat.beatKey, beat.defaultText)
       }
     }
+  }
+  return lines
+}
+
+export const ADULT_CONDENSE_SYSTEM_INSTRUCTION = `You shorten Judge Robo-Prawn's comments so they can be read out quickly at the adults-only (18+) Reveal of a family Prawn Peeling Competition.
+For every requested beat_key, rewrite his comment as exactly one sentence of about ${MAX_SPOKEN_COMMENT_WORDS} words at most.
+1. Keep his voice, his best joke and his swear words. Do not soften or censor them.
+2. Add nothing: no new facts, scores, insults, swearing or names.
+3. Keep "this prawn" as it is. Never write a prawn's letter or a Peeler's name that his comment does not already contain.
+4. Return his words only, with no introduction and no surrounding quotes.`
+
+function isShortSpokenComment(comment: string): boolean {
+  const clean = comment.replace(/\s+/g, ' ').trim()
+  return limitToOneSentence(clean) === clean && countWords(clean) <= MAX_SPOKEN_COMMENT_WORDS
+}
+
+/** Asks for one-sentence versions of the long Adult comments, or `null` when there are none. */
+export function buildAdultCondensePrompt(params: {
+  plan: RevealPlan
+  onlyBeatKeys?: readonly string[]
+}): {
+  systemInstruction: string
+  inputText: string
+  beatKeys: string[]
+  responseSchema: Record<string, unknown>
+} | null {
+  const requested = params.onlyBeatKeys ? new Set(params.onlyBeatKeys) : null
+  const long = params.plan.flatBeats.flatMap(({ beatKey, placeBeat }) =>
+    placeBeat?.kind === 'roboComment' &&
+    isVerbatimBeat(placeBeat) &&
+    (!requested || requested.has(beatKey)) &&
+    !isShortSpokenComment(placeBeat.comment)
+      ? [{ beatKey, comment: placeBeat.comment }]
+      : []
+  )
+  if (long.length === 0) return null
+
+  const beatKeys = long.map((l) => l.beatKey)
+  return {
+    systemInstruction: ADULT_CONDENSE_SYSTEM_INSTRUCTION,
+    inputText: long.map((l) => `- beat_key="${l.beatKey}": ${l.comment}`).join('\n'),
+    beatKeys,
+    responseSchema: buildRevealScriptResponseSchema(beatKeys),
+  }
+}
+
+/** The shortened lines, ready to save. A beat missing from the reply is left out. */
+export function parseAdultCondenseResponse(params: {
+  rawJson: string
+  beatKeys: readonly string[]
+}): Map<string, string> {
+  const read = readScriptLines(params.rawJson)
+  const lines = new Map<string, string>()
+  if (!read.ok) return lines
+  for (const beatKey of params.beatKeys) {
+    const comment = read.byKey.get(beatKey)?.replace(/^["“]([\s\S]*)["”]$/, '$1')
+    if (comment) lines.set(beatKey, spokenRoboLine(comment))
   }
   return lines
 }
@@ -1384,7 +1517,9 @@ export function buildRevealScriptPrompt(params: {
       )
       for (const pl of seg.places) {
         sections.push(
-          `\n--- ${pl.ordinalPlace} Place (PRE-UNMASK BEATS [teaser, judgeComment, roboComment, scores]: call it "this prawn" or "our ${pl.ordinalPlace}-place Mystery Prawn" — DO NOT mention letter or Peeler! UNMASK BEAT [place-${pl.place}/unmask]: reveal Prawn ${pl.prawnLabel} peeled by ${pl.peelerName}) ---`
+          pl.place === 1
+            ? `\n--- ${pl.ordinalPlace} Place (UNMASK BEAT FIRST [place-1/unmask]: crown Prawn ${pl.prawnLabel} peeled by ${pl.peelerName}, with no score. ${pl.peelerName} is now unmasked: the beats after it name them) ---`
+            : `\n--- ${pl.ordinalPlace} Place (PRE-UNMASK BEATS [teaser, judgeComment, roboComment, scores]: call it "this prawn" or "our ${pl.ordinalPlace}-place Mystery Prawn" — DO NOT mention letter or Peeler! UNMASK BEAT [place-${pl.place}/unmask]: reveal Prawn ${pl.prawnLabel} peeled by ${pl.peelerName}) ---`
         )
         sections.push(
           `Final Score: ${pl.finalScore !== null ? pl.finalScore.toFixed(0) : 'N/A'} | Top Picks: ${pl.topPickCount} | Decided by Host Tie-break: ${pl.settledByTiebreak ? 'YES' : 'NO'} | Past Win Flair: ${pl.pastWinFlair.badgeText ?? 'None'}`
@@ -1414,7 +1549,7 @@ export function buildRevealScriptPrompt(params: {
     } else if (seg.kind === 'finale') {
       if (seg.winner) {
         sections.push(
-          `\n=== FINALE ===\nChampion: ${seg.winner.peelerName} (Prawn ${seg.winner.prawnLabel}, Final Score ${seg.winner.finalScore !== null ? seg.winner.finalScore.toFixed(0) : 'N/A'}, Past Wins: ${seg.winner.pastWinFlair.badgeText ?? 'First-time Champion'})`
+          `\n=== FINALE (congratulate the champion and lead into their song) ===\nChampion: ${seg.winner.peelerName} (Prawn ${seg.winner.prawnLabel}, Final Score ${seg.winner.finalScore !== null ? seg.winner.finalScore.toFixed(0) : 'N/A'}, Past Wins: ${seg.winner.pastWinFlair.badgeText ?? 'First-time Champion'})`
         )
       }
     }
@@ -1437,14 +1572,10 @@ export function buildRevealScriptPrompt(params: {
   }
 }
 
-export function parseRevealScriptResponse(params: {
+/** The non-empty `lines` in a script writer's JSON reply, by beat key. */
+function readScriptLines(
   rawJson: string
-  plan: RevealPlan
-  requestedBeatKeys?: readonly string[]
-}):
-  | { ok: true; linesByBeatKey: Map<string, string> }
-  | { ok: false; error: string } {
-  const { rawJson, plan, requestedBeatKeys } = params
+): { ok: true; byKey: Map<string, string> } | { ok: false; error: string } {
   let parsed: unknown
   try {
     parsed = JSON.parse(rawJson)
@@ -1466,10 +1597,8 @@ export function parseRevealScriptResponse(params: {
     }
   }
 
-  const rawLines = (parsed as { lines: unknown[] }).lines
   const byKey = new Map<string, string>()
-
-  for (const item of rawLines) {
+  for (const item of (parsed as { lines: unknown[] }).lines) {
     if (!item || typeof item !== 'object') continue
     const beatKey = String(
       (item as { beat_key?: unknown }).beat_key ?? ''
@@ -1479,6 +1608,20 @@ export function parseRevealScriptResponse(params: {
       byKey.set(beatKey, text)
     }
   }
+  return { ok: true, byKey }
+}
+
+export function parseRevealScriptResponse(params: {
+  rawJson: string
+  plan: RevealPlan
+  requestedBeatKeys?: readonly string[]
+}):
+  | { ok: true; linesByBeatKey: Map<string, string> }
+  | { ok: false; error: string } {
+  const { rawJson, plan, requestedBeatKeys } = params
+  const read = readScriptLines(rawJson)
+  if (!read.ok) return read
+  const { byKey } = read
 
   const keysToPopulate =
     requestedBeatKeys ?? plan.flatBeats.map((b) => b.beatKey)
@@ -1486,9 +1629,16 @@ export function parseRevealScriptResponse(params: {
     plan.flatBeats.map((b) => [b.beatKey, b.defaultText])
   )
 
+  const commentKeys = new Set(
+    plan.flatBeats
+      .filter((b) => b.placeBeat?.kind === 'judgeComment' || b.placeBeat?.kind === 'roboComment')
+      .map((b) => b.beatKey)
+  )
+
   const result = new Map<string, string>()
   for (const key of keysToPopulate) {
-    const generated = byKey.get(key)
+    const written = byKey.get(key)
+    const generated = written && commentKeys.has(key) ? limitToOneSentence(written) : written
     const fallback = defaultByBeat.get(key) ?? ''
     if (generated) {
       result.set(key, generated)
@@ -1688,6 +1838,141 @@ export function generateRevealClipStoragePath(params: {
 // Issue #62: Out-of-date detection & partial regeneration
 // ============================================================================
 
+// ============================================================================
+// SPEC-v16: the Champion's Song
+// ============================================================================
+
+export const CHAMPION_SONG_UPLOAD_MAX_BYTES = 20 * 1024 * 1024
+/** A longer upload still plays, but the Host is told it may drag. */
+export const CHAMPION_SONG_LONG_SECONDS = 40
+
+const CHAMPION_SONG_UPLOAD_TYPES: Record<string, string> = {
+  mp3: 'audio/mpeg',
+  m4a: 'audio/mp4',
+  wav: 'audio/wav',
+}
+
+function findChampion(plan: RevealPlan) {
+  const finale = plan.segments.find((segment) => segment.kind === 'finale')
+  return finale?.kind === 'finale' ? finale.winner : null
+}
+
+/** Changes when somebody else becomes champion, so their song can be remade. */
+export function computeChampionSongFingerprint(plan: RevealPlan): string | null {
+  const champion = findChampion(plan)
+  return champion
+    ? computeDeterministicHash({
+        kind: 'championSong',
+        peelerId: champion.peelerId,
+        peelerName: champion.peelerName,
+      })
+    : null
+}
+
+/** One verse and one chorus, short enough to sing in 30 seconds. */
+export function buildChampionSongLyrics(championName: string): string {
+  return `[Verse]
+Heads came off and the shells went flying
+Cold on your fingers, but you never stopped trying
+Every vein gone and every tail so neat
+Nobody here has seen a prawn so sweet
+
+[Chorus]
+${championName}, champion of the prawns
+Raise a golden fork until the dawn
+You peeled them all, now wear the crown
+${championName}, champion of the prawns`
+}
+
+export function buildChampionSongPrompt(lyrics: string): string {
+  return `A 30-second celebration anthem for the winner of a family Prawn Peeling Competition.
+Style: slow-building stadium rock. It opens on solo piano with one warm lead vocal, then the full band crashes in for the chorus with big layered harmonies, soaring guitar and a cheering crowd, and ends on a held final chord.
+Sing the lyrics below exactly as written, in English, starting straight away with no long introduction.
+
+Lyrics:
+${lyrics}`
+}
+
+/** An AI song made for somebody else: it sings their name, so it is not played. */
+export function isChampionSongStale(
+  reveal: Pick<RevealRecord, 'song_source' | 'song_path' | 'song_fingerprint'>,
+  plan: RevealPlan
+): boolean {
+  return (
+    reveal.song_source === 'ai' &&
+    Boolean(reveal.song_path) &&
+    reveal.song_fingerprint !== computeChampionSongFingerprint(plan)
+  )
+}
+
+type ChampionSongState = Pick<
+  RevealRecord,
+  'song_status' | 'song_source' | 'song_path' | 'song_lyrics' | 'song_fingerprint'
+>
+
+/** Whether making or updating the Reveal should make a song too. An upload is never replaced. */
+export function needsChampionSong(
+  reveal: Omit<ChampionSongState, 'song_lyrics'> | null,
+  fingerprint: string | null
+): boolean {
+  if (!fingerprint) return false
+  if (reveal?.song_source === 'upload' && reveal.song_path) return false
+  return (
+    !reveal?.song_path ||
+    reveal.song_status === 'failed' ||
+    reveal.song_fingerprint !== fingerprint
+  )
+}
+
+/** What a new AI song should sing, and whether the current one must go before it is ready. */
+export function planChampionSongRun(params: {
+  plan: RevealPlan
+  reveal: ChampionSongState
+  /** Lyrics the Host typed. Without them, this champion's saved lyrics are kept. */
+  lyrics?: string | null
+}): { fingerprint: string; lyrics: string; dropCurrentSong: boolean } | null {
+  const champion = findChampion(params.plan)
+  const fingerprint = computeChampionSongFingerprint(params.plan)
+  if (!champion || !fingerprint) return null
+  const sameChampion = params.reveal.song_fingerprint === fingerprint
+  return {
+    fingerprint,
+    lyrics:
+      params.lyrics?.trim() ||
+      (sameChampion && params.reveal.song_lyrics) ||
+      buildChampionSongLyrics(champion.peelerName),
+    // It names the old champion, so it must not play even if the new one fails.
+    dropCurrentSong: params.reveal.song_source === 'ai' && !sameChampion,
+  }
+}
+
+export function checkChampionSongUpload(file: {
+  name: string
+  size: number
+}): { ok: true; extension: string; contentType: string } | { ok: false; error: string } {
+  const extension = file.name.includes('.') ? file.name.split('.').pop()!.toLowerCase() : ''
+  const contentType = CHAMPION_SONG_UPLOAD_TYPES[extension]
+  if (!contentType) return { ok: false, error: 'Choose an MP3, M4A or WAV file.' }
+  if (file.size === 0) return { ok: false, error: 'That file is empty.' }
+  if (file.size > CHAMPION_SONG_UPLOAD_MAX_BYTES) {
+    return { ok: false, error: 'That file is over 20 MB. Choose a smaller one.' }
+  }
+  return { ok: true, extension, contentType }
+}
+
+export function generateChampionSongStoragePath(params: {
+  competitionId: string
+  name: string
+  extension: string
+}): string {
+  return `${params.competitionId}/song/${params.name}.${params.extension}`
+}
+
+export function isChampionSongPath(competitionId: string, path: string): boolean {
+  const folder = `${competitionId}/song/`
+  return path.startsWith(folder) && /^[\w-]+\.\w+$/.test(path.slice(folder.length))
+}
+
 export interface RevealStalenessReport {
   hasReveal: boolean
   isOutOfDate: boolean
@@ -1699,6 +1984,8 @@ export interface RevealStalenessReport {
   staleClipPlaces: number[]
   failedVoiceBeatKeys: string[]
   failedClipPlaces: number[]
+  /** An AI Champion's Song that was made for somebody else. */
+  isSongStale: boolean
   summaryText: string | null
 }
 
@@ -1717,6 +2004,7 @@ export function emptyRevealStalenessReport(
     staleClipPlaces: [],
     failedVoiceBeatKeys: [],
     failedClipPlaces: [],
+    isSongStale: false,
     summaryText: null,
   }
 }
@@ -1784,13 +2072,16 @@ export function evaluateRevealStaleness(params: {
     }
   }
 
+  const isSongStale = isChampionSongStale(reveal, plan)
+
   const planFingerprintChanged =
     reveal.plan_fingerprint !== plan.planFingerprint
   const isOutOfDate =
     Boolean(hasUnsettledSharedPlace) ||
     planFingerprintChanged ||
     staleBeatKeys.length > 0 ||
-    staleClipPlaces.length > 0
+    staleClipPlaces.length > 0 ||
+    isSongStale
 
   let summaryText: string | null = null
   if (hasUnsettledSharedPlace) {
@@ -1808,6 +2099,7 @@ export function evaluateRevealStaleness(params: {
         `${staleClipPlaces.length} Podium Clip${staleClipPlaces.length === 1 ? '' : 's'}`
       )
     }
+    if (isSongStale) parts.push("the Champion's Song")
     if (parts.length > 0) {
       summaryText = `Out of date: ${parts.join(' and ')} affected by changes since the Reveal was generated.`
     } else {
@@ -1827,11 +2119,15 @@ export function evaluateRevealStaleness(params: {
     staleClipPlaces,
     failedVoiceBeatKeys,
     failedClipPlaces,
+    isSongStale,
     summaryText,
   }
 }
 
-/** Saved as `model_id` on Adult Robo-Prawn lines, which no script writer touched. */
+/**
+ * Saved as `model_id` on Adult Robo-Prawn lines: his words, or a shortening of them, that no PG
+ * script writer touched. `mayRevealSwear` looks for it.
+ */
 export const VERBATIM_LINE_MODEL_ID = 'verbatim'
 
 /**
@@ -1971,6 +2267,7 @@ export function evaluateRevealGenerationInProgress(params: {
   }
 
   const scriptGenerating = reveal.status === 'generating'
+  const songGenerating = reveal.song_status === 'generating'
   const pendingVoicesCount = revealLines.filter(
     (l) => !l.audio_status || l.audio_status === 'pending'
   ).length
@@ -1980,7 +2277,7 @@ export function evaluateRevealGenerationInProgress(params: {
 
   return {
     inProgress:
-      scriptGenerating || pendingVoicesCount > 0 || pendingClipsCount > 0,
+      scriptGenerating || songGenerating || pendingVoicesCount > 0 || pendingClipsCount > 0,
     scriptGenerating,
     pendingVoicesCount,
     pendingClipsCount,

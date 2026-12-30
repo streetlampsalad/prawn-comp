@@ -161,7 +161,7 @@ async function CompetitionDetailData({
       supabase
         .from('reveals')
         .select(
-          'id, competition_id, status, plan_fingerprint, error_message, location_briefing, briefing_status, briefing_error, created_at, updated_at',
+          'id, competition_id, status, plan_fingerprint, error_message, location_briefing, briefing_status, briefing_error, song_status, song_source, song_path, song_lyrics, song_error, song_fingerprint, created_at, updated_at',
         )
         .eq('competition_id', id)
         .maybeSingle(),

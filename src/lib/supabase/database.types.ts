@@ -385,14 +385,14 @@ isOneToOne: false
                   ]
                 },"reveals": {
                   Row: {
-                    "briefing_error": string | null,"briefing_fingerprint": string | null,"briefing_status": string,"competition_id": string,"created_at": string,"error_message": string | null,"id": string,"location_briefing": string | null,"plan_fingerprint": string,"status": string,"updated_at": string
+                    "briefing_error": string | null,"briefing_fingerprint": string | null,"briefing_status": string,"competition_id": string,"created_at": string,"error_message": string | null,"id": string,"location_briefing": string | null,"plan_fingerprint": string,"song_error": string | null,"song_fingerprint": string | null,"song_lyrics": string | null,"song_path": string | null,"song_run_id": string | null,"song_source": string | null,"song_status": string,"status": string,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "briefing_error"?: string | null,"briefing_fingerprint"?: string | null,"briefing_status"?: string,"competition_id": string,"created_at"?: string,"error_message"?: string | null,"id"?: string,"location_briefing"?: string | null,"plan_fingerprint": string,"status"?: string,"updated_at"?: string
+                    "briefing_error"?: string | null,"briefing_fingerprint"?: string | null,"briefing_status"?: string,"competition_id": string,"created_at"?: string,"error_message"?: string | null,"id"?: string,"location_briefing"?: string | null,"plan_fingerprint": string,"song_error"?: string | null,"song_fingerprint"?: string | null,"song_lyrics"?: string | null,"song_path"?: string | null,"song_run_id"?: string | null,"song_source"?: string | null,"song_status"?: string,"status"?: string,"updated_at"?: string
                   }
                   Update: {
-                    "briefing_error"?: string | null,"briefing_fingerprint"?: string | null,"briefing_status"?: string,"competition_id"?: string,"created_at"?: string,"error_message"?: string | null,"id"?: string,"location_briefing"?: string | null,"plan_fingerprint"?: string,"status"?: string,"updated_at"?: string
+                    "briefing_error"?: string | null,"briefing_fingerprint"?: string | null,"briefing_status"?: string,"competition_id"?: string,"created_at"?: string,"error_message"?: string | null,"id"?: string,"location_briefing"?: string | null,"plan_fingerprint"?: string,"song_error"?: string | null,"song_fingerprint"?: string | null,"song_lyrics"?: string | null,"song_path"?: string | null,"song_run_id"?: string | null,"song_source"?: string | null,"song_status"?: string,"status"?: string,"updated_at"?: string
                   }
                   Relationships: [
                     {

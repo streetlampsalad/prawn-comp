@@ -136,7 +136,7 @@ async function RevealPageData({
     supabase
       .from('reveals')
       .select(
-        'id, competition_id, status, plan_fingerprint, error_message, location_briefing, briefing_status, briefing_error, created_at, updated_at'
+        'id, competition_id, status, plan_fingerprint, error_message, location_briefing, briefing_status, briefing_error, song_status, song_source, song_path, song_lyrics, song_error, song_fingerprint, created_at, updated_at'
       )
       .eq('competition_id', id)
       .maybeSingle(),
@@ -214,6 +214,7 @@ async function RevealPageData({
   const revealMediaPaths = [
     ...rawLines.map((l) => l.audio_path ?? ''),
     ...rawClips.map((c) => c.storage_path ?? ''),
+    revealData?.song_path ?? '',
     ...Array.from(snapshotCartoonPathByPeelerId.values()),
   ].filter(Boolean)
 
@@ -486,7 +487,16 @@ async function RevealPageData({
         plan={plan}
         eligibility={eligibility}
         championPastWinStatus={championPastWinStatus}
-        reveal={revealData ?? null}
+        reveal={
+          revealData
+            ? {
+                ...revealData,
+                song_signed_url: revealData.song_path
+                  ? (signedRevealMediaUrls.get(revealData.song_path) ?? null)
+                  : null,
+              }
+            : null
+        }
         revealLines={revealLines}
         revealClips={revealClips}
         comments={comments}

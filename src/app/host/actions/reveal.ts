@@ -18,7 +18,12 @@ import {
   selectPodiumClipPlaces,
   evaluateRevealStaleness,
   selectClipPlacesToRegenerate,
+  computeChampionSongFingerprint,
+  isChampionSongPath,
+  needsChampionSong,
+  type RevealRecord,
 } from '@/lib/competition/reveal'
+import { removeChampionSongFiles } from '@/lib/supabase/champion-song-files'
 import { deriveReferencePrawns } from '@/lib/gemini/calibration'
 import { requireHostClient } from './_shared'
 
@@ -284,6 +289,7 @@ export async function createOrUpdateRevealAction(formData: FormData) {
   }
 
   const {
+    generateChampionSongJob,
     generateLocationBriefingJob,
     hasGeminiApiKey,
     runRevealClipsBatchJob,
@@ -330,7 +336,7 @@ export async function createOrUpdateRevealAction(formData: FormData) {
       },
       { onConflict: 'competition_id' }
     )
-    .select('id')
+    .select('id, song_status, song_source, song_path, song_fingerprint')
     .single()
 
   if (revealErr || !revealRow) {
@@ -430,6 +436,14 @@ export async function createOrUpdateRevealAction(formData: FormData) {
 
   if (shouldGenerateAiScript) {
     const revealId = revealRow.id
+    const makeSong = needsChampionSong(
+      revealRow as Parameters<typeof needsChampionSong>[0],
+      computeChampionSongFingerprint(plan)
+    )
+    // Marked now, so the dashboard is already watching for it when it refreshes.
+    if (makeSong) {
+      await supabase.from('reveals').update({ song_status: 'generating' }).eq('id', revealId)
+    }
     after(async () => {
       const bgSupabase = await createClient()
       await Promise.all([
@@ -473,6 +487,9 @@ export async function createOrUpdateRevealAction(formData: FormData) {
           competitionId,
           plan,
         }),
+        makeSong
+          ? generateChampionSongJob({ supabase: bgSupabase, revealId, competitionId, plan })
+          : Promise.resolve({ ok: true }),
       ])
     })
   }
@@ -955,6 +972,7 @@ export async function regenerateStaleRevealPartsAction(params: {
   }
 
   const {
+    generateChampionSongJob,
     hasGeminiApiKey,
     runRevealClipsBatchJob,
     runRevealScriptGenerationJob,
@@ -992,7 +1010,9 @@ export async function regenerateStaleRevealPartsAction(params: {
   ] = await Promise.all([
     supabase
       .from('reveals')
-      .select('id, competition_id, status, plan_fingerprint, created_at, updated_at')
+      .select(
+        'id, competition_id, status, plan_fingerprint, song_status, song_source, song_path, song_fingerprint, created_at, updated_at'
+      )
       .eq('competition_id', competitionId)
       .maybeSingle(),
     supabase
@@ -1015,7 +1035,7 @@ export async function regenerateStaleRevealPartsAction(params: {
 
   const staleness = evaluateRevealStaleness({
     plan,
-    reveal: revealRow,
+    reveal: revealRow as RevealRecord,
     revealLines: (linesData ?? []),
     revealClips: (clipsData ?? []),
     hasUnsettledSharedPlace: results.hasUnsettledSharedPlace,
@@ -1114,9 +1134,19 @@ export async function regenerateStaleRevealPartsAction(params: {
     new Set([...staleness.staleClipPlaces, ...staleness.failedClipPlaces])
   )
 
+  const makeSong =
+    shouldGenerateAi &&
+    (staleness.isSongStale ||
+      (revealRow.song_status === 'failed' &&
+        needsChampionSong(
+          revealRow as Parameters<typeof needsChampionSong>[0],
+          computeChampionSongFingerprint(plan)
+        )))
+
   await supabase
     .from('reveals')
     .update({
+      ...(makeSong ? { song_status: 'generating' } : {}),
       status:
         shouldGenerateAi && beatsToGenerate.length > 0
           ? 'generating'
@@ -1161,6 +1191,9 @@ export async function regenerateStaleRevealPartsAction(params: {
               onlyPlaces: clipPlacesToGenerate,
             })
           : Promise.resolve({ ok: true }),
+        makeSong
+          ? generateChampionSongJob({ supabase: bgSupabase, revealId, competitionId, plan })
+          : Promise.resolve({ ok: true }),
       ])
     })
   }
@@ -1188,6 +1221,7 @@ export async function regenerateEntireRevealAction(params: {
   }
 
   const {
+    generateChampionSongJob,
     generateLocationBriefingJob,
     hasGeminiApiKey,
     runRevealClipsBatchJob,
@@ -1234,7 +1268,7 @@ export async function regenerateEntireRevealAction(params: {
       },
       { onConflict: 'competition_id' }
     )
-    .select('id')
+    .select('id, song_status, song_source, song_path, song_fingerprint')
     .single()
 
   if (revealErr || !revealRow) {
@@ -1359,6 +1393,13 @@ export async function regenerateEntireRevealAction(params: {
   if (shouldGenerateAi) {
     const revealId = revealRow.id
     const clipPlacesToGenerate = clipSelection.regeneratePlaces
+    const makeSong = needsChampionSong(
+      revealRow as Parameters<typeof needsChampionSong>[0],
+      computeChampionSongFingerprint(plan)
+    )
+    if (makeSong) {
+      await supabase.from('reveals').update({ song_status: 'generating' }).eq('id', revealId)
+    }
     after(async () => {
       const bgSupabase = await createClient()
       await Promise.all([
@@ -1396,6 +1437,9 @@ export async function regenerateEntireRevealAction(params: {
               plan,
               onlyPlaces: clipPlacesToGenerate,
             })
+          : Promise.resolve({ ok: true }),
+        makeSong
+          ? generateChampionSongJob({ supabase: bgSupabase, revealId, competitionId, plan })
           : Promise.resolve({ ok: true }),
       ])
     })
@@ -1495,4 +1539,125 @@ export async function regenerateRevealLocationBriefingAction(params: {
   revalidatePath(`/host/competitions/${competitionId}`, 'layout')
   revalidatePath(`/reveal/${competitionId}`)
   return res
+}
+
+// ============================================================================
+// SPEC-v16: the Champion's Song
+// ============================================================================
+
+function revalidateReveal(competitionId: string) {
+  revalidatePath(`/host/competitions/${competitionId}`, 'layout')
+  revalidatePath(`/reveal/${competitionId}`)
+}
+
+/** Makes a new AI song, with the Host's lyrics if they typed any. Replaces an uploaded one. */
+export async function generateChampionSongAction(params: {
+  competitionId: string
+  lyrics?: string
+}) {
+  const supabase = await requireHostClient()
+  const competitionId = params.competitionId.trim()
+  if (!competitionId) {
+    return { ok: false, error: 'Missing Competition ID.' }
+  }
+  if ((params.lyrics?.length ?? 0) > 1000) {
+    return { ok: false, error: 'Keep the lyrics to a verse and a chorus.' }
+  }
+
+  const { generateChampionSongJob, hasGeminiApiKey } = await import('@/lib/gemini/adapter')
+  if (!hasGeminiApiKey()) {
+    return { ok: false, error: 'No Gemini API key is configured on the server.' }
+  }
+
+  const { data: revealRow } = await supabase
+    .from('reveals')
+    .select('id')
+    .eq('competition_id', competitionId)
+    .maybeSingle()
+  if (!revealRow) {
+    return { ok: false, error: 'Create the Reveal first.' }
+  }
+
+  let loaded: Awaited<ReturnType<typeof loadCompetitionRevealPlanForHost>>
+  try {
+    loaded = await loadCompetitionRevealPlanForHost(supabase, competitionId)
+  } catch (e) {
+    return { ok: false, error: (e as Error).message }
+  }
+  const { comp, results, plan } = loaded
+  const check = canCreateReveal({
+    stage: comp.stage as CompetitionStage,
+    hasUnsettledSharedPlace: results.hasUnsettledSharedPlace,
+    rankedPrawnCount: results.rankedPrawns.length,
+  })
+  if (!check.allowed) {
+    return { ok: false, error: check.reason ?? 'Cannot make a song yet.' }
+  }
+
+  const res = await generateChampionSongJob({
+    supabase,
+    revealId: revealRow.id,
+    competitionId,
+    plan,
+    lyrics: params.lyrics,
+  })
+  revalidateReveal(competitionId)
+  return res
+}
+
+/** Uses a file the Host has just uploaded to this Competition's song folder. */
+export async function saveUploadedChampionSongAction(params: {
+  competitionId: string
+  path: string
+}) {
+  const supabase = await requireHostClient()
+  const competitionId = params.competitionId.trim()
+  if (!competitionId || !isChampionSongPath(competitionId, params.path)) {
+    return { ok: false, error: 'That file is not in this Competition\u2019s song folder.' }
+  }
+
+  const { data, error } = await supabase
+    .from('reveals')
+    .update({
+      song_status: 'ready',
+      song_source: 'upload',
+      song_path: params.path,
+      song_error: null,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('competition_id', competitionId)
+    .select('id')
+  if (error || !data?.length) {
+    return { ok: false, error: error?.message ?? 'Create the Reveal first.' }
+  }
+
+  await removeChampionSongFiles(supabase, competitionId, params.path)
+  revalidateReveal(competitionId)
+  return { ok: true }
+}
+
+export async function removeChampionSongAction(params: { competitionId: string }) {
+  const supabase = await requireHostClient()
+  const competitionId = params.competitionId.trim()
+  if (!competitionId) {
+    return { ok: false, error: 'Missing Competition ID.' }
+  }
+
+  const { error } = await supabase
+    .from('reveals')
+    .update({
+      song_status: 'none',
+      song_source: null,
+      song_path: null,
+      song_error: null,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('competition_id', competitionId)
+  if (error) {
+    return { ok: false, error: error.message }
+  }
+
+  await removeChampionSongFiles(supabase, competitionId)
+  revalidateReveal(competitionId)
+  return { ok: true }
 }

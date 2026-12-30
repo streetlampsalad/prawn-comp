@@ -11,6 +11,8 @@ import type {
   RevealBriefingStatus,
   RevealClipKind,
   RevealClipStatus,
+  RevealSongSource,
+  RevealSongStatus,
   RevealStatus,
 } from '@/lib/competition/reveal'
 import type { Database as GeneratedDatabase } from './database.types'
@@ -26,7 +28,12 @@ interface RowOverrides {
   prawn_media: { kind: PrawnMedia['kind'] }
   ai_verdicts: { status: AiVerdictStatus; tone: AiJudgeTone }
   competition_moments: { media_kind: CompetitionMomentMediaKind | null }
-  reveals: { status: RevealStatus; briefing_status: RevealBriefingStatus }
+  reveals: {
+    status: RevealStatus
+    briefing_status: RevealBriefingStatus
+    song_status: RevealSongStatus
+    song_source: RevealSongSource | null
+  }
   reveal_lines: { audio_status: RevealAudioStatus }
   reveal_clips: { status: RevealClipStatus; kind: RevealClipKind }
 }

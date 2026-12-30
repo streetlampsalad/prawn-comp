@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   classifyGeminiError,
   evaluateGeminiRetryPolicy,
+  formatChampionSongError,
   formatGeminiErrorPlainly,
 } from './errors'
 
@@ -113,6 +114,28 @@ describe('Gemini error classifier and friendly formatter (Issue #44)', () => {
     expect(unknownErr.category).toBe('unknown')
     expect(formatGeminiErrorPlainly(unknownErr)).toBe(
       'Unexpected response length 4032 bytes'
+    )
+  })
+})
+
+describe("formatChampionSongError (SPEC-v16)", () => {
+  it('asks for different words when Lyria blocks the lyrics', () => {
+    const blocked = Object.assign(new Error('400 Request blocked'), { status: 400, code: 'recitation' })
+    expect(formatChampionSongError(blocked)).toContain('Change the words')
+    expect(formatChampionSongError({ status: 'failed', errors: [{ message: 'safety filter' }] })).toContain(
+      'Change the words'
+    )
+  })
+
+  it('reads a block code from a failed interaction', () => {
+    const failed = { status: 'failed', errors: [{ code: 'prohibited_content', message: 'No.' }] }
+    expect(formatChampionSongError(failed)).toContain('Change the words')
+  })
+
+  it('never suggests a Flash model, and leaves other errors as they are', () => {
+    expect(formatChampionSongError(new Error('404 model not found'))).toContain('upload your own')
+    expect(formatChampionSongError(new Error('429 slow down'))).toBe(
+      formatGeminiErrorPlainly(new Error('429 slow down'))
     )
   })
 })

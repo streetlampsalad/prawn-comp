@@ -27,7 +27,11 @@ import {
   buildPeelerCartoonPortraitPrompt,
   buildPodiumClipPrompts,
   selectPodiumClipPlaces,
+  buildAdultCondensePrompt,
+  buildChampionSongPrompt,
   buildRevealScriptPrompt,
+  generateChampionSongStoragePath,
+  planChampionSongRun,
   buildRevealTtsRequest,
   computeDeterministicHash,
   computeLocationBriefingFingerprint,
@@ -38,12 +42,14 @@ import {
   generateRevealOpeningClipStoragePath,
   generateRevealTtsStoragePath,
   getVerbatimRevealLines,
+  parseAdultCondenseResponse,
   parseRevealScriptResponse,
   resolveRevealClipResumeInteractionId,
   type PodiumClipPromptPlan,
   type RevealPlaceEntry,
   type RevealPlan,
 } from '@/lib/competition/reveal'
+import { removeChampionSongFiles } from '@/lib/supabase/champion-song-files'
 
 import {
   describeClaudeError,
@@ -57,6 +63,7 @@ import { extractVideoFrames } from '@/lib/media/video-frames'
 import {
   classifyGeminiError,
   evaluateGeminiRetryPolicy,
+  formatChampionSongError,
   formatGeminiErrorPlainly,
   type ClassifiedGeminiError,
   type GeminiErrorCategory,
@@ -124,12 +131,16 @@ export function hasAiJudgeKey(): boolean {
  * Creates an authenticated GoogleGenAI client using the server GEMINI_API_KEY.
  * Throws a friendly error if GEMINI_API_KEY is missing.
  */
-export function getGeminiClient(): GoogleGenAI {
+export function getGeminiClient(apiVersion?: string): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY?.trim()
   if (!apiKey || apiKey === 'your_gemini_api_key_here') {
     throw new Error(NO_GEMINI_KEY)
   }
-  return new GoogleGenAI({ vertexai: false, apiKey })
+  return new GoogleGenAI({
+    vertexai: false,
+    apiKey,
+    ...(apiVersion ? { httpOptions: { apiVersion } } : {}),
+  })
 }
 
 /**
@@ -1325,8 +1336,42 @@ export async function runRevealScriptGenerationJob(params: {
       }
     }
 
-    // Adult Robo-Prawn lines skip the script writer and are saved as written.
+    const runStartedAt = Date.now()
+    const retryBudgetCutoffMs = 2.5 * 60 * 1000
+
+    // Adult Robo-Prawn lines skip the script writer. His long comments are shortened on their own.
     const verbatimLines = getVerbatimRevealLines(plan, onlyBeatKeys)
+    const condense = buildAdultCondensePrompt({ plan, onlyBeatKeys })
+    if (condense) {
+      try {
+        const outcome = await runInteractionWithRetry({
+          startedAt: runStartedAt,
+          budgetMs: retryBudgetCutoffMs,
+          pollIntervalMs: 1500,
+          startAttempt: () =>
+            ai.interactions.create({
+              model: modelId,
+              system_instruction: condense.systemInstruction,
+              input: condense.inputText,
+              response_format: {
+                type: 'text',
+                mime_type: 'application/json',
+                schema: condense.responseSchema,
+              },
+            }),
+          poll: (interactionId) => ai.interactions.get(interactionId),
+        })
+        if (outcome.kind === 'completed') {
+          const shortened = parseAdultCondenseResponse({
+            rawJson: outcome.interaction.output_text ?? '',
+            beatKeys: condense.beatKeys,
+          })
+          for (const [beatKey, line] of shortened) verbatimLines.set(beatKey, line)
+        }
+      } catch {
+        // His first sentence is already in verbatimLines.
+      }
+    }
     if (verbatimLines.size > 0) await saveLines(verbatimLines, VERBATIM_LINE_MODEL_ID)
 
     if (prompt.beatKeys.length === 0) {
@@ -1341,8 +1386,6 @@ export async function runRevealScriptGenerationJob(params: {
       return { ok: true }
     }
 
-    const runStartedAt = Date.now()
-    const retryBudgetCutoffMs = 2.5 * 60 * 1000
     let outputText = ''
 
     // Issue #75: Attach inline Moment photos from `competition-moments` so the announcer can react to visual Moments
@@ -1552,6 +1595,114 @@ export async function generateSingleRevealLineTts(params: {
       .eq('reveal_id', revealId)
       .eq('beat_key', beatKey)
     return { ok: false, error: plain }
+  }
+}
+
+/**
+ * Makes the Champion's Song with Lyria and saves it (SPEC-v16). Never throws: a failure is
+ * recorded on the Reveal for the Host to see.
+ */
+export async function generateChampionSongJob(params: {
+  supabase: SupabaseClient
+  revealId: string
+  competitionId: string
+  plan: RevealPlan
+  /** Lyrics the Host typed. */
+  lyrics?: string
+}): Promise<{ ok: boolean; error?: string }> {
+  const { supabase, revealId, competitionId, plan } = params
+  if (!hasGeminiApiKey()) {
+    return { ok: false, error: 'No Gemini API key is configured on the server.' }
+  }
+
+  const update = (values: Record<string, unknown>) =>
+    supabase
+      .from('reveals')
+      .update({ ...values, updated_at: new Date().toISOString() })
+      .eq('id', revealId)
+
+  const { data: reveal } = await supabase
+    .from('reveals')
+    .select('song_status, song_source, song_path, song_lyrics, song_fingerprint')
+    .eq('id', revealId)
+    .maybeSingle()
+  if (!reveal) return { ok: false, error: 'Create the Reveal first.' }
+
+  const run = planChampionSongRun({
+    plan,
+    reveal: reveal as Parameters<typeof planChampionSongRun>[0]['reveal'],
+    lyrics: params.lyrics,
+  })
+  if (!run) return { ok: false, error: 'There is no champion to sing about yet.' }
+
+  // An upload, a removal or a newer request made while Lyria is working wins over this one.
+  const runId = crypto.randomUUID()
+  const finish = (values: Record<string, unknown>) =>
+    update(values).eq('song_status', 'generating').eq('song_run_id', runId).select('id')
+
+  const fail = async (err: unknown) => {
+    const plain = formatChampionSongError(err)
+    await finish({ song_status: 'failed', song_error: plain })
+    return { ok: false, error: plain }
+  }
+
+  await update({
+    song_status: 'generating',
+    song_error: null,
+    song_lyrics: run.lyrics,
+    song_fingerprint: run.fingerprint,
+    song_run_id: runId,
+    ...(run.dropCurrentSong ? { song_path: null, song_source: null } : {}),
+  })
+
+  try {
+    const ai = getGeminiClient('v1beta')
+    const audioOf = (interaction: unknown) =>
+      (interaction as { output_audio?: { data?: string } | null }).output_audio?.data
+    const outcome = await runInteractionWithRetry({
+      budgetMs: 2 * 60 * 1000,
+      pollIntervalMs: 2000,
+      isCompleted: (interaction) =>
+        interaction.status === 'completed' && Boolean(audioOf(interaction)),
+      startAttempt: () =>
+        ai.interactions.create({
+          model: GEMINI_MODELS.championSong,
+          input: buildChampionSongPrompt(run.lyrics),
+        }),
+      poll: (interactionId) => ai.interactions.get(interactionId),
+    })
+    // The interaction itself, so the message can say what was wrong with the song.
+    if (outcome.kind !== 'completed') return await fail(outcome.interaction)
+
+    const path = generateChampionSongStoragePath({
+      competitionId,
+      name: `ai-${Date.now()}`,
+      extension: 'mp3',
+    })
+    const { error: uploadErr } = await supabase.storage
+      .from('reveal-media')
+      .upload(path, Buffer.from(audioOf(outcome.interaction) ?? '', 'base64'), {
+        contentType: 'audio/mpeg',
+        upsert: true,
+      })
+    if (uploadErr) throw new Error(uploadErr.message)
+
+    const { data: saved, error: saveErr } = await finish({
+      song_status: 'ready',
+      song_source: 'ai',
+      song_path: path,
+      song_error: null,
+    })
+    if (saveErr) throw new Error(saveErr.message)
+    if (!saved?.length) {
+      await supabase.storage.from('reveal-media').remove([path])
+      return { ok: false, error: 'The song changed while this one was being made, so it was dropped.' }
+    }
+    await removeChampionSongFiles(supabase, competitionId, path)
+    return { ok: true }
+  } catch (err) {
+    // A blocked request is not retried: the same words would be blocked again.
+    return await fail(err)
   }
 }
 
