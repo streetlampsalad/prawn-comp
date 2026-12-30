@@ -453,6 +453,9 @@ isOneToOne: false
 "host_storage_bytes_used":
 { Args: Record<PropertyKey, never>; Returns: number
                            },
+"host_swap_prawn_peelers":
+{ Args: { "p_competition_id": string,"p_peeler_a": string,"p_peeler_b": string,"p_prawn_a": string,"p_prawn_b": string }; Returns: undefined
+                           },
 "is_host":
 { Args: Record<PropertyKey, never>; Returns: boolean
                            },

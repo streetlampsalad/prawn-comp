@@ -17,6 +17,7 @@ import { useHostCompetition } from './host-competition-context'
 import { handleBackdropClose } from './host-competition-state'
 import { AiJudgePanel } from './ai-judge-panel'
 import { AiModelPickerDialog } from './ai-model-picker-dialog'
+import { PeelerSwapControl } from './peeler-swap-control'
 
 export function ResultsTab() {
   const {
@@ -781,6 +782,10 @@ export function ResultsTab() {
                                         </p>
                                       ) : null}
                                     </div>
+                                  ) : null}
+
+                                  {isClosed ? (
+                                    <PeelerSwapControl prawnId={row.prawnId} />
                                   ) : null}
                                 </div>
                               </td>

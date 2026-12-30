@@ -128,6 +128,10 @@ _Avoid_: Multiplier, importance
 An optional, advisory date by which judges are asked to submit; it never closes judging by itself.
 _Avoid_: Due date, cutoff
 
+**Peeler Swap**:
+The host's correction, in a closed competition, that exchanges the peelers of two prawns recorded against the wrong people; everything judged stays with its prawn.
+_Avoid_: Reassignment, rename, rejudge
+
 ### Stages
 
 **Setup**:

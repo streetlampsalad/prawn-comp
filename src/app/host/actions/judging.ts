@@ -542,6 +542,49 @@ export async function submitHostBehalfScorecardAction(params: {
 }
 
 // ============================================================================
+// SPEC-v15: Peeler Swap — fix two Prawns recorded against the wrong Peelers
+// ============================================================================
+
+/**
+ * Exchanges the Peelers of two Prawns in a Closed Competition. Only the Peelers move: Scores,
+ * comments, AI Verdicts and Media belong to the Prawn, so nothing is judged again.
+ *
+ * Each `peelerId` is the Peeler the Host saw, so the database can refuse a stale or repeated swap.
+ */
+export async function swapPrawnPeelersAction(params: {
+  competitionId: string
+  prawnA: { prawnId: string; peelerId: string }
+  prawnB: { prawnId: string; peelerId: string }
+}) {
+  const supabase = await requireHostClient()
+  const competitionId = params.competitionId.trim()
+  const prawnA = params.prawnA.prawnId.trim()
+  const prawnB = params.prawnB.prawnId.trim()
+  const peelerA = params.prawnA.peelerId.trim()
+  const peelerB = params.prawnB.peelerId.trim()
+
+  if (!competitionId || !prawnA || !prawnB || !peelerA || !peelerB || prawnA === prawnB) {
+    return { ok: false, error: 'Choose the two Prawns to swap.' }
+  }
+
+  const { error } = await supabase.rpc('host_swap_prawn_peelers', {
+    p_competition_id: competitionId,
+    p_prawn_a: prawnA,
+    p_peeler_a: peelerA,
+    p_prawn_b: prawnB,
+    p_peeler_b: peelerB,
+  })
+
+  if (error) {
+    return { ok: false, error: error.message }
+  }
+
+  revalidatePath(`/host/competitions/${competitionId}`, 'layout')
+  revalidatePath(`/reveal/${competitionId}`)
+  return { ok: true }
+}
+
+// ============================================================================
 // Issue #56: Host Tie-break — settle Shared Places in the Ranking
 // ============================================================================
 
