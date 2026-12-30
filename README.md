@@ -8,7 +8,7 @@ Terms in **bold** (Host, Peeler, Prawn, Reveal, Moment, ...) are defined in [GLO
 
 - [Next.js](https://nextjs.org) (App Router, React 19, Cache Components), deployed on Vercel
 - [Supabase](https://supabase.com) for Postgres, Auth, Storage and Realtime
-- [Google Gemini](https://ai.google.dev) for the AI Judge, Reveal script, voices, video clips, Cartoon Portraits and Location Briefing
+- [Google Gemini](https://ai.google.dev) for the AI Judge, Reveal script, voices, video clips, Cartoon Portraits, Results Posters and Location Briefing
 - Tailwind CSS 4, Vitest
 
 > This repo uses a recent Next.js with breaking changes from older versions. Read the relevant guide in `node_modules/next/dist/docs/` before changing framework-level code (see [AGENTS.md](./AGENTS.md)).

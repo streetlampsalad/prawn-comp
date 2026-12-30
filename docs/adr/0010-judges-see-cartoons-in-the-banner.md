@@ -6,7 +6,7 @@ status: accepted
 
 The Host wants the generated **Welcome Banner** to feel like the family's own competition: the **Peelers** as their **Cartoon Portraits**, with last year's winner wearing a crown. **Judges** see the banner, and until now they never saw cartoons ([ADR 0005](./0005-peeler-likenesses-and-moment-photos.md)) or **Past Wins**.
 
-We allow both in the Welcome Banner only, and only when the Host ticks them. Judging stays blind because what Judges score is a **Prawn** under a **Prawn Label**, and nothing in the banner connects a person to either. Who is competing is no secret: every **Nominated Judge** was chosen by a Peeler. The **AI Judge** still receives neither.
+We allow both in the Welcome Banner only, and only when the Host ticks them. ([ADR 0016](./0016-ai-drawn-results-poster.md) later added the Results Poster, sent after judging is Closed.) Judging stays blind because what Judges score is a **Prawn** under a **Prawn Label**, and nothing in the banner connects a person to either. Who is competing is no secret: every **Nominated Judge** was chosen by a Peeler. The **AI Judge** still receives neither.
 
 ## Considered Options
 

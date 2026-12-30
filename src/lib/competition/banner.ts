@@ -144,6 +144,10 @@ export function validateBannerChange(params: {
   return { ok: true }
 }
 
+/** How the family peels, for any picture that shows a Peeler with a prawn. */
+export const CUTLERY_RULE =
+  'The most important rule of this competition: competitors may not use their hands on a prawn. Each one holds a fork in one hand and a table knife in the other, and peels a prawn on a plate using only that cutlery. No fingers ever touch a prawn or its shell, and the cutlery is only ever aimed at prawns.'
+
 /** Edits an existing Banner Draft, which is attached as the only image. */
 export function buildWelcomeBannerEditPrompt(params: { change: string }): string {
   return [
@@ -219,7 +223,7 @@ export function buildWelcomeBannerPrompt(params: {
     // Everything about the look sits in this one line, so the Host's description can replace it.
     'Default style: an epic painted movie poster of a battle for glory that everyone takes extremely seriously, not a cosy family photo. Dramatic low angle, blazing gold and deep blue light beams, high contrast, prawns and shells flying, crashing water, a towering golden prawn trophy to fight over, a roaring but indistinct crowd in the background and a few Christmas touches. Anyone competing means business: fierce game faces, narrowed eyes, gritted teeth, battle cries and tense action poses, with no posed group shot, friendly smiles, waving or thumbs up.',
     'Whatever the style, keep it family friendly, with nobody hurt and no gore, and keep the important content away from the edges.',
-    'The most important rule of this competition: competitors may not use their hands on a prawn. Each one holds a fork in one hand and a table knife in the other, and peels a prawn on a plate using only that cutlery. No fingers ever touch a prawn or its shell, and the cutlery is only ever aimed at prawns.',
+    CUTLERY_RULE,
   ]
 
   if (nickname) {

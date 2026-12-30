@@ -18,6 +18,7 @@ import { handleBackdropClose } from './host-competition-state'
 import { AiJudgePanel } from './ai-judge-panel'
 import { AiModelPickerDialog } from './ai-model-picker-dialog'
 import { PeelerSwapControl } from './peeler-swap-control'
+import { ResultsPosterPanel } from './results-poster-panel'
 
 export function ResultsTab() {
   const {
@@ -847,6 +848,8 @@ export function ResultsTab() {
           )}
         </section>
       ) : null}
+
+      {isClosed && showResults ? <ResultsPosterPanel /> : null}
 
       {/* Confirm Close Competition Dialog (Issue #15) */}
       <dialog

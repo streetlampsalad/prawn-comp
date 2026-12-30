@@ -29,6 +29,8 @@ export const GEMINI_MODELS = {
   cartoonPortrait: 'gemini-nano-banana-3',
   /** AI-generated Welcome Banners (ADR 0008). */
   welcomeBanner: 'gemini-nano-banana-3',
+  /** AI-drawn Results Posters (ADR 0016). */
+  resultsPoster: 'gemini-nano-banana-3',
 } as const
 
 /**
