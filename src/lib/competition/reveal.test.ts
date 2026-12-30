@@ -941,6 +941,116 @@ describe('buildRevealPlan (Issue #58)', () => {
     expect(swappedReport.summaryText).toMatch(/out of date/i)
   })
 
+  it('after a Peeler Swap, marks only the parts that name those Peelers as out of date (SPEC-v15)', () => {
+    const planFor = (prawns: typeof fivePrawns) =>
+      buildRevealPlan({
+        competition: {
+          id: 'comp-2026',
+          name: '2026 Bares Family Prawn Peeling Competition',
+          year: 2026,
+          welcomeBannerUrl: null,
+          aiJudgeCountInResults: false,
+        },
+        results: calculateCompetitionResults({
+          prawns,
+          criteria,
+          judges: baseJudges,
+          scores: baseScores,
+          countedAiVerdict: null,
+        }),
+        prawns,
+        judges: baseJudges,
+        comments: baseComments,
+        activeAiVerdict: null,
+        pastWins,
+        referencePrawns: [],
+        referenceBucketPublicUrlBase: '',
+      })
+    const places = (plan: ReturnType<typeof planFor>) =>
+      plan.segments.flatMap((s) =>
+        s.kind === 'countdown' || s.kind === 'podium' ? s.places : []
+      )
+
+    const before = planFor(fivePrawns)
+    const staleAfterSwapping = (placeA: number, placeB: number) => {
+      const [a, b] = [placeA, placeB].map((place) => {
+        const { prawnId } = places(before).find((p) => p.place === place)!
+        return fivePrawns.find((p) => p.id === prawnId)!
+      })
+      const after = planFor(
+        fivePrawns.map((p) => {
+          if (p.id === a.id) return { ...p, peeler_id: b.peeler_id, peeler_name: b.peeler_name }
+          if (p.id === b.id) return { ...p, peeler_id: a.peeler_id, peeler_name: a.peeler_name }
+          return p
+        })
+      )
+      const report = evaluateRevealStaleness({
+        plan: after,
+        reveal: {
+          id: 'rev-1',
+          competition_id: 'comp-2026',
+          status: 'ready',
+          plan_fingerprint: before.planFingerprint,
+          created_at: '2026-11-01T00:00:00Z',
+          updated_at: '2026-11-01T00:00:00Z',
+        },
+        revealLines: before.flatBeats.map((beat) => ({
+          id: beat.beatKey,
+          reveal_id: 'rev-1',
+          beat_key: beat.beatKey,
+          text: beat.defaultText,
+          edited_by_host: false,
+          source_fingerprint: beat.sourceFingerprint,
+          model_id: null,
+          audio_path: `${beat.beatKey}.wav`,
+          audio_status: 'ready',
+          audio_error: null,
+        })),
+        revealClips: places(before).map((p) => ({
+          id: `clip-${p.place}`,
+          reveal_id: 'rev-1',
+          place: p.place,
+          prawn_id: p.prawnId,
+          target_seconds: 10,
+          status: 'ready',
+          model_id: null,
+          gemini_interaction_id: null,
+          storage_path: `place-${p.place}.mp4`,
+          error_message: null,
+          source_fingerprint: p.clipSourceFingerprint ?? '',
+        })),
+      })
+      return { after, report }
+    }
+
+    const winnerSwap = staleAfterSwapping(1, 4)
+    expect(winnerSwap.report.staleBeatKeys).toEqual([
+      'place-4/unmask',
+      'place-1/unmask',
+      'finale',
+    ])
+    expect(winnerSwap.report.staleClipPlaces).toEqual([1])
+    // Judging is untouched: each place keeps its Prawn, Final Score and comments.
+    const judged = (plan: ReturnType<typeof planFor>) =>
+      places(plan).map((p) => ({
+        place: p.place,
+        prawnId: p.prawnId,
+        finalScore: p.finalScore,
+        topPickCount: p.topPickCount,
+        comments: p.beats.filter((b) => b.kind === 'judgeComment'),
+      }))
+    expect(judged(winnerSwap.after)).toEqual(judged(before))
+
+    // Away from 1st place there is no video to pay for again.
+    const lowerSwap = staleAfterSwapping(2, 4)
+    expect(lowerSwap.report.staleBeatKeys).toEqual([
+      'place-4/unmask',
+      'place-2/unmask',
+      'finale',
+    ])
+    expect(lowerSwap.report.staleClipPlaces).toEqual([])
+  })
+
   it('tracks beat playback arrivals across begin, next, prev, jump, and replay (R) while ignoring prop/plan re-renders (Issue #64)', () => {
     const initial = createInitialPlaybackArrivalState(false)
     expect(initial).toEqual({
