@@ -541,7 +541,7 @@ export function limitToOneSentence(text: string): string {
   // letter ("vein. this prawn") leaves behind. Capitals keep every index where it was.
   // A title's full stop is hidden from it too ("Mr. Prawn").
   const probe = clean.replace(/\b(Mr|Mrs|Ms|Dr|St)\./g, '$1 ').replace(
-    /(?<!\b(?:e\.g|i\.e|vs))([.!?]["”]? )([a-z])/g,
+    /(?<!\b(?:e\.g|i\.e|vs)|\.\.)([.!?]["”]? )([a-z])/g,
     (_match, end: string, letter: string) => end + letter.toUpperCase()
   )
   let length = 0

@@ -2142,6 +2142,10 @@ describe('buildRevealPlan (Issue #58)', () => {
       expect(limitToOneSentence('Robo says "Poor prawn. It never had a chance."')).toBe(
         'Robo says "Poor prawn. It never had a chance."'
       )
+      // Nor does a pause.
+      expect(limitToOneSentence('Looked promising at first... then I saw the vein. Sad.')).toBe(
+        'Looked promising at first... then I saw the vein.'
+      )
       // A title's full stop doesn't end the sentence.
       expect(limitToOneSentence('Poor old Mr. Prawn never stood a chance. Sad.')).toBe(
         'Poor old Mr. Prawn never stood a chance.'
