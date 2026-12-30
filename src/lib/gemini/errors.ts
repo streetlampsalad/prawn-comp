@@ -261,6 +261,20 @@ export function formatGeminiErrorPlainly(err: unknown): string {
 }
 
 /**
+ * Lyria turns down some lyrics. Other features' advice ("try a Flash model") is no help there.
+ */
+export function formatChampionSongError(err: unknown): string {
+  const code = (err as { code?: unknown } | null)?.code
+  const { category, rawMessage } = classifyGeminiError(err)
+  if (/prohibited_content|recitation|safety|blocklist|content_blocked/i.test(`${code} ${rawMessage}`)) {
+    return "Gemini wouldn't sing those lyrics. Change the words and try again."
+  }
+  return category === 'model_rejected'
+    ? "Gemini didn't accept the song request. Try different lyrics, or upload your own song."
+    : formatGeminiErrorPlainly(err)
+}
+
+/**
  * Pure retry policy for AI Verdict runs (Issue #45).
  * - On `busy`: up to 3 attempts total (retries on attempt 1 (~5s) and attempt 2 (~15s), stops on attempt 3).
  * - On `rate_limited`: 1 retry after ~20s (retries on attempt 1, stops on attempt 2).

@@ -4,6 +4,17 @@ import {
   OPENING_CLIP_MAX_CARTOON_REFS,
   buildGoogleWeatherLookupUrls,
   buildLocationBriefingPrompt,
+  buildAdultCondensePrompt,
+  buildChampionSongLyrics,
+  buildChampionSongPrompt,
+  CHAMPION_SONG_UPLOAD_MAX_BYTES,
+  checkChampionSongUpload,
+  computeChampionSongFingerprint,
+  generateChampionSongStoragePath,
+  isChampionSongPath,
+  needsChampionSong,
+  planChampionSongRun,
+  type RevealRecord,
   buildOpeningClipPrompts,
   buildPeelerCartoonPortraitPrompt,
   buildPodiumClipPrompts,
@@ -25,6 +36,7 @@ import {
   generateRevealTtsStoragePath,
   AI_VERDICT_POLL_FALLBACK_MS,
   AI_VERDICT_POLL_NO_REALTIME_MS,
+  computeDeterministicHash,
   computeLocationBriefingFingerprint,
   resolveAiVerdictPollIntervalMs,
   isRevealClipHeartbeatOnlyChange,
@@ -36,6 +48,8 @@ import {
   mayRevealSwear,
   VERBATIM_LINE_MODEL_ID,
   getVerbatimRevealLines,
+  limitToOneSentence,
+  parseAdultCondenseResponse,
   parseRevealScriptResponse,
   resolveRevealClipResumeInteractionId,
   reducePlaybackArrival,
@@ -432,14 +446,96 @@ describe('buildRevealPlan (Issue #58)', () => {
       isDefendingChampion: true,
       badgeText: '🏆 2× Champion (2023, 2025) · Defending Champion',
     })
-    // Podium ends on a single unmask beat (no separate nameCard beat — Issue #68)
+    // The champion is crowned straight after 2nd place, then judged (SPEC-v16)
     expect(place1.beats.map((b) => b.kind)).toEqual([
-      'teaser',
+      'unmask',
       'judgeComment',
       'roboComment',
       'scores',
-      'unmask',
     ])
+  })
+
+  describe('champion first (SPEC-v16)', () => {
+    const planFor = (prawns: typeof fivePrawns) =>
+      buildRevealPlan({
+        competition: {
+          id: 'comp-2026',
+          name: 'Prawn Cup',
+          year: 2026,
+          welcomeBannerUrl: null,
+          aiJudgeCountInResults: false,
+        },
+        results: calculateCompetitionResults({
+          prawns,
+          criteria,
+          judges: baseJudges,
+          scores: baseScores,
+          countedAiVerdict: null,
+        }),
+        prawns,
+        judges: baseJudges,
+        comments: [
+          { judge_id: 'j1', prawn_id: 'p1', comment: 'Prawn A beats Prawn B.' },
+          { judge_id: 'j1', prawn_id: 'p2', comment: 'Lovely work.' },
+        ],
+        activeAiVerdict: {
+          id: 'ai-v1',
+          model_id: 'gemini-test',
+          overall_commentary: null,
+          top_pick_prawn_id: 'p1',
+          comments: [{ prawn_id: 'p1', comment: 'Prawn A is flawless.' }],
+        },
+        pastWins: [],
+        referencePrawns: [],
+        referenceBucketPublicUrlBase: '',
+      })
+
+    it.each([1, 2, 5])('unmasks the champion before judging it, with %i prawns', (count) => {
+      const plan = planFor(fivePrawns.slice(0, count))
+      const championKeys = plan.flatBeats.filter((b) => b.place === 1).map((b) => b.beatKey)
+      expect(championKeys).toEqual([
+        'place-1/unmask',
+        'place-1/comment-j1',
+        'place-1/robo',
+        'place-1/scores',
+      ])
+      // Everything before the Unmask keeps the champion secret.
+      const unmaskAt = plan.flatBeats.findIndex((b) => b.beatKey === 'place-1/unmask')
+      for (const beat of plan.flatBeats.slice(0, unmaskAt)) {
+        expect(beat.defaultText).not.toContain('Dave')
+      }
+      expect(plan.flatBeats.at(-1)?.segmentKind).toBe('finale')
+    })
+
+    it('leaves letters in the champion comments and names the champion with the score', () => {
+      const champion = planFor(fivePrawns).flatBeats.filter((b) => b.place === 1)
+      const byKind = new Map(champion.map((b) => [b.placeBeat?.kind, b]))
+      expect(byKind.get('judgeComment')?.defaultText).toContain('Prawn A beats Prawn B.')
+      expect(byKind.get('roboComment')?.defaultText).toContain('Prawn A is flawless.')
+      expect(byKind.get('scores')?.defaultText).toContain('Dave')
+    })
+
+    it('keeps the winner\'s Podium Clip fingerprint, so no video is redone', () => {
+      const podium = planFor(fivePrawns).segments.find((s) => s.kind === 'podium')
+      const winner = podium?.kind === 'podium' ? podium.places.at(-1) : undefined
+      expect(winner?.clipSourceFingerprint).toBe(
+        computeDeterministicHash({
+          place: 1,
+          prawnId: 'p1',
+          prawnLabel: 'A',
+          peelerName: 'Dave',
+          targetClipSeconds: 10,
+          firstMediaPath: 'c1/p1/img.jpg',
+        })
+      )
+    })
+
+    it('tells the script writer the champion is already unmasked on the later beats', () => {
+      const prompt = buildRevealScriptPrompt({ plan: planFor(fivePrawns) })
+      expect(prompt.systemInstruction).toMatch(/1st place is unmasked FIRST/)
+      expect(prompt.inputText).toMatch(/Dave is now unmasked/)
+      expect(prompt.inputText).toMatch(/song/i)
+    })
   })
 
   it('omits Hall of Shame when no prawns are Disqualified, omits roboComment when no AI Verdict is active, and shrinks podium for 1-3 prawns', () => {
@@ -1026,7 +1122,10 @@ describe('buildRevealPlan (Issue #58)', () => {
     const winnerSwap = staleAfterSwapping(1, 4)
     expect(winnerSwap.report.staleBeatKeys).toEqual([
       'place-4/unmask',
+      // The champion's lines come after the Unmask, so they name the Peeler (SPEC-v16).
       'place-1/unmask',
+      'place-1/comment-j1',
+      'place-1/scores',
       'finale',
     ])
     expect(winnerSwap.report.staleClipPlaces).toEqual([1])
@@ -1037,7 +1136,7 @@ describe('buildRevealPlan (Issue #58)', () => {
         prawnId: p.prawnId,
         finalScore: p.finalScore,
         topPickCount: p.topPickCount,
-        comments: p.beats.filter((b) => b.kind === 'judgeComment'),
+        comments: p.beats.flatMap((b) => (b.kind === 'judgeComment' ? [b.comment] : [])),
       }))
     expect(judged(winnerSwap.after)).toEqual(judged(before))
 
@@ -1658,7 +1757,10 @@ describe('buildRevealPlan (Issue #58)', () => {
   })
 
   describe('Adult Robo-Prawn (SPEC-v13)', () => {
-    const buildPlan = (tone: 'family' | 'adult') =>
+    const buildPlan = (
+      tone: 'family' | 'adult',
+      comment = 'The Prawn D peeler is a bloody menace.'
+    ) =>
       buildRevealPlan({
         competition: {
           id: 'comp-2026',
@@ -1683,7 +1785,7 @@ describe('buildRevealPlan (Issue #58)', () => {
           overall_commentary: 'Bloody hell, Prawn D was a crime scene.',
           top_pick_prawn_id: 'p1',
           tone,
-          comments: [{ prawn_id: 'p4', comment: 'The Prawn D peeler is a bloody menace.' }],
+          comments: [{ prawn_id: 'p4', comment }],
         },
         pastWins,
         referencePrawns: [],
@@ -1691,7 +1793,7 @@ describe('buildRevealPlan (Issue #58)', () => {
       })
     const spoken = `Judge Robo-Prawn chimes in: "this prawn's peeler is a bloody menace."`
 
-    it('keeps his lines word for word and out of the PG script writer prompt', () => {
+    it('speaks a short comment word for word and keeps it out of the PG script writer prompt', () => {
       const plan = buildPlan('adult')
       const [[roboKey, text], ...others] = [...getVerbatimRevealLines(plan)]
       expect(others).toEqual([])
@@ -1756,6 +1858,44 @@ describe('buildRevealPlan (Issue #58)', () => {
       ).toBe(true)
     })
 
+    const longComment =
+      'Bloody hell! The Prawn D peeler left the whole vein in. I have seen tidier work from a seagull. Get out of my kitchen.'
+    const longSpoken = `Judge Robo-Prawn chimes in: "Bloody hell! this prawn's peeler left the whole vein in."`
+
+    it('asks a separate prompt to shorten only his long comments', () => {
+      expect(buildAdultCondensePrompt({ plan: buildPlan('adult') })).toBeNull()
+      expect(buildAdultCondensePrompt({ plan: buildPlan('family', longComment) })).toBeNull()
+
+      const plan = buildPlan('adult', longComment)
+      const [[roboKey, fallback]] = [...getVerbatimRevealLines(plan)]
+      expect(fallback).toBe(longSpoken)
+
+      const prompt = buildAdultCondensePrompt({ plan })!
+      expect(prompt.beatKeys).toEqual([roboKey])
+      expect(prompt.inputText).toContain('seagull')
+      expect(prompt.systemInstruction).toMatch(/one sentence/i)
+      expect(prompt.systemInstruction).toMatch(/swear/i)
+      expect(buildAdultCondensePrompt({ plan, onlyBeatKeys: ['intro'] })).toBeNull()
+      // The PG script writer still never sees him.
+      expect(buildRevealScriptPrompt({ plan }).inputText).not.toContain('seagull')
+    })
+
+    it('introduces his shortened comment itself and ignores anything else in the reply', () => {
+      const plan = buildPlan('adult', longComment)
+      const { beatKeys } = buildAdultCondensePrompt({ plan })!
+      const reply = JSON.stringify({
+        lines: [
+          { beat_key: beatKeys[0], text: '"A seagull peels better, you muppet. Out."' },
+          { beat_key: 'intro', text: 'Not asked for.' },
+        ],
+      })
+      expect([...parseAdultCondenseResponse({ rawJson: reply, beatKeys })]).toEqual([
+        [beatKeys[0], 'Judge Robo-Prawn chimes in: "A seagull peels better, you muppet."'],
+      ])
+      expect(parseAdultCondenseResponse({ rawJson: 'refused', beatKeys }).size).toBe(0)
+      expect(parseAdultCondenseResponse({ rawJson: '{"lines":[]}', beatKeys }).size).toBe(0)
+    })
+
     it('still sends a Family verdict to the script writer', () => {
       const plan = buildPlan('family')
       expect(getVerbatimRevealLines(plan).size).toBe(0)
@@ -1768,6 +1908,283 @@ describe('buildRevealPlan (Issue #58)', () => {
       const intro = buildPlan('adult').segments.find((segment) => segment.kind === 'intro')
       expect(intro?.kind === 'intro' && intro.aiJudgeSummary?.overallCommentary).toBe(
         'Bloody hell, one prawn was a crime scene.'
+      )
+    })
+  })
+
+  describe("champion's song (SPEC-v16)", () => {
+    const planFor = (prawns = fivePrawns) =>
+      buildRevealPlan({
+        competition: {
+          id: 'comp-2026',
+          name: 'Prawn Cup',
+          year: 2026,
+          welcomeBannerUrl: null,
+          aiJudgeCountInResults: false,
+        },
+        results: calculateCompetitionResults({
+          prawns,
+          criteria,
+          judges: baseJudges,
+          scores: baseScores,
+          countedAiVerdict: null,
+        }),
+        prawns,
+        judges: baseJudges,
+        comments: [],
+        activeAiVerdict: null,
+        pastWins,
+        referencePrawns: [],
+        referenceBucketPublicUrlBase: '',
+      })
+    const plan = planFor()
+    // Prawn A wins; give it Prawn B's Peeler, as a Peeler Swap would.
+    const swapped = planFor(
+      fivePrawns.map((p) => {
+        if (p.id === 'p1') return { ...p, peeler_id: fivePrawns[1].peeler_id, peeler_name: fivePrawns[1].peeler_name }
+        if (p.id === 'p2') return { ...p, peeler_id: fivePrawns[0].peeler_id, peeler_name: fivePrawns[0].peeler_name }
+        return p
+      })
+    )
+    const fingerprint = computeChampionSongFingerprint(plan)!
+    const aiSong = {
+      song_status: 'ready',
+      song_source: 'ai',
+      song_path: 'comp-2026/song/a.mp3',
+      song_lyrics: 'Words the Host wrote',
+      song_fingerprint: fingerprint,
+    } as const
+    const upload = { ...aiSong, song_source: 'upload' } as const
+
+    const staleness = (forPlan: typeof plan, song: Partial<RevealRecord>) => {
+      const podium = forPlan.segments.find((s) => s.kind === 'podium')
+      return evaluateRevealStaleness({
+        plan: forPlan,
+        reveal: {
+          id: 'rev-1',
+          competition_id: 'comp-2026',
+          status: 'ready',
+          plan_fingerprint: forPlan.planFingerprint,
+          created_at: '',
+          updated_at: '',
+          ...song,
+        },
+        revealLines: forPlan.flatBeats.map((beat) => ({
+          id: beat.beatKey,
+          reveal_id: 'rev-1',
+          beat_key: beat.beatKey,
+          text: beat.defaultText,
+          edited_by_host: false,
+          source_fingerprint: beat.sourceFingerprint,
+          model_id: null,
+          audio_path: null,
+          audio_status: 'ready' as const,
+          audio_error: null,
+        })),
+        revealClips: selectPodiumClipPlaces(podium?.kind === 'podium' ? podium.places : []).map(
+          (place) => ({
+            id: `clip-${place.place}`,
+            reveal_id: 'rev-1',
+            place: place.place,
+            prawn_id: place.prawnId,
+            target_seconds: 10,
+            status: 'ready' as const,
+            model_id: 'gemini-test',
+            gemini_interaction_id: null,
+            storage_path: 'clip.mp4',
+            error_message: null,
+            source_fingerprint: place.clipSourceFingerprint ?? '',
+          })
+        ),
+      })
+    }
+
+    it("writes the champion their own words, not somebody else's song", () => {
+      const lyrics = buildChampionSongLyrics('Dave')
+      expect(lyrics).toMatch(/\[Verse\][\s\S]*\[Chorus\]/)
+      expect(lyrics).toContain('Dave, champion of the prawns')
+      expect(lyrics).not.toMatch(/we are the champions|of the world/i)
+
+      const prompt = buildChampionSongPrompt(lyrics)
+      expect(prompt).toContain(`Lyrics:\n${lyrics}`)
+      expect(prompt).toContain('30-second')
+      expect(prompt).not.toMatch(/queen|freddie/i)
+    })
+
+    it('marks an AI song out of date when the champion changes', () => {
+      expect(staleness(plan, aiSong).isOutOfDate).toBe(false)
+      const report = staleness(swapped, aiSong)
+      expect(report.isSongStale).toBe(true)
+      expect(report.isOutOfDate).toBe(true)
+      expect(report.summaryText).toContain("the Champion's Song")
+    })
+
+    it("never calls an uploaded song, or no song, out of date", () => {
+      expect(staleness(swapped, upload).isOutOfDate).toBe(false)
+      expect(staleness(swapped, {}).isOutOfDate).toBe(false)
+      expect(staleness(swapped, { song_status: 'none', song_path: null }).isSongStale).toBe(false)
+    })
+
+    it('makes a song only when it is missing, failed or for the wrong person', () => {
+      expect(needsChampionSong(null, fingerprint)).toBe(true)
+      expect(needsChampionSong(aiSong, fingerprint)).toBe(false)
+      expect(needsChampionSong({ ...aiSong, song_path: null }, fingerprint)).toBe(true)
+      expect(needsChampionSong({ ...aiSong, song_status: 'failed' }, fingerprint)).toBe(true)
+      expect(needsChampionSong(aiSong, computeChampionSongFingerprint(swapped))).toBe(true)
+      expect(needsChampionSong(upload, computeChampionSongFingerprint(swapped))).toBe(false)
+      expect(needsChampionSong(null, null)).toBe(false)
+    })
+
+    it('keeps edited lyrics for the same champion and never keeps a song that names the wrong one', () => {
+      const run = (params: { to?: typeof plan; lyrics?: string; song?: typeof aiSong | typeof upload }) =>
+        planChampionSongRun({
+          plan: params.to ?? plan,
+          reveal: params.song ?? aiSong,
+          lyrics: params.lyrics,
+        })!
+      expect(run({})).toMatchObject({ lyrics: 'Words the Host wrote', dropCurrentSong: false, fingerprint })
+      expect(run({ lyrics: '  New words ' }).lyrics).toBe('New words')
+
+      const after = run({ to: swapped })
+      expect(after.dropCurrentSong).toBe(true)
+      expect(after.lyrics).toBe(
+        buildChampionSongLyrics(swapped.segments.flatMap((s) => (s.kind === 'finale' && s.winner ? [s.winner.peelerName] : []))[0])
+      )
+      // An upload stays until a new song is ready.
+      expect(run({ to: swapped, song: upload }).dropCurrentSong).toBe(false)
+    })
+
+    it('counts a song being made as generation in progress', () => {
+      const inProgress = (song_status: 'generating' | 'ready') =>
+        evaluateRevealGenerationInProgress({
+          reveal: { id: 'rev-1', competition_id: 'comp-2026', status: 'ready', plan_fingerprint: '', created_at: '', updated_at: '', song_status },
+          revealLines: [],
+          revealClips: [],
+        }).inProgress
+      expect(inProgress('generating')).toBe(true)
+      expect(inProgress('ready')).toBe(false)
+    })
+
+    it('accepts an MP3, M4A or WAV up to 20 MB', () => {
+      expect(checkChampionSongUpload({ name: 'Anthem.MP3', size: 1000 })).toEqual({ ok: true, extension: 'mp3', contentType: 'audio/mpeg' })
+      expect(checkChampionSongUpload({ name: 'a.m4a', size: 1000 }).ok).toBe(true)
+      expect(checkChampionSongUpload({ name: 'a.wav', size: CHAMPION_SONG_UPLOAD_MAX_BYTES }).ok).toBe(true)
+      expect(checkChampionSongUpload({ name: 'a.wav', size: CHAMPION_SONG_UPLOAD_MAX_BYTES + 1 }).ok).toBe(false)
+      expect(checkChampionSongUpload({ name: 'a.mp4', size: 1000 }).ok).toBe(false)
+      expect(checkChampionSongUpload({ name: 'mp3', size: 1000 }).ok).toBe(false)
+      expect(checkChampionSongUpload({ name: 'a.mp3', size: 0 }).ok).toBe(false)
+    })
+
+    it("only takes an uploaded file from that Competition's song folder", () => {
+      const path = generateChampionSongStoragePath({ competitionId: 'comp-1', name: 'upload-9', extension: 'mp3' })
+      expect(path).toBe('comp-1/song/upload-9.mp3')
+      expect(isChampionSongPath('comp-1', path)).toBe(true)
+      expect(isChampionSongPath('comp-2', path)).toBe(false)
+      expect(isChampionSongPath('comp-1', 'comp-1/song/../../comp-2/song/x.mp3')).toBe(false)
+      expect(isChampionSongPath('comp-1', 'comp-1/song/')).toBe(false)
+    })
+  })
+
+  describe('one-sentence spoken comments (SPEC-v16)', () => {
+    it('keeps only the first sentence', () => {
+      expect(limitToOneSentence('A tidy little number.')).toBe('A tidy little number.')
+      expect(limitToOneSentence('The tail is still on there. Shame on you.')).toBe(
+        'The tail is still on there.'
+      )
+      expect(limitToOneSentence('Scored 9.5 out of 10 for that one! Next.')).toBe(
+        'Scored 9.5 out of 10 for that one!'
+      )
+      expect(limitToOneSentence('  no full stop\n  at all ')).toBe('no full stop at all')
+      expect(limitToOneSentence('   ')).toBe('')
+      expect(limitToOneSentence('Very tidy effort. A little vein left behind.')).toBe(
+        'Very tidy effort.'
+      )
+      expect(limitToOneSentence('lovely peel on that one there. head is a shambles.')).toBe(
+        'lovely peel on that one there.'
+      )
+      expect(limitToOneSentence('A shambles of a peel, e.g. the whole vein.')).toBe(
+        'A shambles of a peel, e.g. the whole vein.'
+      )
+    })
+
+    it('keeps a very short opener with the sentence after it', () => {
+      expect(limitToOneSentence('Bloody hell! That prawn is a mess. Truly.')).toBe(
+        'Bloody hell! That prawn is a mess.'
+      )
+    })
+
+    it('closes a quote that the cut left open', () => {
+      expect(limitToOneSentence('He called it "a masterpiece of peeling. I disagree."')).toBe(
+        'He called it "a masterpiece of peeling."'
+      )
+      expect(limitToOneSentence('She said “what a lovely little prawn. Truly.”')).toBe(
+        'She said “what a lovely little prawn.”'
+      )
+    })
+
+    const longText = 'The head came off very cleanly. The vein did not. Try again next year.'
+    const plan = buildRevealPlan({
+      competition: {
+        id: 'comp-2026',
+        name: 'Prawn Cup',
+        year: 2026,
+        welcomeBannerUrl: null,
+        aiJudgeCountInResults: false,
+      },
+      results: calculateCompetitionResults({
+        prawns: fivePrawns,
+        criteria,
+        judges: baseJudges,
+        scores: baseScores,
+        countedAiVerdict: null,
+      }),
+      prawns: fivePrawns,
+      judges: baseJudges,
+      comments: [{ judge_id: 'j1', prawn_id: 'p4', comment: longText }],
+      activeAiVerdict: {
+        id: 'ai-v1',
+        model_id: 'gemini-test',
+        overall_commentary: 'Fine.',
+        top_pick_prawn_id: 'p1',
+        tone: 'family',
+        comments: [{ prawn_id: 'p4', comment: longText }],
+      },
+      pastWins,
+      referencePrawns: [],
+      referenceBucketPublicUrlBase: '',
+    })
+    const comments = plan.flatBeats.filter(
+      (b) => b.placeBeat?.kind === 'judgeComment' || b.placeBeat?.kind === 'roboComment'
+    )
+
+    it('reads out one sentence while the full comment stays for the screen', () => {
+      expect(comments.map((b) => b.defaultText)).toEqual([
+        'Aunty Sue says: "The head came off very cleanly."',
+        'Judge Robo-Prawn chimes in: "The head came off very cleanly."',
+      ])
+      expect(
+        comments[0].placeBeat?.kind === 'judgeComment' && comments[0].placeBeat.comment
+      ).toBe(longText)
+    })
+
+    it('cuts a comment line the script writer let run on, and no other line', () => {
+      const ramble = 'Aunty Sue liked the head. She did not like the vein.'
+      const keys = [comments[0].beatKey, comments[1].beatKey, 'intro']
+      const parsed = parseRevealScriptResponse({
+        rawJson: JSON.stringify({ lines: keys.map((beat_key) => ({ beat_key, text: ramble })) }),
+        plan,
+        requestedBeatKeys: keys,
+      })
+      expect(parsed.ok && keys.map((key) => parsed.linesByBeatKey.get(key))).toEqual([
+        'Aunty Sue liked the head.',
+        'Aunty Sue liked the head.',
+        ramble,
+      ])
+    })
+
+    it('tells the script writer to use one sentence for comment beats', () => {
+      expect(buildRevealScriptPrompt({ plan }).systemInstruction).toMatch(
+        /"judgeComment" and "roboComment" beat is exactly one sentence/
       )
     })
   })
@@ -1808,7 +2225,9 @@ describe('buildRevealPlan (Issue #58)', () => {
     expect(podium.kind).toBe('podium')
     if (podium.kind === 'podium') {
       for (const place of podium.places) {
-        expect(place.beats[place.beats.length - 1]?.kind).toBe('unmask')
+        const unmaskAt = place.place === 1 ? 0 : place.beats.length - 1
+        expect(place.beats[unmaskAt]?.kind).toBe('unmask')
+        expect(place.beats.filter((b) => b.kind === 'unmask')).toHaveLength(1)
       }
     }
 

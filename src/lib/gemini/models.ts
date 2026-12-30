@@ -20,6 +20,11 @@ export const GEMINI_MODELS = {
   tts: 'gemini-3.8-flash-tts',
   /** Opening Clip and Podium Clip video. 1.1 shut down on 2026-12-10 and now routes here. */
   video: 'gemini-omni-1.2-flash',
+  /**
+   * The Champion's Song. Clip makes a fixed 30 s MP3; the longer Lyria models can't go below
+   * about 45 s (ADR 0015). Needs the `v1beta` API.
+   */
+  championSong: 'lyria-3-clip-preview',
   /** Peeler Cartoon Portraits. */
   cartoonPortrait: 'gemini-nano-banana-3',
   /** AI-generated Welcome Banners (ADR 0008). */

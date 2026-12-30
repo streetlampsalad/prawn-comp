@@ -26,6 +26,7 @@ import {
   updateRevealLineTextAction,
   updateRevealLocationBriefingAction,
 } from '@/app/host/actions/reveal'
+import { ChampionSongPanel } from './champion-song-panel'
 import type {
   ChampionPastWinStatus,
   Competition,
@@ -37,6 +38,7 @@ import {
   createInitialPlaybackArrivalState,
   evaluateRevealGenerationInProgress,
   evaluateRevealStaleness,
+  isChampionSongStale,
   isRevealClipStuckGenerating,
   selectPodiumClipPlaces,
   reducePlaybackArrival,
@@ -314,6 +316,7 @@ export function RevealPlayerClient({
   )
   const { hasBegun, beatIndex, arrivalSeq } = arrivalState
   const [isMuted, setIsMuted] = useState(false)
+  const [clipEndedSeq, setClipEndedSeq] = useState<number | null>(null)
   const [jumpModalOpen, setJumpModalOpen] = useState(false)
   const [stalePlayConfirmOpen, setStalePlayConfirmOpen] = useState(false)
   const [previewOpen, setPreviewOpen] = useState(initialPreviewOpen)
@@ -378,6 +381,11 @@ export function RevealPlayerClient({
     return map
   }, [revealClips])
 
+  // A song made for somebody else sings their name, so it stays quiet.
+  const songUrl =
+    reveal?.song_signed_url && !isChampionSongStale(reveal, plan) ? reveal.song_signed_url : null
+  const songPath = songUrl ? (reveal?.song_path ?? null) : null
+
   // Keyed by storage paths so preloading runs once per asset path, never re-downloading on prop re-renders
   const preloadAssetEntries = useMemo(() => {
     const imgByPath = new Map<string, string>()
@@ -429,6 +437,9 @@ export function RevealPlayerClient({
         audioByPath.set(`tts:${line.audio_path}`, line.audio_signed_url)
       }
     }
+    if (songPath && songUrl) {
+      audioByPath.set(`song:${songPath}`, songUrl)
+    }
 
     const pathKey = [
       ...Array.from(imgByPath.keys()).sort(),
@@ -445,6 +456,8 @@ export function RevealPlayerClient({
     competition.welcome_banner_url,
     plan.segments,
     revealLines,
+    songPath,
+    songUrl,
   ])
 
   const preloadAssetRef = useRef(preloadAssetEntries)
@@ -541,6 +554,10 @@ export function RevealPlayerClient({
     clipSignedUrl: currentPodiumClip?.signed_url,
   })
 
+  // The Unmask line names the Peeler, so it waits for the Podium Clip to do that first.
+  const isNameHeld =
+    currentUnmaskPlaybackMode.deferAnnouncerAudioUntilVideoEnded && clipEndedSeq !== arrivalSeq
+
   const latestArrivalContextRef = useRef({
     hasBegun,
     isMuted,
@@ -548,6 +565,7 @@ export function RevealPlayerClient({
     totalRankedPrawns: plan.totalRankedPrawns,
     audioStatus: currentLineRecord?.audio_status,
     audioSignedUrl: currentLineRecord?.audio_signed_url,
+    songUrl,
     deferAnnouncerAudioUntilVideoEnded:
       currentUnmaskPlaybackMode.deferAnnouncerAudioUntilVideoEnded,
   })
@@ -559,6 +577,7 @@ export function RevealPlayerClient({
       totalRankedPrawns: plan.totalRankedPrawns,
       audioStatus: currentLineRecord?.audio_status,
       audioSignedUrl: currentLineRecord?.audio_signed_url,
+      songUrl,
       deferAnnouncerAudioUntilVideoEnded:
         currentUnmaskPlaybackMode.deferAnnouncerAudioUntilVideoEnded,
     }
@@ -593,18 +612,36 @@ export function RevealPlayerClient({
       playRevealSoundEffect(sfxKind)
     }
 
-    const audioUrl =
-      ctx.audioStatus === 'ready' ? ctx.audioSignedUrl : null
-    if (audioUrl && typeof window !== 'undefined') {
+    // The song shares the announcer's ref, so muting, leaving the beat and replaying stop it too.
+    const play = (url: string, onDone?: () => void) => {
       try {
-        const audio = new Audio(audioUrl)
+        const audio = new Audio(url)
         announcerAudioRef.current = audio
+        if (onDone) {
+          const next = () => {
+            if (announcerAudioRef.current === audio) onDone()
+          }
+          audio.onended = next
+          audio.onerror = next
+        }
         void audio.play().catch(() => {
           // Ignore browser autoplay restrictions if not yet interacted
         })
       } catch {
         // Ignore audio construction errors
       }
+    }
+
+    // On the finale the Champion's Song follows the announcer.
+    const song = ctx.currentBeat.segment.kind === 'finale' ? ctx.songUrl : null
+    const playSong = song ? () => play(song) : undefined
+
+    const audioUrl =
+      ctx.audioStatus === 'ready' ? ctx.audioSignedUrl : null
+    if (audioUrl) {
+      play(audioUrl, playSong)
+    } else {
+      playSong?.()
     }
   }, [])
 
@@ -1031,9 +1068,12 @@ export function RevealPlayerClient({
               <p className="text-xs font-bold tracking-widest text-amber-300 uppercase">
                 🎙️ {currentBeat.segmentLabel}
               </p>
-              <p className="mt-1.5 text-lg font-bold leading-snug text-white sm:text-2xl">
-                {activeLineText}
-              </p>
+              {/* Robo-Prawn's card shows his line, so it isn't written out twice. */}
+              {currentBeat.placeBeat?.kind === 'roboComment' || isNameHeld ? null : (
+                <p className="mt-1.5 text-lg font-bold leading-snug text-white sm:text-2xl">
+                  {activeLineText}
+                </p>
+              )}
             </div>
 
             {/* Segment-Specific Visual Stage */}
@@ -1342,7 +1382,12 @@ export function RevealPlayerClient({
                 clip={clipByPlace.get(currentBeat.placeEntry.place) ?? null}
                 isMuted={isMuted}
                 arrivalSeq={arrivalSeq}
-                onPodiumClipEnded={triggerBeatAnnouncerAudio}
+                championYear={plan.competitionYear}
+                spokenLine={activeLineText}
+                onPodiumClipEnded={() => {
+                  setClipEndedSeq(arrivalSeq)
+                  triggerBeatAnnouncerAudio()
+                }}
               />
             ) : null}
 
@@ -1365,8 +1410,11 @@ export function RevealPlayerClient({
                       👑 {competition.year} Prawn Peeling Champion 👑
                     </p>
                     <h2 className="mt-2 text-4xl font-bold text-white sm:text-6xl">
-                      {currentBeat.segment.winner.peelerName}
+                      Congratulations, {currentBeat.segment.winner.peelerName}!
                     </h2>
+                    {songUrl && reveal?.song_source === 'ai' ? (
+                      <p className="mt-1 text-xs text-amber-200/80">🎵 AI-generated song</p>
+                    ) : null}
                     <p className="mt-2 text-lg font-semibold text-amber-200">
                       Prawn {currentBeat.segment.winner.prawnLabel}
                       {currentBeat.segment.winner.finalScore !== null
@@ -1821,6 +1869,10 @@ export function RevealPlayerClient({
             <div className="mt-3 rounded-xl border border-emerald-400/40 bg-emerald-500/15 p-3 text-xs text-emerald-200">
               ✓ {actionMessage}
             </div>
+          ) : null}
+
+          {reveal ? (
+            <ChampionSongPanel competitionId={competition.id} plan={plan} reveal={reveal} />
           ) : null}
 
           {/* Competition-Day Location Briefing Editor (Issue #72) */}
@@ -2441,6 +2493,8 @@ function PlaceBeatView({
   clip,
   isMuted = false,
   arrivalSeq,
+  championYear,
+  spokenLine,
   onPodiumClipEnded,
 }: {
   placeEntry: NonNullable<RevealFlatBeat['placeEntry']>
@@ -2448,6 +2502,8 @@ function PlaceBeatView({
   clip: RevealClipRecord | null
   isMuted?: boolean
   arrivalSeq: number
+  championYear: number
+  spokenLine: string
   onPodiumClipEnded: () => void
 }) {
   const [lockedClipUrl, setLockedClipUrl] = useState<string | null>(() =>
@@ -2472,6 +2528,12 @@ function PlaceBeatView({
     placeBeat.kind === 'unmask' &&
     (playbackMode.showNameCardImmediately || overlayShownForSeq === arrivalSeq)
   const isUnmasked = placeBeat.kind === 'unmask' && isNameCardRevealed
+  // The champion is unmasked before being judged (SPEC-v16), so every later beat names them.
+  const isChampion = placeEntry.place === 1
+  const isNamed = isUnmasked || (isChampion && placeBeat.kind !== 'unmask')
+  // Their score still waits for the scores beat; other places show it with the Unmask too.
+  const showScore = placeBeat.kind === 'scores' || (isUnmasked && !isChampion)
+  const isCrowning = isChampion && isUnmasked
 
   const handleCompletePodiumVideo = () => {
     if (overlayShownForSeq === arrivalSeq) return
@@ -2481,6 +2543,8 @@ function PlaceBeatView({
 
   return (
     <div className="space-y-6">
+      {isCrowning ? <ConfettiShower /> : null}
+
       {/* Place Header Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
         <div className="flex items-center gap-3">
@@ -2505,12 +2569,11 @@ function PlaceBeatView({
           </span>
           <div>
             <h2 className="text-2xl font-bold text-white sm:text-3xl">
-              {isUnmasked
+              {isNamed
                 ? `Prawn ${placeEntry.prawnLabel} · ${placeEntry.peelerName}`
                 : 'Mystery Prawn · Mystery Peeler'}
             </h2>
-            {placeEntry.settledByTiebreak &&
-            (placeBeat.kind === 'scores' || isUnmasked) ? (
+            {placeEntry.settledByTiebreak && showScore ? (
               <span className="mt-1 inline-block rounded-full border border-amber-400/50 bg-amber-500/20 px-3 py-0.5 text-xs font-bold text-amber-200">
                 ⚖️ Decided by Tie-break!
               </span>
@@ -2518,8 +2581,7 @@ function PlaceBeatView({
           </div>
         </div>
 
-        {(placeBeat.kind === 'scores' || isUnmasked) &&
-        placeEntry.finalScore !== null ? (
+        {showScore && placeEntry.finalScore !== null ? (
           <div className="rounded-2xl border border-amber-400/40 bg-amber-500/15 px-5 py-2.5 text-right">
             <p className="text-[11px] font-bold tracking-wider text-amber-300 uppercase">
               Final Score
@@ -2593,7 +2655,7 @@ function PlaceBeatView({
             ) : null}
           </div>
           <blockquote className="mt-5 text-2xl font-bold italic text-white sm:text-3xl">
-            &ldquo;{placeBeat.comment}&rdquo;
+            {spokenLine}
           </blockquote>
         </div>
       ) : null}
@@ -2681,13 +2743,14 @@ function PlaceBeatView({
                     </div>
                   ) : null}
                   <p className="text-xs font-bold tracking-widest text-amber-300 uppercase sm:text-sm">
-                    {placeBeat.ordinalPlace} Place Podium Unmask · Prawn{' '}
-                    {placeBeat.prawnLabel}
+                    {isChampion
+                      ? `👑 ${championYear} Prawn Peeling Champion 👑 · Prawn ${placeBeat.prawnLabel}`
+                      : `${placeBeat.ordinalPlace} Place Podium Unmask · Prawn ${placeBeat.prawnLabel}`}
                   </p>
                   <h3 className="text-3xl font-bold text-white sm:text-5xl">
                     {placeBeat.peelerName}
                   </h3>
-                  {placeBeat.finalScore !== null ? (
+                  {showScore && placeBeat.finalScore !== null ? (
                     <p className="text-base font-semibold text-amber-200 sm:text-lg">
                       Final Score {placeBeat.finalScore.toFixed(0)}
                     </p>
@@ -2727,7 +2790,9 @@ function PlaceBeatView({
                 </div>
               ) : null}
               <p className="text-sm font-bold tracking-widest text-amber-300 uppercase">
-                Prawn {placeBeat.prawnLabel} Unmasked!
+                {isChampion
+                  ? `👑 ${championYear} Prawn Peeling Champion 👑 · Prawn ${placeBeat.prawnLabel}`
+                  : `Prawn ${placeBeat.prawnLabel} Unmasked!`}
               </p>
               <h3 className="text-4xl font-bold text-white sm:text-6xl">
                 {placeBeat.peelerName}
