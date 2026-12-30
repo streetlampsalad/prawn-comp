@@ -15,7 +15,7 @@ import {
   normalizeCompetitionLocationInput,
 } from '@/lib/competition/domain'
 import { bannerDraftsFolder, bannerReferencesFolder } from '@/lib/competition/banner'
-import { removeResultsPosterFiles } from '@/lib/supabase/results-poster-files'
+import { removeCompetitionRevealMedia } from '@/lib/supabase/reveal-media-files'
 import { requireHostClient } from './_shared'
 
 // ============================================================================
@@ -386,8 +386,16 @@ export async function deleteCompetitionAction(formData: FormData) {
     return { ok: false, error: 'Competition ID is required.' }
   }
 
-  // Delete all storage files (Prawn Media + Welcome Banner and its temporary files + Moments)
-  // for this Competition first
+  // Delete all storage files for this Competition first. The Reveal's go before the rest, so
+  // that if they cannot be removed nothing else is lost and the Host can try again.
+  if (!(await removeCompetitionRevealMedia(supabase, competitionId))) {
+    return {
+      ok: false,
+      error: 'Could not delete this Competition’s files. Please try again.',
+    }
+  }
+
+  // Then Prawn Media, the Welcome Banner and its temporary files, and Moments.
   const [{ data: mediaRows }, { data: compRow }, { data: momentRows }] =
     await Promise.all([
       supabase
@@ -433,8 +441,6 @@ export async function deleteCompetitionAction(formData: FormData) {
   if (momentPaths.length > 0) {
     await supabase.storage.from('competition-moments').remove(momentPaths)
   }
-
-  await removeResultsPosterFiles(supabase, competitionId)
 
   const { error } = await supabase
     .from('competitions')
