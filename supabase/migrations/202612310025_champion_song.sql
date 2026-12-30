@@ -7,7 +7,9 @@ alter table public.reveals
   add column if not exists song_path text null,
   add column if not exists song_lyrics text null,
   add column if not exists song_error text null,
-  add column if not exists song_fingerprint text null;
+  add column if not exists song_fingerprint text null,
+  -- The request now being made, so an older one that finishes late is dropped.
+  add column if not exists song_run_id uuid null;
 
 -- Unchanged from 202612300024, except for which hand-edited lines go back to the script writer.
 create or replace function public.host_swap_prawn_peelers(

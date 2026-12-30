@@ -2135,6 +2135,13 @@ describe('buildRevealPlan (Issue #58)', () => {
       )
       expect(limitToOneSentence('  no full stop\n  at all ')).toBe('no full stop at all')
       expect(limitToOneSentence('   ')).toBe('')
+      // The words that introduce a comment don't count towards its length.
+      expect(limitToOneSentence('Dave says: "Bloody hell! What a mangled prawn that is."')).toBe(
+        'Dave says: "Bloody hell! What a mangled prawn that is."'
+      )
+      expect(limitToOneSentence('Robo says "Poor prawn. It never had a chance."')).toBe(
+        'Robo says "Poor prawn. It never had a chance."'
+      )
       // A title's full stop doesn't end the sentence.
       expect(limitToOneSentence('Poor old Mr. Prawn never stood a chance. Sad.')).toBe(
         'Poor old Mr. Prawn never stood a chance.'

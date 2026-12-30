@@ -1636,8 +1636,9 @@ export async function generateChampionSongJob(params: {
   if (!run) return { ok: false, error: 'There is no champion to sing about yet.' }
 
   // An upload, a removal or a newer request made while Lyria is working wins over this one.
+  const runId = crypto.randomUUID()
   const finish = (values: Record<string, unknown>) =>
-    update(values).eq('song_status', 'generating').eq('song_lyrics', run.lyrics).select('id')
+    update(values).eq('song_status', 'generating').eq('song_run_id', runId).select('id')
 
   const fail = async (err: unknown) => {
     const plain = formatChampionSongError(err)
@@ -1650,6 +1651,7 @@ export async function generateChampionSongJob(params: {
     song_error: null,
     song_lyrics: run.lyrics,
     song_fingerprint: run.fingerprint,
+    song_run_id: runId,
     ...(run.dropCurrentSong ? { song_path: null, song_source: null } : {}),
   })
 

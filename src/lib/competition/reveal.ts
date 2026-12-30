@@ -547,7 +547,9 @@ export function limitToOneSentence(text: string): string {
   let length = 0
   for (const { segment } of new Intl.Segmenter('en', { granularity: 'sentence' }).segment(probe)) {
     length += segment.length
-    if (countWords(probe.slice(0, length)) >= MIN_SPOKEN_SENTENCE_WORDS) break
+    // "Dave says:" introduces the comment, so it isn't counted as part of it.
+    const said = probe.slice(0, length).replace(/^[^.!?"“]*(?:[:,]|\bsays)\s*["“]/, '')
+    if (countWords(said) >= MIN_SPOKEN_SENTENCE_WORDS) break
   }
   let kept = clean.slice(0, length).trim()
   const count = (mark: string) => kept.split(mark).length - 1

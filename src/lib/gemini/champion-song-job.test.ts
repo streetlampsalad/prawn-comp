@@ -79,12 +79,23 @@ describe('generateChampionSongJob (SPEC-v16)', () => {
     expect(mockRemove).toHaveBeenCalledWith([mockUpload.mock.calls[0][0]])
   })
 
-  it('does not replace a song asked for more recently with other words', async () => {
-    mockCreate.mockImplementation(async () => (Object.assign(row, { song_lyrics: 'New' }), song))
+  it('gives way to a song asked for more recently, even with the same words', async () => {
+    mockCreate.mockImplementation(async () => (Object.assign(row, { song_run_id: 'newer' }), song))
 
     await makeSong()
 
     expect(row).toMatchObject({ song_status: 'generating', song_path: null })
+  })
+
+  it('does not fail a newer request when an older one fails', async () => {
+    mockCreate.mockImplementation(async () => {
+      Object.assign(row, { song_run_id: 'newer' })
+      throw Object.assign(new Error('Bad request'), { status: 400 })
+    })
+
+    await makeSong()
+
+    expect(row).toMatchObject({ song_status: 'generating' })
   })
 
   it('asks for other words when Lyria ends the request by blocking them', async () => {
