@@ -28,7 +28,7 @@ The **Host** recorded **Peelers** against the wrong **Prawn Labels** and only no
 - The control is in each Prawn's detail on the Results tab, including for **Disqualified** Prawns.
 - The swap is one database function, `host_swap_prawn_peelers`, under the Host-only row policies. It refuses unless the Competition is Closed and both Prawns still have the Peelers the Host saw, so a repeated request cannot swap them back.
 - A migration makes "one Prawn per Peeler per Competition" deferrable, so one update can exchange two Peelers. The rule itself is unchanged.
-- A hand-edited **Unmask** or finale line that names either Peeler loses its hand-edited mark, so that regenerating rewrites it. Other hand edits are kept.
+- A hand-edited **Unmask**, finale or Hall of Shame line that names either Peeler loses its hand-edited mark, so that regenerating rewrites it. Only the whole name counts. Other hand edits are kept.
 - The Reveal is not regenerated automatically: a Podium Clip costs money and there may be more than one swap to make first. Three Prawns in a muddle take two swaps.
 - A **Nominated Judge** stays with the Peeler who nominated them.
 

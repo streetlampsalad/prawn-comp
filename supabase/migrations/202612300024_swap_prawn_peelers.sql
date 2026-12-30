@@ -62,16 +62,19 @@ begin
   set peeler_id = case id when p_prawn_a then p_peeler_b else p_peeler_a end
   where id in (p_prawn_a, p_prawn_b);
 
-  -- A hand-edited Unmask or finale line that names either Peeler is now wrong. Regenerating
-  -- out-of-date parts keeps hand edits, so hand them back to the script writer.
+  -- A hand-edited Unmask, finale or Hall of Shame line that names either Peeler is now wrong.
+  -- Regenerating out-of-date parts keeps hand edits, so hand them back to the script writer.
+  -- Whole names only, with any punctuation in them taken literally: "Al" is not in "All hail".
   update public.reveal_lines as l
   set edited_by_host = false
   from public.peelers as p
   where l.competition_id = p_competition_id
     and l.edited_by_host
-    and (l.beat_key = 'finale' or l.beat_key like 'place-%/unmask')
+    and (l.beat_key in ('finale', 'hallOfShame') or l.beat_key like 'place-%/unmask')
     and p.id in (p_peeler_a, p_peeler_b)
-    and position(lower(p.name) in lower(l.text)) > 0;
+    and l.text ~* ('(^|[^[:alnum:]])'
+      || regexp_replace(p.name, '([^[:alnum:][:space:]])', '\\\1', 'g')
+      || '($|[^[:alnum:]])');
 end;
 $$;
 
