@@ -1635,6 +1635,10 @@ export async function generateChampionSongJob(params: {
   })
   if (!run) return { ok: false, error: 'There is no champion to sing about yet.' }
 
+  // An upload, a removal or a newer request made while Lyria is working wins over this one.
+  const finish = (values: Record<string, unknown>) =>
+    update(values).eq('song_status', 'generating').eq('song_lyrics', run.lyrics).select('id')
+
   await update({
     song_status: 'generating',
     song_error: null,
@@ -1676,13 +1680,23 @@ export async function generateChampionSongJob(params: {
       })
     if (uploadErr) throw new Error(uploadErr.message)
 
-    await update({ song_status: 'ready', song_source: 'ai', song_path: path, song_error: null })
+    const { data: saved, error: saveErr } = await finish({
+      song_status: 'ready',
+      song_source: 'ai',
+      song_path: path,
+      song_error: null,
+    })
+    if (saveErr) throw new Error(saveErr.message)
+    if (!saved?.length) {
+      await supabase.storage.from('reveal-media').remove([path])
+      return { ok: false, error: 'The song changed while this one was being made, so it was dropped.' }
+    }
     await removeChampionSongFiles(supabase, competitionId, path)
     return { ok: true }
   } catch (err) {
     // A blocked request is not retried: the same words would be blocked again.
     const plain = formatChampionSongError(err)
-    await update({ song_status: 'failed', song_error: plain })
+    await finish({ song_status: 'failed', song_error: plain })
     return { ok: false, error: plain }
   }
 }

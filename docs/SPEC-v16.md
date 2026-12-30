@@ -40,7 +40,7 @@ Feedback from the 2026 **Reveal**:
 - After the Unmask, 1st place's screens and lines name the champion and no longer mask prawn letters. The Final Score and tie-break badge still wait for the scores beat.
 - The crowning (heading and confetti) appears when the Podium Clip ends, or at once without one. While the clip plays, the line naming the champion is not shown.
 - The script writer is told the new order, and that nothing before the champion's Unmask may name or hint at them.
-- The Podium Clip's fingerprint does not change, so no video is made again. Lines saved for 1st place go out of date.
+- The Podium Clip's fingerprint does not change, so no video is made again. Lines saved for 1st place and the finale go out of date.
 - A **Peeler Swap** now hands back every hand-edited 1st-place line that names either **Peeler**, as they can all name the champion.
 
 ### One-sentence comments
@@ -61,6 +61,7 @@ See [ADR 0015](./adr/0015-champions-song.md).
 - If the champion changes, the AI song is **out of date**, will not play, and is made again by **Regenerate Out-of-Date Parts**. A Reveal that never had a song is not out of date for that.
 - In **Preview & Edit** the Host can listen, change the lyrics, make a new song, upload an MP3, M4A or WAV of up to 20 MB, or remove it. A file over 40 seconds gets a warning.
 - A song that is replaced or removed is deleted from storage.
+- If the Host uploads, removes or asks for another song while one is being made, the one being made is dropped.
 - On the final screen the song follows the Announcer's line. It starts straight away if there is no voice. Leaving the screen or muting stops it, and **R** replays it.
 - A failed or blocked song is reported in the panel and the Reveal works without it. A blocked request is not retried.
 

@@ -938,6 +938,8 @@ export function buildRevealPlan(params: {
       pastWinFlair,
       isPodium,
       targetClipSeconds,
+      // The champion's line now opens their segment, so one written to follow their scores is old.
+      ...(isChampion ? { championFirst: true } : {}),
     })
     beats.push({
       kind: 'unmask',
@@ -1147,6 +1149,8 @@ export function buildRevealPlan(params: {
     null
   const finaleSourceFp = computeDeterministicHash({
     segment: 'finale',
+    // Lines saved before the song don't lead into it.
+    leadsIntoSong: true,
     ranking: params.results.rankedPrawns.map((r) => ({
       place: r.place,
       prawnId: r.prawnId,

@@ -530,6 +530,45 @@ describe('buildRevealPlan (Issue #58)', () => {
       )
     })
 
+    it('makes the saved champion Unmask and finale lines out of date, but not 2nd place', () => {
+      const plan = planFor(fivePrawns)
+      // How both were fingerprinted before the champion moved to the front.
+      const before = (place: number) => {
+        const beat = plan.flatBeats.find((b) => b.beatKey === `place-${place}/unmask`)!
+        const entry = beat.placeEntry!
+        return computeDeterministicHash({
+          beatKey: beat.beatKey,
+          place,
+          prawnId: entry.prawnId,
+          prawnLabel: entry.prawnLabel,
+          peelerId: entry.peelerId,
+          peelerName: entry.peelerName,
+          finalScore: entry.finalScore,
+          pastWinFlair: entry.pastWinFlair,
+          isPodium: true,
+          targetClipSeconds: entry.targetClipSeconds,
+        })
+      }
+      const fingerprint = (beatKey: string) =>
+        plan.flatBeats.find((b) => b.beatKey === beatKey)?.sourceFingerprint
+      expect(fingerprint('place-2/unmask')).toBe(before(2))
+      expect(fingerprint('place-1/unmask')).not.toBe(before(1))
+
+      const finale = plan.segments.find((s) => s.kind === 'finale')!
+      const oldFinale = computeDeterministicHash({
+        segment: 'finale',
+        ranking: (finale.kind === 'finale' ? finale.rankedPrawns : []).map((r) => ({
+          place: r.place,
+          prawnId: r.prawnId,
+          peelerId: r.peelerId,
+          peelerName: r.peelerName,
+          finalScore: r.finalScore,
+          settledByTiebreak: r.settledByTiebreak,
+        })),
+      })
+      expect(fingerprint('finale')).not.toBe(oldFinale)
+    })
+
     it('tells the script writer the champion is already unmasked on the later beats', () => {
       const prompt = buildRevealScriptPrompt({ plan: planFor(fivePrawns) })
       expect(prompt.systemInstruction).toMatch(/1st place is unmasked FIRST/)
