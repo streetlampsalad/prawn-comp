@@ -19,7 +19,7 @@ An optional photo of a peeler, kept across competitions, that only the AI uses t
 _Avoid_: Avatar, profile picture, headshot
 
 **Cartoon Portrait**:
-The AI-drawn cartoon likeness of a peeler made from their portrait, approved by the host and reused in every reveal. Judges see it only if the host draws it into the welcome banner.
+The AI-drawn cartoon likeness of a peeler made from their portrait, approved by the host and reused in every reveal. Judges see it only if the host draws it into the welcome banner or sends them a results poster.
 _Avoid_: Caricature, avatar, cartoon
 
 **Past Win**:
@@ -193,6 +193,10 @@ _Avoid_: Draw, dead heat
 **Host Tie-break**:
 The order the host sets for prawns in a shared place, however it was decided off the app; the last word on ranking order.
 _Avoid_: Manual override, decider, sudden death
+
+**Results Poster**:
+An AI-drawn, phone-shaped movie poster of a closed competition's final ranking, which the host checks and sends to judges.
+_Avoid_: Flyer, scoreboard, results image
 
 **Disqualified**:
 A prawn the host has removed from the ranking while keeping its scores; reversible.

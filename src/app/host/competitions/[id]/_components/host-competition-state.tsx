@@ -61,6 +61,7 @@ import {
   applyHostOptimisticPatch,
   type HostOptimisticPatch,
 } from '@/lib/competition/host-optimistic'
+import type { ResultsPosterFile } from '@/lib/competition/poster'
 import { type HostTab } from '@/lib/competition/host-tabs'
 
 const MAX_VIDEO_BYTES = 50 * 1024 * 1024 // 50 MB
@@ -98,6 +99,8 @@ export type HostCompetitionProps = {
   revealLines?: RevealLineRecord[]
   revealClips?: RevealClipRecord[]
   moments?: CompetitionMoment[]
+  /** Newest first. */
+  resultsPosters?: ResultsPosterFile[]
   siteOrigin: string
   geminiApiKeyConfigured?: boolean
   /** The AI Judge can also run on Claude alone (ADR 0013). */
@@ -125,6 +128,7 @@ export function useHostCompetitionState({
   revealLines = [],
   revealClips = [],
   moments: serverMoments = [],
+  resultsPosters = [],
   siteOrigin,
   geminiApiKeyConfigured = false,
   aiJudgeKeyConfigured = false,
@@ -1222,6 +1226,7 @@ export function useHostCompetitionState({
     revealLines,
     revealClips,
     moments,
+    resultsPosters,
     siteOrigin,
     geminiApiKeyConfigured,
     aiJudgeKeyConfigured,

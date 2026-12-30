@@ -24,6 +24,7 @@ export type HostDataKey =
   | 'revealLines'
   | 'revealClips'
   | 'moments'
+  | 'resultsPosters'
 
 const AI_VERDICT_KEYS: HostDataKey[] = [
   'aiVerdicts',
@@ -48,10 +49,13 @@ const HOST_TAB_DATA: Record<HostTab, readonly HostDataKey[]> = {
   ],
   // Judge list, invites and progress; replacing a Judge needs the Peelers.
   judges: ['peelers', 'criteria', 'prawns', 'judges', 'scores'],
-  // Ranking, Tie-break, AI Judge, Verdict history, Close/Reopen, Past Win.
+  // Ranking, Tie-break, AI Judge, Verdict history, Close/Reopen, Past Win, and the Results
+  // Poster, which draws in cartoons.
   results: [
     'peelers',
     'pastWins',
+    'cartoonPortraits',
+    'resultsPosters',
     'criteria',
     'prawns',
     'judges',

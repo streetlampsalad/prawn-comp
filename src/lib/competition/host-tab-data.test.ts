@@ -27,9 +27,11 @@ describe('resolveHostTabDataNeeds', () => {
     }
   })
 
-  it('only Setup signs Cartoon Portraits, and it knows the Past Wins', () => {
+  it('only Setup and Results sign Cartoon Portraits, and Setup knows the Past Wins', () => {
     for (const tab of HOST_TABS) {
-      expect(resolveHostTabDataNeeds(tab).has('cartoonPortraits')).toBe(tab === 'setup')
+      const needs = resolveHostTabDataNeeds(tab)
+      expect(needs.has('cartoonPortraits')).toBe(tab === 'setup' || tab === 'results')
+      expect(needs.has('resultsPosters')).toBe(tab === 'results')
     }
     expect(resolveHostTabDataNeeds('setup').has('pastWins')).toBe(true)
   })

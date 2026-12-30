@@ -25,3 +25,11 @@ Features are specified in numbered specs (`docs/SPEC-vN.md`), hard-to-reverse de
 7. After merging, check that CI passed on `main`. If `main` is red, fix that before anything else.
 
 Never weaken a gate to get a change through: do not lower a coverage floor, skip or delete a test, disable a lint rule, or edit the checks or workflows to make them pass. If a gate is wrong, say so and ask the owner.
+
+<!-- BEGIN:nextjs-agent-upgrade -->
+
+## Next.js upgrade reminders
+
+Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
+
+<!-- END:nextjs-agent-upgrade -->

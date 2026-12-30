@@ -15,6 +15,7 @@ import {
   normalizeCompetitionLocationInput,
 } from '@/lib/competition/domain'
 import { bannerDraftsFolder, bannerReferencesFolder } from '@/lib/competition/banner'
+import { removeResultsPosterFiles } from '@/lib/supabase/results-poster-files'
 import { requireHostClient } from './_shared'
 
 // ============================================================================
@@ -432,6 +433,8 @@ export async function deleteCompetitionAction(formData: FormData) {
   if (momentPaths.length > 0) {
     await supabase.storage.from('competition-moments').remove(momentPaths)
   }
+
+  await removeResultsPosterFiles(supabase, competitionId)
 
   const { error } = await supabase
     .from('competitions')

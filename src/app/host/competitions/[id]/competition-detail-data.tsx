@@ -21,6 +21,11 @@ import {
 } from '@/lib/competition/domain'
 import { HOST_TAB_LABELS, type HostTab } from '@/lib/competition/host-tabs'
 import { resolveHostTabDataNeeds } from '@/lib/competition/host-tab-data'
+import {
+  listPosterPaths,
+  resultsPosterFolder,
+  type ResultsPosterFile,
+} from '@/lib/competition/poster'
 import { HOST_SIGNED_URL_SECONDS } from '@/lib/supabase/signed-urls'
 
 /** Runs `run` only when the tab needs that data; otherwise resolves to `{ data: null }`. */
@@ -302,6 +307,23 @@ async function CompetitionDetailData({
       : null,
   }))
 
+  let resultsPosters: ResultsPosterFile[] = []
+  if (needs.has('resultsPosters')) {
+    const { data: files } = await supabase.storage
+      .from('reveal-media')
+      .list(resultsPosterFolder(id))
+    const posterPaths = listPosterPaths(id, (files ?? []).map((file) => file.name))
+    if (posterPaths.length > 0) {
+      const { data: signedPosters } = await supabase.storage
+        .from('reveal-media')
+        .createSignedUrls(posterPaths, HOST_SIGNED_URL_SECONDS)
+      resultsPosters = posterPaths.flatMap((path) => {
+        const url = signedPosters?.find((item) => item.path === path)?.signedUrl
+        return url ? [{ path, url }] : []
+      })
+    }
+  }
+
   return (
     <HostCompetitionProvider
       tab={tab}
@@ -320,6 +342,7 @@ async function CompetitionDetailData({
       revealLines={(revealLinesData ?? [])}
       revealClips={(revealClipsData ?? [])}
       moments={moments}
+      resultsPosters={resultsPosters}
       siteOrigin={siteOrigin}
       geminiApiKeyConfigured={hasGeminiApiKey()}
       aiJudgeKeyConfigured={hasAiJudgeKey()}
