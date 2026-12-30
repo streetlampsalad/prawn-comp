@@ -126,6 +126,7 @@ function portraitLines(
   facts: PosterFacts,
   portraitPeelerIds: readonly string[],
   firstImage: number,
+  withoutPortrait: string,
 ): string[] {
   const role = (row: PosterRow) =>
     row.place === 1 ? 'the champion' : `in ${row.ordinal} place`
@@ -142,9 +143,7 @@ function portraitLines(
   }
   for (const row of facts.rows) {
     if (!portraitPeelerIds.includes(row.peelerId)) {
-      lines.push(
-        `No portrait is attached for ${row.name}, ${role(row)}: draw a funny cartoon prawn character in their spot, never a human face.`,
-      )
+      lines.push(`No portrait is attached for ${row.name}, ${role(row)}: ${withoutPortrait}`)
     }
   }
   return lines
@@ -185,7 +184,12 @@ export function buildPosterPrompt(params: {
         : ''
     }`,
     'Make every word large, clear and sharp enough to read on a phone without zooming, on a plain dark backing where the picture is busy. Keep all text and faces away from the edges. Each name, place and detail sits right beside its own portrait.',
-    ...portraitLines(facts, portraitPeelerIds, 1),
+    ...portraitLines(
+      facts,
+      portraitPeelerIds,
+      1,
+      'draw a funny cartoon prawn character in their spot, never a human face.',
+    ),
   ]
   if (hostPrompt) {
     lines.push(
@@ -206,7 +210,13 @@ export function buildPosterEditPrompt(params: {
     'Attached image 1 is the current results poster. Edit it, making only this change:',
     params.change.trim(),
     'Keep everything else as it is, including the layout, style and every other person and word. It stays a tall 9:16 poster.',
-    ...portraitLines(params.facts, params.portraitPeelerIds, 2),
+    // A cartoon can be left out only to make room for the poster, so its face must stay.
+    ...portraitLines(
+      params.facts,
+      params.portraitPeelerIds,
+      2,
+      'keep them exactly as they are drawn on image 1.',
+    ),
     ...letteringLines(params.facts),
   ].join('\n')
 }

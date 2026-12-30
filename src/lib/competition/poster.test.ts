@@ -207,6 +207,16 @@ describe('buildPosterPrompt', () => {
 })
 
 describe('buildPosterEditPrompt', () => {
+  it('leaves anyone without an attached cartoon as they are on the poster', () => {
+    const facts = factsFor(results([7, 9]))
+
+    // Bob's cartoon can miss out here: the poster being changed takes one of the model's slots.
+    const prompt = buildPosterEditPrompt({ facts, portraitPeelerIds: ['p0'], change: 'x' })
+
+    expect(prompt).toMatch(/No portrait is attached for Bob.*exactly as they are.*image 1/)
+    expect(prompt).not.toMatch(/cartoon prawn character/)
+  })
+
   it('makes one change and repeats every fact, numbering cartoons after the poster', () => {
     const facts = factsFor(results([7, 9]))
 
